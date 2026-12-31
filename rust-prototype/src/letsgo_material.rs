@@ -1424,6 +1424,7 @@ pub(super) fn swap(
         if eye {
             std.reflectance = 0.;
         }
+        std.fog_enabled &= takes_haze(kind);
         let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);
         std.alpha_mode = mode;
         if fog_sheet(kind, material_name.map_or("", |n| n.0.as_str())) {
@@ -6196,6 +6197,25 @@ mod flame_mask_tests {
     fn the_shader_holds_f_t4_with_rusts_value() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("const F_T4: u32 = {}u;", F_T4)));
+    }
+}
+
+/// Whether the distance haze is laid over a material of this kind: over everything but the sky's dome, which is the far end of
+/// it and shows its picture's own colours (BUG-5e1a7c84: battle skies stood 91,127,228 for the file's 10,61,209).
+fn takes_haze(kind: u32) -> bool {
+    kind != KIND_SKY
+}
+
+#[cfg(test)]
+mod sky_haze_tests {
+    use super::{takes_haze, KIND_SKY, KIND_TREE, KIND_WATER};
+
+    #[test]
+    fn the_sky_alone_takes_no_haze() {
+        assert!(!takes_haze(KIND_SKY));
+        assert!([0, KIND_TREE, KIND_WATER].into_iter().all(takes_haze));
+        let code = include_str!("letsgo_material.rs");
+        assert!(code.lines().any(|l| l.trim() == "std.fog_enabled &= takes_haze(kind);"), "the built material takes the rule");
     }
 }
 
