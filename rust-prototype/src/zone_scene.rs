@@ -974,9 +974,32 @@ fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone:
     })
 }
 
-/// Bevy's fog shader with a marked fog asked by depth (not written yet).
-pub(crate) fn by_depth(_source: &str) -> Option<String> {
-    None
+/// What marks a fog that is asked by depth along the view and not by distance from the eye: the number Bevy reads for the glow of
+/// a directional light in the fog alone, which no fog of ours has.
+const BY_DEPTH: f32 = -1.;
+
+/// Bevy's fog shader with a marked fog asked by depth: Let's Go's fog is a pass over its depth picture, and by distance the
+/// picture's corners went black first (BUG-5e1a7c86, D-2354). None where the line is not Bevy's.
+pub(crate) fn by_depth(source: &str) -> Option<String> {
+    const THEIRS: &str = "let distance = length(view_to_world);";
+    const OURS: &str = "let distance = select(length(view_to_world), abs(dot(view_to_world, view_bindings::view.world_from_view[2].xyz)), fog_params.directional_light_exponent < 0.0);";
+    source.contains(THEIRS).then(|| source.replacen(THEIRS, OURS, 1))
+}
+
+/// Writes `by_depth` over Bevy's fog shader once it is loaded; its pipelines are made again by Bevy.
+pub(super) fn fog_by_depth(mut shaders: ResMut<Assets<Shader>>, mut done: Local<bool>) {
+    use bevy::shader::{ShaderImport, Source};
+    if *done {
+        return;
+    }
+    let Some(id) = shaders.iter().find(|(_, s)| matches!(&s.import_path, ShaderImport::Custom(p) if p == "bevy_pbr::pbr_functions")).map(|(id, _)| id) else { return };
+    *done = true;
+    let Some(shader) = shaders.get_mut(id) else { return };
+    let Source::Wgsl(source) = &shader.source else { return };
+    match by_depth(source) {
+        Some(changed) => shader.source = Source::Wgsl(changed.into()),
+        None => eprintln!("[zones] Bevy's fog shader has no line to read by depth: fog goes by distance"),
+    }
 }
 
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
@@ -990,10 +1013,10 @@ pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity
     for (e, now) in &camera {
         match fog {
             Some(f) => {
-                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, ..default() };
+                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, directional_light_exponent: BY_DEPTH, ..default() };
                 before.entry(e).or_insert_with(|| now.cloned());
                 // (the hour's haze writes its colour every frame: the zone's is written after it)
-                if now.is_none_or(|n| n.color != want.color || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
+                if now.is_none_or(|n| n.color != want.color || n.directional_light_exponent != BY_DEPTH || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
                     c.entity(e).try_insert(want);
                 }
             }

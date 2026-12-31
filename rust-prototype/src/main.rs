@@ -1889,6 +1889,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, zone_scene::make_zones_ahead.after(zone_scene::ask_zones_ahead))
         .add_systems(Update, presentation::make_late_people.after(presentation::rebuild))
         .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
+        .add_systems(Update, zone_scene::fog_by_depth)
         .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
         .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
