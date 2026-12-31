@@ -104,9 +104,8 @@ def parts(kind, length):
         return [('screen_light', (-0.4, 0.4, 0.8, 1.2, 0.48, 0.52))]
     if kind == 'way_shade':      # the shade over a way in between trees: flat, `length` cells wide and SHADE_DEEP long, soft all round
         return [('way_shade', (a, b, 0.0, 0.0, -SHADE_DEEP / 2, SHADE_DEEP / 2))]
-    if kind == 'snow_cap':      # the snow on an ice cave's rock: a low stepped dome, each step crossed so it reads round (BUG-5e1a7c4b)
-        return [('snow' if k else 'snow_shade', box) for k, (r, y0, y1) in enumerate(((0.26, 0.0, 0.05), (0.2, 0.05, 0.1), (0.11, 0.1, 0.14)))
-                for box in ((-r, r, y0, y1, -r * 0.62, r * 0.62), (-r * 0.62, r * 0.62, y0, y1, -r, r))]
+    if kind == 'snow_cap':      # the snow on an ice cave's rock: one round soft dome, its rim under its crown (BUG-5e1a7c4b)
+        return [('snow', Heap(-0.26, 0.26, 0.0, 0.16, -0.26, 0.26))]
     if kind == 'wall_pool':      # a half-round pool, its straight side on the wall (z 0), and the thread of water down the rock over it
         out = [('pool', (-0.04, 0.04, 0.0, 1.0, 0.02, 0.06))]
         for k in range(8):

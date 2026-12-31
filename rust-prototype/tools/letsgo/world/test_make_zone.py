@@ -7815,6 +7815,33 @@ def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
     assert make_zone.walked_over(zone, [], firs, cone) == []
 
 
+def test_a_rock_of_icefall_wears_one_round_cap_no_wider_than_itself():
+    """BUG-5e1a7c4b: the caps were stacks of crossed blocks, as wide on every rock."""
+    parts = make_zone.made_gates.parts('snow_cap', 1)
+    assert parts and all(isinstance(box, make_zone.made_gates.Heap) and name == 'snow' for name, box in parts)
+    x0, x1, y0, y1, z0, z1 = parts[0][1]
+    assert x1 - x0 == pytest.approx(z1 - z0) and y1 - y0 <= 0.2
+
+    class Pieces:
+        low = {}
+
+        def part(self, zone, word):
+            self.low['pieces/rock.glb'] = 0.0
+            return 'pieces/rock.glb', set(), 1.0, False
+
+        def by_rule(self, kind):
+            return kind, [], 0, True
+
+        def triangles(self, uri):
+            return [[(-0.14, 0.8, 0.0), (0.0, 1.0, 0.0), (0.14, 0.8, 0.0)]]
+    cells = ['#####', '#...#', '#.#.#', '#...#', '#####']
+    rows, _, _ = make_zone.mounds(dict(zone='icefall_cave_1f', cells=cells), 'cave_seafoam', Pieces(), lambda line: None)
+    cap = rows[-1]
+    assert cap['model'] == 'snow_cap'
+    across = (x1 - x0) * cap['scale'][0]
+    assert cap['scale'][0] == cap['scale'][2] and across <= 2 * 0.14 + 1e-3, 'none hangs over its rock'
+
+
 def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp_path):
     """Rocket Warehouse (27,4) and (24,3): FireRed's table has a stool west and east, both walked cells. The chair under the sitting man was
     moved off his walked cell into the desk laid on the table, he sat in the air, and the other stood through the desk (BUG-5e1a7c51)."""

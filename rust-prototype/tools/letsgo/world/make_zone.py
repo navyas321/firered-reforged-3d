@@ -4196,9 +4196,13 @@ def mounds(zone, kind, pieces, log):
             taken.add((x, z))
     if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
         for row in out[first_rock:]:
-            top = max(float(unseen.stood(t, row)[..., 1].max()) for t in pieces.triangles(row['model']) if len(t))
+            stood = [unseen.stood(t, row).reshape(-1, 3) for t in pieces.triangles(row['model']) if len(t)]
+            top = max(float(t[:, 1].max()) for t in stood)
+            # no wider than the rock is where the rim lies: a cap over a narrow head hung in the air
+            reach = max(max(abs(x - row['at'][0]), abs(z - row['at'][2])) for t in stood for x, y, z in t if y >= top - 0.2)
+            wide = round(min(1.0, max(0.45, float(reach) / 0.26)), 4)
             cap, used, _, _ = pieces.by_rule('snow_cap')
-            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[1, 1, 1]))
+            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[wide, 1, wide]))
             files |= {cap, *used}
     return out, files, taken
 
