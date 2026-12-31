@@ -1,0 +1,1 @@
+{"id": "falls-band-bent", "areas": ["cape_brink", "icefall_cave_entrance", "kindle_road_ember_spa"], "changes": "A waterfall's white band bends at both edges and thins to nothing at both", "gains": "Waterfalls read as one fall, not a stack of white stripes", "at": "2.2.9"}

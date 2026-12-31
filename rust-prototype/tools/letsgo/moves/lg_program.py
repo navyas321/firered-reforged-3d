@@ -37,6 +37,20 @@ def programs(section):
         return []
 
 
+# The cut alpha as a program works it: the picture's alpha and the particle's added, twice over, less two, held to 0 to 1.
+CUT = re.compile(r'MAD\.F32\.SAT \w+\.\w, \w+(\.\w)?, \{2, 0, 0, 0\}(\.x)?, -\{2, 0, 0, 0\}')
+# The handle of the third picture's slot.
+THIRD = 'buf14[16]'
+
+
+def cuts(fragment):
+    return bool(CUT.search(fragment))
+
+
+def reads_third(vertex, fragment):
+    return THIRD in vertex + fragment
+
+
 # The first picture read, and within a few lines it times itself.
 SQUARED = re.compile(r'TEX\S* (R\d)\.\w+, fragment\.attrib\[\d\], handle\(\S+\), 2D;\s*(?:(?!TEX)[^\n]*\n){0,3}?MUL\.F32 R\d\.\w+, \1, \1;')
 
@@ -65,8 +79,52 @@ def squares(fragment):
     """Whether an emitter's fragment program takes its picture times itself: the colour mix and the alpha come from the square."""
     return bool(fragment and SQUARED.search(fragment.replace('\r', '')))
 
+def squared_slots(fragment, words):
+    """The pictures (by slot) whose alpha the emitter's fragment program takes times itself: the component each picture's alpha comes
+    from (its channel word: `a`, or `r` at 1), followed from its sample to a product with itself. A sample placed by a swizzled
+    coordinate counts as any other."""
+    handle, live, out = {}, {}, set()
+    for line in (fragment or '').replace('\r', '').split('\n'):
+        line = line.strip().rstrip(';')
+        named = re.match(r'LDC\.U64 (D\d+)\.x, buf14\[(\d+)\]', line)
+        if named:
+            handle[named[1]] = int(named[2]) // 8
+            continue
+        sample = re.match(r'TEX\S* (R\d)(?:\.(\w+))?, \S+, handle\((D\d+)\.x\), 2D', line)
+        if sample:
+            for c in 'xyzw':
+                live.pop((sample[1], c), None)
+            for c in sample[2] or 'xyzw':
+                live[sample[1], c] = (handle.get(sample[3]), c)
+            continue
+        step = re.match(r'(\w+)\.\S+ (R\d)(?:\.(\w+))?, (.*)', line)
+        if not step:
+            continue
+        mask = step[3] or 'xyzw'
+        args = [a.strip() for a in step[4].split(',')]
+        if step[1] in ('MUL', 'MAD') and len(args) > 1 and args[0] == args[1]:
+            register, _, swizzle = args[0].partition('.')
+            for c in mask:
+                slot, component = live.get((register, swizzle if len(swizzle) == 1 else c), (None, None))
+                if slot is not None and component == ('x' if words.get('_AlphaTexture%dChannel' % slot) == 1 else 'w'):
+                    out.add(slot)
+        for c in mask:
+            live.pop((step[2], c), None)
+    return sorted(out)
+
+
 # A wearing program that multiplies the picture by the point's own alpha before it takes the wear off (STAT RISE's `up` cone).
 POINTS_FIRST = re.compile(r'MAD\.F32 (R\d)\.x, fragment\.attrib\[5\]\.w, \1, -fragment\.attrib\[0\]\.w')
+
+
+ADDS_POINTS = re.compile(r'ADD\.F32(?:\.SAT)? result_color0\.xyz, R\d+, fragment\.attrib\[(\d+)\];')
+
+
+def adds_points(vertex, fragment):
+    """Whether an emitter's fragment program adds its point's own colour (the vertex program's `vertex.attrib[3]`, handed on) to
+    what it made of its pictures, where every other one multiplies by it."""
+    added = fragment and ADDS_POINTS.search(fragment)
+    return bool(added and vertex and 'MOV.F result.attrib[%s], vertex.attrib[3];' % added.group(1) in vertex)
 
 
 def wears_after_points(fragment):

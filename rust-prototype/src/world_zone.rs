@@ -979,20 +979,56 @@ pub fn sea(folder: &Path, zone: &str) -> Vec<Side> {
 }
 
 /// The most a thing is lifted onto what stands in a cell, in tiles over the floor (FORM.md's own limit for `tops`): over it, it is a wall.
-const FURNITURE_MOST: f32 = 1.5;
+pub const FURNITURE_MOST: f32 = 1.5;
+/// The most a thing on a walked cell is lifted onto what is drawn over the ground there: a stair's tread, not a table.
+pub const STEP_MOST: f32 = 0.25;
+/// A doll of the wall row also sits on a shelf or locker south of it that is taller than that (LORELEI's: 2.3).
+const SHELF_MOST: f32 = 2.5;
 
 /// The top of what a FireRed thing on the shut cell `cell` rests on, and the cell it is drawn on: what the made zone has on its own cell,
 /// else, for a doll (D-1122: FireRed draws a piece's top in the wall row, where the doll sits), what stands on the cell south of it.
 /// A top is `tops`' flat face, else the highest point of the piece (`solid`: a locker's top is not flat). `floor`: the ground there.
 pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -> Option<(f32, Cell)> {
     let json = kept_json(&folder.join("models").join(format!("{zone}.json"))).ok();
-    let said = |key: &str, at: Cell| {
+    let said = |key: &str, at: Cell, most: f32| {
         let rows = json.as_ref()?[key].as_array()?;
         let row = rows.iter().find(|t| t[0].as_i64() == Some(at.0.into()) && t[1].as_i64() == Some(at.1.into()))?;
-        Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= FURNITURE_MOST)
+        Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= most)
     };
     let below = Cell(cell.0, cell.1 + 1);
-    [cell, below].into_iter().take(if doll { 2 } else { 1 }).find_map(|at| said("tops", at).or_else(|| said("solid", at)).map(|top| (top, at)))
+    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
+}
+
+/// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
+/// into it reads no file (BUG-24511ded).
+pub fn warm_faces(folder: &Path, zone: &str) {
+    faces_of(folder, zone);
+}
+
+type Faces = std::collections::HashMap<Cell, Vec<f32>>;
+
+/// The faces drawn over each cell of `zone`, read once. (Read outside the lock: a task that reads ahead holds up no frame.)
+fn faces_of(folder: &Path, zone: &str) -> std::sync::Arc<Faces> {
+    static READ: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(PathBuf, String), std::sync::Arc<Faces>>>> = std::sync::LazyLock::new(Default::default);
+    let key = (folder.to_path_buf(), zone.to_owned());
+    if let Some(faces) = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        return faces.clone();
+    }
+    let mut faces = Faces::new();
+    for t in stood(folder, &drawing(folder, zone, Cell(0, 0)).unwrap_or_default()) {
+        under(&t, 0., |cell, height| faces.entry(cell).or_default().push(height));
+    }
+    READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(key).or_insert_with(|| std::sync::Arc::new(faces)).clone()
+}
+
+/// The height of the highest face the made zone draws under the middle of `cell`, from the floor there up to `most` over it; None where
+/// none is drawn there; where nothing at all is drawn under the point, the zone's own figure (`rest_top`), up to `most`. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
+/// into the cell, and a piece at its corner held item balls in the air (BUG-5e1a7c41). A zone's faces are read once.
+pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) -> Option<f32> {
+    match faces_of(folder, zone).get(&cell) {
+        Some(here) => here.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max),
+        None => rest_top(folder, zone, cell, floor, false).map(|(top, _)| top).filter(|top| *top - floor <= most),
+    }
 }
 
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
@@ -1604,14 +1640,51 @@ mod tests {
     fn a_thing_on_a_shut_cell_rests_on_the_made_piece_there_and_a_doll_in_the_wall_row_on_the_one_below() {
         let dir = std::env::temp_dir().join(format!("fr3d-rest-top-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("models")).unwrap();
-        std::fs::write(dir.join("models").join("house.json"), r#"{"solid": [[9, 1, 146], [1, 0, 291], [1, 1, 291], [3, 3, 80]], "tops": [[3, 3, 66]]}"#).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"solid": [[9, 1, 146], [1, 0, 291], [1, 1, 291], [3, 3, 80], [5, 1, 230]], "tops": [[3, 3, 66]]}"#).unwrap();
         let rest = |x, y, doll| rest_top(&dir, "house", Cell(x, y), 0., doll);
         assert_eq!(rest(9, 0, true), Some((1.46, Cell(9, 1))), "on the lockers in front of its wall");
         assert_eq!(rest(9, 1, false), Some((1.46, Cell(9, 1))), "no flat top: the piece's highest point");
         assert_eq!(rest(3, 3, true), Some((0.66, Cell(3, 3))), "a flat top before the highest point");
         assert_eq!(rest(9, 0, false), None, "a ball is not moved");
         assert_eq!(rest(1, 0, true), None, "a wall is no furniture");
+        // BUG-5e1a7c31: LORELEI's PIDGEOT and FEAROW stood unseen on the floor behind shelves 2.3 high
+        assert_eq!(rest(5, 0, true), Some((2.3, Cell(5, 1))), "a doll sits on the tall shelf south of its wall row");
+        assert_eq!(rest(5, 1, true), None, "on its own cell that is a wall");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-5e1a7c41: item balls hung in the air beside a machine, a box, a desk: the cell's figure is the highest of anything in it.
+    #[test]
+    fn a_thing_rests_on_what_is_drawn_under_its_own_point_and_not_on_a_piece_that_only_reaches_into_its_cell() {
+        // Maker's frame (half a cell off the game's): a floor under cell (1, 0), a tall piece in the corner of cell (1, 0), a table over cell (2, 0).
+        let points: [[f32; 3]; 8] = [[1.7, 1.25, 0.7], [1.95, 1.25, 0.7], [1.95, 1.25, 0.95], [1.7, 1.25, 0.95], [2., 0.65, 0.], [3., 0.65, 0.], [3., 0.65, 1.], [2., 0.65, 1.]];
+        let file = made_glb(&points, [0, 0], serde_json::json!({}));
+        let dir = std::env::temp_dir().join(format!("fr3d-face-under-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::rename(&file, dir.join("models").join("house.glb")).unwrap();
+        let under = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.]];
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        std::fs::rename(made_glb(&under, [0, 0], serde_json::json!({})), dir.join("pieces").join("floor.glb")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [{"model": "pieces/floor.glb", "at": [0, 0, 0]}], "solid": [[1, 0, 125], [2, 0, 65], [3, 0, 49]]}"#).unwrap();
+        let at = |x, most| face_under(&dir, "house", Cell(x, 0), 0., most);
+        assert_eq!(at(1, 1.5), Some(0.), "only the floor is under its own point");
+        assert_eq!((at(3, 1.5), at(3, 0.25)), (Some(0.49), None), "nothing drawn there at all: the zone's own figure");
+        assert_eq!(at(2, 1.5), Some(0.65), "on the table");
+        assert_eq!(at(2, 0.25), None, "a walked cell takes a step, not a table");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-24511ded: a zone's faces read on the way to it leave the crossing's frame no file to read.
+    #[test]
+    fn a_zone_s_faces_warmed_ahead_are_answered_with_its_files_gone() {
+        let table = [[1., 0.65, 0.], [2., 0.65, 0.], [2., 0.65, 1.], [1., 0.65, 1.], [1., 0.65, 0.], [2., 0.65, 0.], [2., 0.65, 1.], [1., 0.65, 1.]];
+        let dir = std::env::temp_dir().join(format!("fr3d-warm-faces-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::rename(made_glb(&table, [0, 0], serde_json::json!({})), dir.join("models").join("hall.glb")).unwrap();
+        std::fs::write(dir.join("models").join("hall.json"), r#"{"pieces": []}"#).unwrap();
+        warm_faces(&dir, "hall");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(face_under(&dir, "hall", Cell(1, 0), 0., 1.5), Some(0.65));
     }
 
     /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node.

@@ -1,6 +1,8 @@
 """The six-places step run to its end on a made-up world and two made-up FireRed places."""
 import json
 
+import pytest
+
 import anchors
 import plan
 
@@ -463,12 +465,14 @@ def test_a_plan_of_named_zones_lays_them_and_the_other_ends_of_their_ways_as_the
     assert some.places["made_town"] == whole.places["made_town"] and some.places["made_house"] == whole.places["made_house"]
 
 
-def test_one_a_row_seats_on_let_s_go_s_chair_stays_on_it(tmp_path):
-    """LORELEI: her row puts her on Let's Go's seat, and the furniture rule stood her up again beside it."""
+@pytest.mark.parametrize("sits", (True, False))
+def test_one_a_row_seats_on_let_s_go_s_chair_stays_on_it_only_with_its_switch(tmp_path, sits):
+    """LORELEI: her row puts her on Let's Go's seat. With its "sits" switch she keeps it; without, the game has no sitting pose and she
+    stands free beside it (D-2128)."""
     got = world(tmp_path, house={"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_LORELEI"},
-                furniture=[{"name": "bm_chair01", "cells": [[2, 1]]}], rows=[{"event": "npc:1", "spot": "made002:person:0", "why": "made"}],
+                furniture=[{"name": "bm_chair01", "cells": [[2, 1]]}], rows=[{"event": "npc:1", "spot": "made002:person:0", "why": "made", "sits": sits}],
                 seats=[{"id": "made002:person:0", "kind": "person", "cell": [2, 1], "facing": "south", "pose": "chairwait01"}])
-    assert got.places["made_house"].anchored.cells["npc:1"] == (2, 1)
+    assert (got.places["made_house"].anchored.cells["npc:1"] == (2, 1)) == sits
 
 
 def test_a_named_added_room_has_the_place_its_way_out_leads_to_laid():

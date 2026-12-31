@@ -1,0 +1,7 @@
+{
+  "id": "dirt-lip-without-grass",
+  "areas": ["bond_bridge", "cape_brink", "five_island", "five_isle_meadow", "four_island", "green_path", "kindle_road", "memorial_pillar", "navel_rock_exterior", "one_island", "outcast_island", "resort_gorgeous", "safari_zone_east", "safari_zone_north", "safari_zone_west", "seven_island_trainer_tower", "tanoby_ruins", "three_isle_port", "treasure_beach", "two_island", "water_labyrinth", "water_path"],
+  "changes": "The lip of a dirt or sand top wears no grass fringe",
+  "gains": "No square green tabs on dirt and sand tops, in a game that was updated",
+  "at": "2.2.9"
+}

@@ -200,6 +200,12 @@ def under_cells(triangles_, zone, kind):
     return max(area, key=area.get) if area else None
 
 
+def pale_floor(texdir):
+    """(model materials, settings, a texture folder) of a cave's paler stone floor, of our making (made_ice.py)."""
+    model, made, pictures = made_ice.pale_material()
+    return model, made, made_ice.saved(pictures, tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(texdir))))
+
+
 def ice_sheet(settings, texdir, log):
     """(model materials, settings, a texture folder) of an ice sheet of our making (made_ice.py), for where Let's Go's files hold none. No
     picture of `settings` is read: ice is never a tint of another surface."""

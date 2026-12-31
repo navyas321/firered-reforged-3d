@@ -1,0 +1,7 @@
+{
+  "id": "effects-sheets-loop",
+  "areas": "all",
+  "changes": "a move effect's sheet runs by its own kind and frames a picture",
+  "gains": "effects that loop or stop on their last picture in Let's Go now do so",
+  "at": "2.2.9"
+}

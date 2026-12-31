@@ -5681,20 +5681,38 @@ mod talk_view_tests {
     use super::*;
 
     const PLAY: (f32, f32) = (0.66, 10.);
+    /// BUG-5e1a7bf8: walking out of a camera box on Route 23 the view's start was a kick (17 of 640 across the picture in the first
+    /// picture, then 11, 8, 6): the first picture after a box's figure changes moves the view no further than the next, in and out
+    /// alike, and the view arrives without passing.
+    #[test]
+    fn the_view_gathers_speed_as_softly_as_it_loses_it() {
+        let mut held = (0., 0.);
+        for want in [1., 0.] {
+            let mut moves = Vec::new();
+            for _ in 0..60 {
+                let next = soft_to(held, want, 1. / 60.);
+                moves.push((next.0 - held.0).abs());
+                assert!((next.0 - want) * (held.0 - want) >= -1e-4, "past it");
+                held = next;
+            }
+            assert!(moves[0] < moves[1] && moves[1] < moves[2], "{:?}", &moves[..4]);
+            assert!((held.0 - want).abs() < 0.001, "{}", held.0);
+        }
+    }
     /// BUG-5e1a7bf8: the eye walks over a step of two cells in the ground under it. Between two pictures its floor never jumps, and at
     /// every picture it stands over the ground right under it (the eye is 0.6 over its floor).
     #[test]
     fn the_eye_s_floor_never_steps_between_two_pictures() {
         let ground = |x: f32, _: f32| if x < 0. { 0. } else { 2. };
-        let mut held: Option<f32> = None;
+        let mut held: Option<(f32, f32)> = None;
         for k in 0..90 {
             let x = -3. + k as f32 * 4. / 60.;
-            let floor = eased_ground(held, Vec3::new(x, 0., 0.), 1. / 60., ground);
-            assert!(held.is_none_or(|last| (floor - last).abs() <= 0.3), "picture {k}: {held:?} to {floor}");
-            assert!(floor + 0.6 >= ground(x, 0.), "picture {k}: the eye under the rock, floor {floor}");
-            held = Some(floor);
+            let next = eased_ground(held, Vec3::new(x, 0., 0.), 1. / 60., ground);
+            assert!(held.is_none_or(|last| (next.0 - last.0).abs() <= 0.3), "picture {k}: {held:?} to {next:?}");
+            assert!(next.0 + 0.6 >= ground(x, 0.), "picture {k}: the eye under the rock, floor {next:?}");
+            held = Some(next);
         }
-        assert!(held.is_some_and(|floor| floor > 1.99), "over the ledge at the end");
+        assert!(held.is_some_and(|(floor, _)| floor > 1.99), "over the ledge at the end");
     }
     /// BUG-5e1a7bcf: a speaker walks 8 cells off and is taken away. On every picture after his line, the view asked of him is play's
     /// own: no rise, so the pitch and the eye's height over RED stay what they are in play.
@@ -6112,13 +6130,23 @@ pub(super) fn boom_kept(open_air: bool, room: bool, distance: f32, clear: impl F
     if open_air || room { distance } else { distance.min(clear().max(MIN_BOOM)) }
 }
 
+/// One picture of a figure on its way to `want`, from rest and to rest (a critically damped spring): `held` = (value, speed). The
+/// first picture after `want` changes moves it least, so the view gathers speed as softly as it loses it (BUG-5e1a7bf8).
+pub(super) fn soft_to(held: (f32, f32), want: f32, dt: f32) -> (f32, f32) {
+    const RATE: f32 = 16.;
+    let (off, speed) = (held.0 - want, held.1);
+    let (push, fade) = ((speed + RATE * off) * dt, (-RATE * dt).exp());
+    (want + (off + push) * fade, (speed - RATE * push) * fade)
+}
+
 /// The ground the eye is kept over, eased: a camera box carries the eye across a ledge of rock, and the ground right under it steps in
 /// one picture (BUG-5e1a7bf8: RED was hidden to the waist, then the view jumped). `at`: where the eye would be; the highest ground a
-/// cell round it is the aim, so the eye has begun to rise before it is over the ledge. `held`: the last picture's, none at a cut.
-pub(super) fn eased_ground(held: Option<f32>, at: Vec3, dt: f32, ground_at: impl Fn(f32, f32) -> f32) -> f32 {
+/// cell round it is the aim, so the eye has begun to rise before it is over the ledge. `held`: the last picture's (height, speed), none
+/// at a cut.
+pub(super) fn eased_ground(held: Option<(f32, f32)>, at: Vec3, dt: f32, ground_at: impl Fn(f32, f32) -> f32) -> (f32, f32) {
     let near = [-1., 0., 1.];
     let want = near.iter().flat_map(|&dx| near.map(|dz| (dx, dz))).map(|(dx, dz)| ground_at(at.x + dx, at.z + dz)).fold(f32::MIN, f32::max);
-    held.map_or(want, |held| held + (want - held) * (1. - (-8. * dt).exp()))
+    held.map_or((want, 0.), |held| soft_to(held, want, dt))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -6651,6 +6679,11 @@ pub(super) fn rebuild(
         let mut reach: Vec<(String, Cell)> = Vec::new();
         // the water the far sea wears: a zone's own where its model holds it and names a side, else the first such zone's donor
         let (mut own_look, mut donor_look): (Option<String>, Option<String>) = (None, None);
+        // The box of every zone drawn here, in the place's cells: the far sea is carried past all of them.
+        let around = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).fold([0, 0, 0, 0], |a: [i32; 4], (id, at)| {
+            let zone = s.world.map(&id);
+            [a[0].min(at.0), a[1].min(at.1), a[2].max(at.0 + zone.width() as i32), a[3].max(at.1 + zone.height() as i32)]
+        });
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
             let mut ponds = super::zone_scene::water(s.world.map(&id));
@@ -6669,7 +6702,7 @@ pub(super) fn rebuild(
             if let Some(folder) = folder {
                 let map = s.world.map(&id);
                 let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                let out = super::zone_scene::sea_out(map, &sides);
+                let out = super::zone_scene::sea_out(map, &sides, [around[0] - offset.0, around[1] - offset.1, around[2] - offset.0, around[3] - offset.1]);
                 let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
                 if out.is_some() {
                     donor_look.get_or_insert_with(|| donor.to_string());
@@ -6802,15 +6835,24 @@ pub(super) fn rebuild(
                     // The point's own height: measured from the ground under the point, which every later frame adds again there.
                     ground = scenery.ground(preferences.letsgo_scenery, &m.id, x - 0.5, z - 0.5);
                     (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
-                } else if !m.terrain_walkable(n.at) {
+                } else {
                     let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
-                    if let Some((top, on)) = folder.and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, n.is_doll())) {
-                        // (a doll in the wall row is drawn on the piece south of it)
-                        let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
-                        ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-                        shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-                        rest = top - ground;
+                    let walked = m.terrain_walkable(n.at);
+                    if n.is_doll() {
+                        if let Some((top, on)) = folder.filter(|_| !walked).and_then(|f| firered_native_prototype::world_zone::rest_top(f, made, cell, ground, true)) {
+                            // (a doll in the wall row is drawn on the piece south of it)
+                            let drawn = Cell(n.at.0 + on.0 - cell.0, n.at.1 + on.1 - cell.1);
+                            ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+                            shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+                            rest = top - ground;
+                        }
+                    } else {
+                        // BUG-5e1a7c41: on what is drawn under its own point; a walked cell takes a step or a plank, never more.
+                        let most = if walked { firered_native_prototype::world_zone::STEP_MOST } else { firered_native_prototype::world_zone::FURNITURE_MOST };
+                        if let Some(top) = folder.and_then(|f| firered_native_prototype::world_zone::face_under(f, made, cell, ground, most)) {
+                            rest = top - ground;
+                        }
                     }
                 }
             }
@@ -6876,7 +6918,7 @@ pub(super) fn animate(
     time: Res<Time>,
     // The last: what one of Let's Go's own cameras adds to the place's view (`box_adds`), eased.
     // (the seventh: the boat a script's camera holds, `boat_look`)
-    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<f32>)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32, [f32; 6], Option<(u16, bool)>, Option<(f32, f32)>, [f32; 6])>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -7043,13 +7085,12 @@ pub(super) fn animate(
         rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
         // (walking over a join is no cut: the camera eases from one box to the next)
         let snap = cut || rig.0.is_none() || rig.2 != s.game.map && !(shift.is_changed() && shift.0 != Vec3::ZERO);
-        let part = if snap { 1. } else { 1. - (-8. * time.delta_secs().min(0.1)).exp() };
         // (a talk's rise and drawing in ease in with the box's figures, and out again when the talk ends)
         let mut framed = wanted;
         framed[0] += rise;
         framed[1] += nearer;
-        for (held, wanted) in rig.5.iter_mut().zip(framed) {
-            *held += (wanted - *held) * part;
+        for (k, wanted) in framed.into_iter().enumerate() {
+            (rig.5[k], rig.8[k]) = if snap { (wanted, 0.) } else { soft_to((rig.5[k], rig.8[k]), wanted, dt) };
         }
         let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = rig.5;
         let (pitch, frame_boom) = (pitch + add_pitch, frame_boom + add_boom);
@@ -7110,7 +7151,7 @@ pub(super) fn animate(
         // Ride over Let's Go terrain instead of collapsing into the player on slopes; RED is never hidden by the camera.
         let floor = eased_ground(rig.7.filter(|_| !reset), target + direction * boom, dt, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
         rig.7 = Some(floor);
-        let eye = eye_of(target, direction, boom, |_, _| floor);
+        let eye = eye_of(target, direction, boom, |_, _| floor.0);
         if close.0 {
             close.0 = false;
         }

@@ -1,0 +1,7 @@
+{
+  "id": "a-move-asks-a-pokemons-own-motion",
+  "areas": "all",
+  "changes": "Which motion a Pokemon makes in a move is read from Let's Go's own table",
+  "gains": "In a move, each Pokemon makes the motion Let's Go gives it: a punch, a bite, a breath",
+  "at": "2.2.9"
+}

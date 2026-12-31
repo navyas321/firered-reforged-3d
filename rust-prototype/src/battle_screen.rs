@@ -252,9 +252,8 @@ pub(super) struct UseNext {
     pub cursor: usize,
     /// The answer, once given; the field acts on it.
     pub answer: Option<bool>,
-    /// The first Pokémon able to go on (the chooser's cursor), and whether it is the only one (it goes in by itself).
+    /// The first Pokémon able to go on (the chooser's cursor).
     pub first: usize,
-    pub single: bool,
     /// The trainer's question "Will X change POKéMON?" (BattleScript_FaintedMonTryChoose, BATTLE STYLE SHIFT): YES opens the party screen
     /// (it may be left again), NO lets the foe's next Pokémon come in. Not "Use next POKéMON?"'s run.
     pub shift: bool,
@@ -5273,7 +5272,7 @@ mod tests {
     fn the_shift_question_names_the_next_pokemon_and_never_says_use_next() {
         let pages = crate::battle_screen::shift_pages("BUG CATCHER RICK", "Kakuna", "ASH");
         assert_eq!(pages, ["BUG CATCHER RICK is about to use KAKUNA.".to_string(), "Will ASH change POKéMON?".to_string()]);
-        let ask = |shift| crate::battle_screen::UseNext { cursor: 0, answer: None, first: 1, single: false, shift };
+        let ask = |shift| crate::battle_screen::UseNext { cursor: 0, answer: None, first: 1, shift };
         assert_eq!(crate::battle_screen::next_question(&ask(true)), None, "the SHIFT question has no \"Use next\" line");
         assert_eq!(crate::battle_screen::next_question(&ask(false)), Some("Use next POKéMON?"));
     }

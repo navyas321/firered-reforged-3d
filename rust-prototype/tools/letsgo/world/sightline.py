@@ -3,7 +3,7 @@ FireRed walks RED where something south of him rises over play's view (riding.rs
 get a camera box, the means Let's Go's own zones carry (`cameras`).
 
 One measure for all who ask: RED is SHOWN on a cell from an eye when every straight line from three upright lines on him (his middle and
-0.22 to either side, from his waist and the bag's lower edge to the cap's top) to that eye crosses no triangle of what is drawn."""
+0.22 to either side, from his waist and the bag's lower edge to the cap's top, at his back) to that eye crosses no triangle of what is drawn."""
 import math
 
 import numpy as np
@@ -15,9 +15,11 @@ FROM = 0.64      # the Waist joint (0.637) and the bag's lower edge: all of the 
 IN_PART = 0.9      # the shoulders: only "shown in part"
 TOP = 1.47      # riding.rs RED_LINES' highest
 STEP = 0.03
+BACK = 0.21      # his back, the bag, stands this far toward the eye of his cell's middle (red.glb, facing north)
 STEEPEST = 70      # whole degrees; Let's Go's own boxes out of doors stand up to 73
 UNDRAWN = ('grassdecoration', 'flower', 'tufts', 'encgrass', 'plane0', 'tree', '_sha', 'water', 'sea_', 'wave', 'light', 'shadow', 'effect',
            'mist')      # walked through or not solid to the eye (by the material's name)
+# Tree crowns ('tree', '_sha') hide nothing here on purpose (D-2130): behind a crown is Let's Go's own look, no mend of this sum.
 
 
 def drawn_of(parts):
@@ -55,7 +57,7 @@ def lowest_seen(near, feet, pitch):
     if not len(near):
         return FROM
     seen_from = np.array(feet, float) + eye(pitch)
-    points = np.array([[feet[0] + side, feet[1] + h, feet[2]] for h in HEIGHTS for side in LINES])
+    points = np.array([[feet[0] + side, feet[1] + h, feet[2] + BACK] for h in HEIGHTS for side in LINES])
     e1, e2 = near[:, 1] - near[:, 0], near[:, 2] - near[:, 0]
     d = seen_from - points      # (rays, 3)
     pv = np.cross(d[:, None, :], e2[None, :, :])
@@ -205,6 +207,22 @@ def hidden_at_play(drawn, cells, heights):
     """Those of `cells` play's own eye does not show."""
     drawn = drawn if isinstance(drawn, Drawn) else Drawn(drawn)
     return [c for c in cells if not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH)]
+
+
+def beside(drawn, held, walked, heights):
+    """Those of the `walked` cells outside `held` (the cells some camera box holds) that play's eye shows less than half of and that the walk
+    reaches from a box through such cells only, past a side or round a corner: Let's Go's box ends a row short of where FireRed walks
+    (BUG-5e1a7bf8, Route 23 (19, 23); resort_gorgeous (43, 4))."""
+    drawn = drawn if isinstance(drawn, Drawn) else Drawn(drawn)
+    there, held = set(walked), set(held)
+    found, next_ = set(), list(held)
+    while next_:
+        x, z = next_.pop()
+        for c in ((x + i, z + k) for i in (-1, 0, 1) for k in (-1, 0, 1)):
+            if c in there and c not in held and c not in found and not shown(drawn.near(*feet_of(c, heights)), feet_of(c, heights), PITCH, IN_PART):
+                found.add(c)
+                next_.append(c)
+    return found
 
 
 def of_houses(drawn, cells, heights):

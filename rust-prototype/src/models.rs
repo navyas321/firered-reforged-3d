@@ -118,6 +118,8 @@ pub(super) struct Character {
     action: Option<(usize, f32)>,
     /// The director asked for a clip and it has not ended yet (the director's beat waits for it).
     acting: bool,
+    /// The attack clip a move asks by name, played in the class clip's place (`asked_motion`).
+    asked_clip: Option<String>,
     /// When the update loop first saw it, and when it started growing in (D-31).
     first_seen: Option<f32>,
     grown_from: Option<f32>,
@@ -173,6 +175,8 @@ pub(super) struct Model {
     path: String,
     /// Drawn height in tiles (metres), from the importer.
     height: f32,
+    /// What a move sizes by this Pokemon's body (the importer's `battle_m`, from Let's Go's own files; none without them).
+    battle_m: Option<f32>,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
     /// Pokédex number (0 for people).
@@ -235,6 +239,11 @@ pub(super) struct Model {
     lift_m: f32,
     /// The mean height of the waist in the model's treading clip `Float`, metres (the importer's `float_waist_m`; 0 without it).
     float_waist_m: f32,
+    /// The mean height of the waist in the model's chair loop `Sit`, metres (the importer's `sit_waist_m`; 0 without it).
+    sit_waist_m: f32,
+    /// The clip this Pokemon plays for each attack motion number from 30 (the importer's `motions`, its row of Let's Go's table; empty
+    /// without one).
+    motions: Vec<String>,
     /// The model's longest side in metres at its own size, from the importer for a thing (0 when unknown): what a close view
     /// scales it by (exhibit.rs).
     extent: f32,
@@ -357,6 +366,10 @@ impl Catalog {
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
         self.entry(key).map_or(1., |m| m.height)
+    }
+    /// The kind's battle size in metres, where the import read one from Let's Go's files.
+    pub(super) fn battle_size(&self, key: &str) -> Option<f32> {
+        self.entry(key).and_then(|m| m.battle_m)
     }
     /// Length of the kind's Idle clip in seconds.
     pub(super) fn idle_seconds(&self, key: &str) -> f32 {
@@ -849,6 +862,9 @@ pub(super) struct Scenery {
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
+    /// The made zones' folder, and the top of the seat under each sitter asked about so far (`seat_top`; by map and local id).
+    zone_folder: Option<std::path::PathBuf>,
+    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<f32>>>,
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
@@ -1316,6 +1332,15 @@ impl Scenery {
 
     fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
+    }
+    /// How high the top of the seat under the sitter `id` of `map` stands over its floor, read from the made models once.
+    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<f32> {
+        let folder = self.zone_folder.as_deref()?;
+        let mut kept = self.seat_tops.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kept.entry((map.to_string(), id)).or_insert_with(|| {
+            let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
+            seat_top(&faces, x, z, self.ground(true, map, x, z))
+        })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         // A made zone's floor is its own, whatever the scenery setting says.
@@ -1987,6 +2012,7 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
         return;
     }
     fit_scenery(&mut scenery, &s.world);
+    scenery.zone_folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.clone());
     if let Some(berth) = zones.and_then(|z| z.0.as_ref().and_then(|(folder, _)| zone_berth(&s.world, folder))) {
         scenery.berths.insert(HARBOUR.to_string(), berth);
     }
@@ -2536,6 +2562,8 @@ pub(super) struct Playback {
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
     clips: [AnimationNodeIndex; 17],
+    /// The model's own physical and special clips: `clips` holds another in their place while a move asks one by name.
+    home: [AnimationNodeIndex; 2],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2606,6 +2634,53 @@ fn seat_under(stand: f32) -> Option<f32> {
 /// The seat a person is lowered onto: the chair or stool under him while he stands; none while he walks.
 fn seat_for(stand: f32, standing: bool) -> Option<f32> {
     seat_under(stand).filter(|_| standing)
+}
+/// What becomes of one whom his layer seats: he sits, stands beside the seat (no chair loop), or, a Pokemon, stands on it.
+#[derive(Debug, PartialEq)]
+enum Seating {
+    Sit,
+    Beside,
+    OnTop,
+}
+fn seating(pokemon: bool, sits: bool) -> Seating {
+    match (pokemon, sits) {
+        (true, _) => Seating::OnTop,
+        (false, true) => Seating::Sit,
+        (false, false) => Seating::Beside,
+    }
+}
+/// A person sits while he stands: lowered onto a built seat (`seat`), or where his layer says he sits (`laid`).
+fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
+    seat.is_some() || laid && standing
+}
+/// Let's Go's chair: its seat's top over the floor, and the height its chair loop holds the waist of one of common build (metres).
+const SEAT_TOP: f32 = 0.40;
+const SIT_WAIST: f32 = 0.58;
+/// The top of the seat under a point: the highest face there at a seat's height over the floor (a back stands higher, and not under him).
+fn seat_top(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<f32> {
+    faces.iter().filter_map(|[a, b, c]| {
+        let across = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+        if across.abs() < 1e-6 {
+            return None;
+        }
+        let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / across;
+        let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / across;
+        (u >= 0. && v >= 0. && u + v <= 1.).then(|| u * a[1] + v * b[1] + (1. - u - v) * c[1] - floor)
+    }).filter(|h| (0.2..=0.65).contains(h)).reduce(f32::max)
+}
+/// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
+/// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
+fn sit_lift(top: Option<f32>, waist: f32) -> f32 {
+    top.map_or(0., |t| t - SEAT_TOP) + if waist > 0. { SIT_WAIST - waist } else { 0. }
+}
+/// Where one whom his layer seats stands when his model has no chair loop: the free cell beside the seat, behind it first (`way`: where
+/// he faces), as an offset in cells; none free: where he is.
+fn beside(way: (i32, i32), free: impl Fn(i32, i32) -> bool) -> (i32, i32) {
+    [(-way.0, -way.1), (-1, 0), (1, 0), (0, 1), (0, -1)].into_iter().find(|&(x, z)| free(x, z)).unwrap_or((0, 0))
+}
+/// The way a FireRed movement type faces (MOVEMENT_TYPE_FACE_*); down for any other.
+fn faced(movement: &str) -> (i32, i32) {
+    [("FACE_LEFT", (-1, 0)), ("FACE_RIGHT", (1, 0)), ("FACE_UP", (0, -1))].iter().find(|(word, _)| movement.ends_with(word)).map_or((0, 1), |(_, way)| *way)
 }
 const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
@@ -2892,6 +2967,7 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
     let legs = legs_of(entry, speeds);
     let seconds = |name: &str| entry["ride_s"][name].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32;
     Model {
+        motions: entry["motions"].as_array().map_or_else(Vec::new, |a| a.iter().map(|n| n.as_str().unwrap_or_default().to_owned()).collect()),
         path: entry["file"].as_str().unwrap().to_owned(),
         height: entry["height"].as_f64().unwrap_or(1.) as f32,
         moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
@@ -2922,8 +2998,10 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         ride_speed: entry["ride_speed"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         ride_top: entry["ride_top_m"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32,
         lift_m: entry["lift_m"].as_f64().filter(|l| l.is_finite()).unwrap_or(0.) as f32,
+        battle_m: entry["battle_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
+        sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
 }
 /// The manifest's `attacks`: where the first physical and the first special attack clip let the move go (seconds into the clip).
@@ -3147,7 +3225,7 @@ fn attach_clips(
                 named("Land").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
-            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3")).map(|n| n.to_string()).collect();
+            let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride") || n.starts_with("kw3") || n.starts_with("ba2")).map(|n| n.to_string()).collect();
             ride.sort();
             let riding: Vec<_> = ride.iter().filter_map(|n| gltf.named_animations.get(n.as_str()).cloned()).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra).chain(riding));
@@ -3162,7 +3240,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, home: [clips[3], clips[6]], current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -3571,10 +3649,18 @@ pub(super) fn update(
             .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
         let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
         let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, body };
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body };
+        // And to the cameras of the made moves the Pokemon of this battle know (BUG-5e1a7c0a).
+        let cast = |side: usize| battle.battle.party_order[side].iter().chain(battle.battle.mons.iter().skip(side).step_by(2))
+            .chain(battle.battle.foe_bench.iter().filter(move |_| side == 1));
+        let mut who: Vec<u32> = (0..2).flat_map(|side| cast(side).map(|m| m.personality)).collect();
+        who.sort_unstable();      // (a switch only reorders them: the same cast)
+        who.dedup();
+        let made = || made_play::made_cameras(stage_local, &[0, 1].map(|side| cast(side)
+            .map(|m| (tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key()))), m.moves.clone())).collect()));
         // Turned so that the foe the map shows lies ahead, as in the arena; else the way RED faces.
         let foe = talked.and_then(|id| field.actors.actors.iter().find(|a| a.object.local_id == id && a.present)).map(|a| (a.at.0 - red.0, a.at.1 - red.1)).filter(|w| *w != (0, 0));
-        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view)
+        battle_onlookers::ring_held(&cells, red, foe.unwrap_or((s.game.facing.0 as i32, s.game.facing.1 as i32)), &view, &who, made)
             .into_iter()
             .map(|o| (people[o.who].0, people[o.who].1.to_string(), layout.frame.world(o.at), layout.frame.rot() * o.facing))
             .collect()
@@ -3668,8 +3754,33 @@ pub(super) fn update(
                         // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
                         let standing = field.actors.standing(id);
                         let seat = (sits && p.letsgo_scenery).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
-                        root.seated = seat.is_some();
+                        // (a made room's floor is the sitter's own: the layer says who sits, and nothing lowers him)
+                        let laid_seats = s.world.laid.as_deref().is_some_and(|l| l.sits(&s.game.map, id));
+                        root.seated = is_seated(seat, sits && laid_seats, standing);
                         transform.translation.y -= seat.unwrap_or(0.);
+                        // (one the layer seats is kept on his seat, facing as it does; without the chair loop he stands beside it; a Pokemon
+                        // has no such loop and stands on its seat, as FireRed draws it there)
+                        let mut seat_way = None;
+                        if thing.map_or(true, |t| t.pokemon) && laid_seats && standing {
+                            let map = s.world.map(&s.game.map);
+                            let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
+                            match seating(thing.is_some(), sits) {
+                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).unwrap_or(0.),
+                                Seating::Sit => {
+                                    let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
+                                    transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    seat_way = Some(way);
+                                }
+                                // (not before his model is read: till then nobody knows what motions it has)
+                                Seating::Beside if gltfs.get(&catalog.gltf(&root.key)).is_some() => {
+                                    let cell = (at[0].round() as i32, at[1].round() as i32);
+                                    let (x, z) = beside(way, |x, z| map.walkable(firered_native_prototype::Cell(cell.0 + x, cell.1 + z)));
+                                    transform.translation.x += x as f32;
+                                    transform.translation.z += z as f32;
+                                }
+                                Seating::Beside => {}
+                            }
+                        }
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         // A swimmer or tuber treads water upright (swim::stance): the same depth, rising, falling and swaying.
                         let mut treading = None;
@@ -3699,6 +3810,7 @@ pub(super) fn update(
                                 }
                             }
                         }
+                        let facing = seat_way.map_or(facing, |(x, z)| firered_native_prototype::Cell(x, z));
                         // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
                         let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         let facing = if root.key == firered_native_prototype::people_models::BOAT_KEY {
@@ -3871,14 +3983,19 @@ pub(super) fn update(
                             AttackClass::Special | AttackClass::Status => 6,
                         };
                         // A made move that names the user's clip by its slot has that one.
-                        let asked = firered_native_prototype::made_move::plays(move_id, false).and_then(|m| m.slot_clip(0, 0));
-                        let clip = asked.map_or_else(|| attack_clip(move_id, class_clip), |(_, clip)| clip);
+                        // Else the one the user's own row gives for its attack step's number (`asked_motion`).
+                        let made = firered_native_prototype::made_move::plays(move_id, false);
+                        let slot = made.and_then(|m| m.slot_clip(0, 0).map(|(_, clip)| clip));
+                        let numbered = made.filter(|_| slot.is_none()).and_then(|m| m.attack_number()).map(|n| asked_motion(n, catalog.0.get(&root.key).map_or(&[][..], |m| m.motions.as_slice())));
+                        root.asked_clip = numbered.and_then(|(_, name)| name.map(str::to_owned));
+                        let clip = slot.or(numbered.map(|(clip, _)| clip)).unwrap_or_else(|| attack_clip(move_id, class_clip));
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
                     Some(battle_director::Act::Clip { side, clip }) if *side == i => {
+                        root.asked_clip = None;
                         root.action = Some((*clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
@@ -3896,6 +4013,7 @@ pub(super) fn update(
                 let (count, asked) = director.player.made_clip[i];
                 if directed && count != root.clip_seen {
                     root.clip_seen = count;
+                    if asked == made_move::Asked::Special { root.asked_clip = None; }
                     (root.action, root.acting) = asked_action(asked, now, root.action, root.acting);
                 }
                 let landing = directed && director.player.landing[i];
@@ -4116,7 +4234,7 @@ pub(super) fn update(
             }
         }
         if let Some((clip, until)) = root.action {
-            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
+            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; root.asked_clip = None; }
         }
         if matches!(root.role, Role::Player) && p.character_animation && !p.menu {
             if let Some(motion) = preview.0 { root.motion = motion; }
@@ -4217,6 +4335,11 @@ pub(super) fn update(
                 player.stop(*node);
             }
         }
+        // The clip a move asked by name stands in its class clip's place; every other attack has the model's own.
+        let asked = root.asked_clip.as_ref().filter(|_| matches!(root.motion, 3 | 6)).and_then(|n| playback.named.iter().find(|(m, _)| m == n)).map(|&(_, node)| node);
+        let home = playback.home;
+        playback.clips[3] = asked.filter(|_| root.motion == 3).unwrap_or(home[0]);
+        playback.clips[6] = asked.filter(|_| root.motion == 6).unwrap_or(home[1]);
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && (matches!(playback.current, 3..=6) || playback.current == LAND) && root.motion == playback.current && over() {
@@ -4412,7 +4535,7 @@ mod ride_clock_tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).repeat().seek_to(at);
-        let playback = Playback { owner, clips: [node; 17], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        let playback = Playback { owner, clips: [node; 17], home: [node; 2], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
         world.spawn((player, playback)).id()
     }
 
@@ -4758,7 +4881,7 @@ impl Character {
         }
     }
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, clip_seen: 0, run_seen: 0, landed: false, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, water_y: 0., gliding: false, sway: 0., floating: 0., tube: None, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, mood: None, ride_rate: 1., rider_lift: 0., hop: Default::default(), bows_seen: 0, seated: false, asked_clip: None, clip_seen: 0, run_seen: 0, landed: false, in_light: false, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4868,6 +4991,14 @@ fn attack_clip(move_id: &str, class_clip: usize) -> usize {
     let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
     named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
 }
+/// The user's clip for the attack motion number a move's step asks (BUG-5e1a7c36, D-2134): the class clip it stands for and, where
+/// the Pokemon's own `row` names one, that clip (column number - 30: a reading of Let's Go's table); else the split of the numbers.
+fn asked_motion(number: u32, row: &[String]) -> (usize, Option<&str>) {
+    match number.checked_sub(30).and_then(|i| row.get(i as usize)).filter(|name| !name.is_empty()) {
+        Some(name) => (if name.starts_with("ba20") { 3 } else { 6 }, Some(name)),
+        None => (made_move::attack_split(number), None),
+    }
+}
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
@@ -4887,6 +5018,20 @@ fn asked_action(asked: made_move::Asked, now: f32, action: Option<(usize, f32)>,
 mod asked_clip_tests {
     use super::*;
     use made_move::Asked;
+
+    #[test]
+    fn the_users_clip_is_the_one_its_own_row_names() {
+        // PIKACHU's and GOLEM's rows of Let's Go's table, numbers 30 to 42.
+        let row = |slots: [usize; 13]| slots.map(|v| if v < 4 { format!("ba20_buturi{:02}", v + 1) } else { format!("ba21_tokusyu{:02}", v - 3) }).to_vec();
+        let (pikachu, golem) = (row([1, 4, 1, 1, 0, 0, 1, 1, 4, 5, 4, 4, 4]), row([0, 4, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4]));
+        assert_eq!(asked_motion(33, &pikachu), (3, Some("ba20_buturi02")));
+        assert_eq!(asked_motion(39, &pikachu), (6, Some("ba21_tokusyu02")));
+        assert_eq!(asked_motion(38, &golem), (6, Some("ba21_tokusyu01")), "EXPLOSION stays on its own ball");
+        assert_eq!(asked_motion(33, &[]), (3, None), "no row: the split");
+        assert_eq!(asked_motion(38, &[]), (6, None));
+        let held: Vec<String> = golem.iter().enumerate().map(|(i, n)| if i == 8 { String::new() } else { n.clone() }).collect();
+        assert_eq!(asked_motion(38, &held), (6, None), "a clip the model does not hold");
+    }
 
     #[test]
     fn a_named_asking_starts_the_special_clip_and_the_wait_ends_a_hurt_only() {
@@ -5270,6 +5415,50 @@ mod seated_tests {
         assert_eq!((super::swim_motion(0, true, false), super::swim_motion(1, false, true)), (0, 1));
         let lent = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "float_waist_m": 1.07}));
         assert_eq!(lent.float_waist_m, 1.07);
+    }
+
+    /// A made-up chair: a flat seat 0.45 high over one cell, its back standing 0.9 high behind it.
+    fn chair() -> Vec<[[f32; 3]; 3]> {
+        let plate = |y: f32, z0: f32, z1: f32| [[[2.6, y, z0], [3.4, y, z0], [3.4, y, z1]], [[2.6, y, z0], [3.4, y, z1], [2.6, y, z1]]];
+        [plate(0.45, 4.7, 5.4), plate(0.9, 4.6, 4.7), plate(0.02, 4., 6.)].concat()
+    }
+
+    #[test]
+    fn a_pokemon_the_layer_seats_stands_on_its_seat_and_a_person_without_the_chair_loop_beside_it() {
+        assert_eq!(super::seating(true, false), super::Seating::OnTop, "PIKACHU and SEEL of Vermilion's Fan Club");
+        assert_eq!(super::seating(false, true), super::Seating::Sit);
+        assert_eq!(super::seating(false, false), super::Seating::Beside);
+    }
+    #[test]
+    fn a_sitter_rests_on_the_top_of_his_own_seat() {
+        let top = seat_top(&chair(), 3., 5., 0.);
+        assert!((top.unwrap() - 0.45).abs() < 1e-5, "the seat, not the back or the floor: {top:?}");
+        assert_eq!(seat_top(&chair(), 8., 5., 0.), None, "no seat under the point");
+        // His waist stands over the seat as Let's Go's sitters stand over theirs.
+        let lift = sit_lift(top, SIT_WAIST);
+        assert!((SIT_WAIST + lift - (0.45 + SIT_WAIST - SEAT_TOP)).abs() < 1e-5, "{lift}");
+        // A loop that sits high (legs crossed) is let down by its own difference.
+        assert!((sit_lift(top, 1.17) - (0.05 + SIT_WAIST - 1.17)).abs() < 1e-5);
+        assert_eq!(sit_lift(None, 0.), 0., "nothing known: where the loop holds him");
+        let made = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "sit_waist_m": 1.17}));
+        assert_eq!(made.sit_waist_m, 1.17);
+    }
+
+    #[test]
+    fn one_without_a_chair_loop_stands_beside_his_seat() {
+        assert_eq!(faced("MOVEMENT_TYPE_FACE_LEFT"), (-1, 0));
+        assert_eq!(faced("MOVEMENT_TYPE_LOOK_AROUND"), (0, 1));
+        assert_eq!(beside((-1, 0), |_, _| true), (1, 0), "behind the chair first");
+        assert_eq!(beside((-1, 0), |x, z| (x, z) == (0, 1)), (0, 1), "else the next free cell");
+        assert_eq!(beside((0, 1), |_, _| false), (0, 0), "none free: where he is");
+    }
+
+    #[test]
+    fn one_whose_layer_says_he_sits_sits_where_he_stands() {
+        assert!(is_seated(None, true, true), "a made room: no table of seat heights");
+        assert!(!is_seated(None, true, false), "not while he walks");
+        assert!(!is_seated(None, false, true), "nobody says so");
+        assert!(is_seated(Some(0.4), false, true));
     }
 
     #[test]

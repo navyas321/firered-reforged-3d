@@ -45,6 +45,9 @@ const TINT_DISTANCE: f32 = 0.3;
 /// A tint of the backdrop stands behind each battler's spot by this share of the model's height, and this many metres more.
 const BEHIND_BY: f32 = 1.;
 const BEHIND_GAP: f32 = 0.25;
+/// How far the sheet behind a move stands while the arena is away (metres): beyond the widest floor a move lays (125 m across),
+/// short of the camera's far plane (600 m).
+const ARENA_AWAY_AT: f32 = 400.;
 
 /// How far along the camera's forward the tint quad stands (metres). A tint of the whole screen (a flash, an invert, an overlay):
 /// `TINT_DISTANCE`, in front of everything. A tint of the backdrop alone (BUG-7b2dfc40: FireRed's blend of the background palette, which
@@ -57,6 +60,16 @@ pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)], room: f3
     }
     let most = (room - 0.05).max(BEHIND_GAP);
     battlers.iter().map(|(depth, height)| depth + (height * BEHIND_BY + BEHIND_GAP).min(most)).fold(TINT_DISTANCE, f32::max)
+}
+
+/// Where a darkening's sheet stands, and whether its part on the ground is wanted: (metres along the camera's forward, ground).
+/// With the arena gone for a move (`away`) the colour behind is one far sheet with no part on the ground: every part of the move,
+/// solid or blended, on the ground or over it, stands in front of it (BUG-b2c8d680: the ground part covered the open box's walls).
+pub(super) fn tint_place(on_backdrop: bool, away: bool, battlers: &[(f32, f32)], room: f32) -> (f32, bool) {
+    if on_backdrop && away {
+        return (ARENA_AWAY_AT, false);
+    }
+    (tint_distance(on_backdrop, battlers, room), on_backdrop)
 }
 
 /// The veil of the backdrop that lies on the ground (with `TintQuad`, in the same material).
@@ -404,6 +417,17 @@ fn spawn_tint(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asset
     c.spawn((veil(TintQuad), on_the_ground(), Mesh3d(lying), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
 }
 
+/// Stands both darkenings' meshes, the one over the view's and the one behind the Pokemon's, at the first that is wanted: a veil
+/// made only when it was first wanted showed a picture late, and a move's fade left that one picture bare.
+fn stand_veils(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, standing: [bool; 2]) {
+    if !standing[0] {
+        spawn_tint(c, meshes, materials);
+    }
+    if !standing[1] {
+        spawn_under(c, meshes, materials);
+    }
+}
+
 /// A sheet like the veils', drawn covering nothing all through a battle. A sheet's render pipeline is built the first time one
 /// is drawn, which can take seconds, and nothing of that kind shows until then: the first darkening of a run stood out in one
 /// picture, half way through its look, after a whole move's light had shown nothing (BUG-5e1a7ba7).
@@ -483,8 +507,9 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut last: Local<Last>,
-    (prefs, sim, scenery): (Res<Preferences>, Res<Simulation>, Res<models::Scenery>),
+    (prefs, sim, scenery, arena): (Res<Preferences>, Res<Simulation>, Res<models::Scenery>, Option<Res<battle_stage::MoveStage>>),
 ) {
+    let away = arena.is_some_and(|gone| gone.0);
     let height = |side: usize| -> f32 { roots.iter().find(|ch| ch.ready && ch.battle_side() == Some(side)).map_or(0.7, |ch| catalog.height(&ch.key).max(0.2)) };
     // The stage's measures: FireRed's two Pokemon are ~104 pixels apart on its 240 pixel wide screen (the single battle's two, in a
     // double too: the pixel is the screen's, not the layout's).
@@ -507,22 +532,19 @@ pub(super) fn update(
     // a veil behind the battlers may stand too.
     for (under, colour, on_backdrop, falls) in [(false, out.tint, out.tint_on_backdrop, out.tint_falls), (true, out.under, true, false)] {
         let want = if colour[3] > 0.002 { Some(colour) } else { None };
-        let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
+        let (tint_at, on_floor) = cam_pose.map_or((TINT_DISTANCE, false), |(pos, rot)| {
             let forward = rot * Vec3::NEG_Z;
             let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
-            tint_distance(on_backdrop, &battlers, battle_strip::back_room())
+            tint_place(on_backdrop, away, &battlers, battle_strip::back_room())
         });
-        if want.is_some() && !tint.iter().any(|t| t.6 == under) {
-            if under {
-                spawn_under(&mut c, &mut meshes, &mut materials);
-            } else {
-                spawn_tint(&mut c, &mut meshes, &mut materials);
-            }
+        let standing = [tint.iter().any(|t| !t.6), tint.iter().any(|t| t.6)];
+        if want.is_some() {
+            stand_veils(&mut c, &mut meshes, &mut materials, standing);
         }
         // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
         let size = 6. / TINT_DISTANCE * tint_at;
         // Only a veil of the backdrop has a lower edge to close.
-        let floor = cam_pose.filter(|_| on_backdrop).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
+        let floor = cam_pose.filter(|_| on_floor).and_then(|(pos, rot)| tint_floor(pos, rot * Vec3::NEG_Z, tint_at, layout.battler(0), layout.battler(1), size));
         // A tint that falls is gone at the walls: the upright quad alone, its corners' strength by their height on the screen.
         let floor = floor.filter(|_| !falls);
         let half_view = match cam { Some((_, Projection::Perspective(p))) => tint_at * (p.fov * 0.5).tan(), _ => size * 0.5 };
@@ -944,6 +966,23 @@ mod tests {
     }
 
     /// Let's Go's Harden turns its user flat black for a moment (its frames: reference harden sheet, frame 34): the file's power 1
+    /// FLAME WHEEL on the ninety seventh program: one picture at full brightness in the middle of the darkening. Where its fade
+    /// begins the darkening behind the Pokemon passes to the second veil, which was made only then and showed a picture late.
+    #[test]
+    fn the_veil_behind_the_pokemon_stands_from_the_first_darkening() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world
+            .run_system_once(|mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+                stand_veils(&mut c, &mut meshes, &mut materials, [false; 2]);
+            })
+            .expect("the system runs");
+        let mut q = world.query_filtered::<Has<UnderVeil>, With<TintQuad>>();
+        let under: Vec<bool> = q.iter(&world).collect();
+        assert_eq!((under.iter().filter(|u| !**u).count(), under.iter().filter(|u| **u).count()), (2, 2));
+    }
+
     /// stands for the user's darkening. A wash of light on it, and any wash on the other side, keep the bound.
     #[test]
     fn a_made_move_darkens_its_user_as_far_as_its_file_says() {
@@ -1288,5 +1327,16 @@ mod tests {
         assert_eq!(p.mon_pose[0], move_tasks::Pose::REST);
         // The kinds the looks played are counted.
         assert!(p.tasks_played["battler_hide"] >= 1 && p.tasks_played["battler_show"] >= 1, "{:?}", p.tasks_played);
+    }
+
+    /// BUG-b2c8d680: with the arena gone for a move, the black behind is one far sheet and nothing of it lies on the ground, where
+    /// the move's own floor, box and dome stand.
+    #[test]
+    fn with_the_arena_gone_the_colour_behind_is_one_far_sheet() {
+        let battlers = [(5., 1.7), (8., 0.6)];
+        let (at, ground) = super::tint_place(true, true, &battlers, 1.);
+        assert!(at > 200. && at < 600. && !ground, "farther than any part of a move (125 m sheet) and short of the camera's far plane: {at} {ground}");
+        assert_eq!(super::tint_place(true, false, &battlers, 1.), (super::tint_distance(true, &battlers, 1.), true), "with the arena, as before");
+        assert_eq!(super::tint_place(false, true, &battlers, 1.), (super::tint_distance(false, &battlers, 1.), false), "a flash stays before the lens");
     }
 }

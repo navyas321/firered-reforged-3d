@@ -1234,3 +1234,11 @@ def test_a_thing_on_a_desk_lies_on_the_desk_not_inside_what_stands_there():
     # each to the free part of its cell's top: before the frame, and before the cup, clear of the tall books
     # (13.25 lay under the tea cup's saucer, which is wider than the part's middle says: a tenth of a cell further, BUG-5e1a7bde)
     assert anchors.on_tables(fr, cells, furniture, shown) == {"npc:9": [11.15, 0.78, 9.7], "npc:10": [13.15, 0.78, 9.7]}
+
+
+def test_a_thing_on_a_table_lies_on_the_part_drawn_not_past_its_edge():
+    """S.S. Anne's cabin 5: the desk's faces end at x 3.14, its cell list still holds (3, 3): the ball at the cell's middle hung in the air."""
+    here = {"tiles": [[0] * 8] * 8, "cells": [1 << 10] * 64, "npcs": [npc(1, (3, 3), graphics="OBJ_EVENT_GFX_ITEM_BALL")]}
+    desk = {"name": "made/bm_desk01", "cells": [[2, 3], [3, 3]], "at": [2.65, 0.65, 3.3], "box": [2.16, 2.13, 3.14, 4.47]}
+    got = anchors.on_tables(here, {"npc:1": (3, 3)}, [desk], {})
+    assert desk["box"][0] <= got["npc:1"][0] <= desk["box"][2], got

@@ -397,7 +397,8 @@ fn pokemon_colour(col: vec3<f32>, in: VertexOutput, turn: f32) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -660,12 +661,13 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
 // direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
 // object_shading with a flat ramp. A rock or a cliff that names a light ramp has it in slot 2 and its light colour in `deep` (black where
-// there is none), added where the ramp says: on faces turned almost straight at the light.
+// there is none), added where the ramp says: on faces turned almost straight at the light. A cliff's level lawn top takes none of that
+// light, it is the ground (BUG-5e1a7bdf).
 fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
     var high = 0.0;
-    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u) {
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u && !lawn_top(lg.kind, lg.white.w, pbr_input.world_normal)) {
         high = srgb_encode(textureSampleLevel(t2_tex, t2_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
     }
     let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open);
@@ -682,7 +684,8 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 #endif
     var sdw: vec3<f32>;
     if ((lg.flags & F_T1) != 0u) {
-        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb;
+        // (the material's own colour is on it as on the lit side: a move's tint multiplies that colour, SUPERPOWER's gold)
+        sdw = textureSampleBias(t1_tex, t1_smp, uv, lg.mip_bias).rgb * pbr_bindings::material.base_color.rgb;
     } else {
         let dark = col * DERIVED_DARK;
         let grey = dot(dark, LUMA);
@@ -847,22 +850,23 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.perceptual_roughness = 0.3;
 }
 
-// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank: its picture twice, each layer laid where its own
-// offset says and slid along the shore at Let's Go's one speed (BUG-da3d236c: moved across, the white climbed the sea rocks), white, at the two layers' alpha added times the vertex's (a reading of Let's Go's combiner), and drawn unlit, at the light's tint. A material without the
-// picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_alpha are the twins.)
+// S2c: the foam (Let's Go's wave kind), the white band where water meets the bank, as its own program draws it (wave_com.bnsh_fsh,
+// BUG-5e1a7bd0): its picture twice, each layer read from the bottom less its own offsets and slid along the strip at Let's Go's one speed
+// (BUG-da3d236c: never across), colours and covers summed with no cap, times the vertex's, and written with alpha 0 to be added. A
+// material without the picture of its own keeps its colour pulled toward white. (letsgo_material::band_uv and band_light are the twins.)
 fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let c = (*pbr_input).material.base_color;
-    var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a);
+    var white = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65) * c.a, 0.0);
 #ifdef VERTEX_UVS_A
     if ((lg.flags & F_T0) != 0u) {
         let t = globals.time * BAND_RATE;
-        let a1 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.xy + vec2<f32>(t, 0.0), lg.mip_bias).a;
-        let a2 = textureSampleBias(t0_tex, t0_smp, in.uv + lg.scroll_b.zw + vec2<f32>(t, 0.0), lg.mip_bias).a;
-        var va = 1.0;
+        let one = textureSampleBias(t0_tex, t0_smp, vec2<f32>(in.uv.x - lg.scroll_b.x - t, 1.0 - in.uv.y + lg.scroll_b.y), lg.mip_bias);
+        let two = textureSampleBias(t0_tex, t0_smp, vec2<f32>(in.uv.x - lg.scroll_b.z - t, 1.0 - in.uv.y + lg.scroll_b.w), lg.mip_bias);
+        var vc = vec4<f32>(1.0);
 #ifdef VERTEX_COLORS
-        va = in.color.a;
+        vc = in.color;
 #endif
-        white = vec4<f32>(vec3<f32>(1.0), saturate(a1 + a2) * va);
+        white = vec4<f32>((one.rgb + two.rgb) * vc.rgb * ((one.a + two.a) * vc.a), 0.0);
     }
 #endif
     (*pbr_input).material.base_color = white;
@@ -992,8 +996,8 @@ fn ground_whole(in: VertexOutput) -> vec3<f32> {
 
 // A level face of a cliff that lays the lawn again (white.w 1) is the ground: it lies beside floors of the same two pictures (Seafoam B3F's
 // floor under its grass), so it places the blend picture as they do, by the first coordinates the file names for it (Tex00_UV 0); by the
-// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). Its
-// rim light stays: the cliff's file switches RimLight on.
+// world's, the two soil pictures mixed otherwise on each side and a straight step in tone ran along the floor's edge (BUG-5e1a7bdf). It is
+// lit as the ground too, no ramp light and no rim: a ground lies in it in one plane (1,577 cells in 24 zones).
 fn lawn_top(kind: u32, mixed: f32, normal: vec3<f32>) -> bool {
     return kind == KIND_CLIFF && mixed > 0.5 && mixed < 1.5 && normalize(normal).y > 0.99;
 }
@@ -1284,7 +1288,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (lg.kind == KIND_WAVE) {
         // The white band is not a solid thing: its own white, at the light and level water takes (BUG-5e1a7bd0).
         let light = char_light(pbr_input).full / lg.light_ref;
-        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, pbr_input.material.base_color.a);
+        out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, 0.0);
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {
@@ -1324,7 +1328,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let ndv = saturate(select(facing_eye, abs(facing_eye), (lg.flags & F_FOLIAGE) != 0u));
         // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
         let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
-        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
+        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep * select(1.0, 0.0, lg.base.w > 1.5 && lawn_top(lg.kind, lg.white.w, in.world_normal));
         // A made object's rim lies between the file's two edges (RimLight_Min, RimLight_Max); outside them it adds nothing.
         var edge_of = pow(1.0 - ndv, 3.0);
         if (lg.kind == 0u && lg.rim.y > lg.rim.x && (lg.flags & (F_FOLIAGE | F_LEAVES | F_CARD)) == 0u) {
@@ -1357,7 +1361,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
-            lit = classic_colour(lit, in, pbr_input);
+            // A move's wash is laid as the material's own light (move_screen.rs `washed`): the hue rebuild would take its colour
+            // for the pictures', so it runs without it and the wash is added after (BUG-ad706e76).
+            let laid = pbr_input.material.emissive.rgb * mix(1.0, view_bindings::view.exposure, pbr_input.material.emissive.a);
+            lit = classic_colour(lit - laid, in, pbr_input) + laid;
             // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
             // side's saturation boost (boosted, a yellow rim turned a saturated green-yellow fringe).
             let col = pbr_input.material.base_color.rgb;

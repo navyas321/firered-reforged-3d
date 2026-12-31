@@ -1,7 +1,13 @@
 """The cell table of an added place (added_cells.py): FireRed's own cells, made up here, to the zone file's floor, heights and walls."""
 import pytest
 
+import json
+import os
+
 import added_cells
+import arenas
+import made_ground
+import make_zone
 
 GRASS, SAND, STAIRS, ICE, THIN, LADDER, PIT, DROP_SOUTH = 0x02, 0x21, 0x2A, 0x23, 0x26, 0x61, 0x66, 0x3B
 
@@ -279,14 +285,16 @@ def test_a_fir_at_the_edge_of_a_lawn_over_a_cliff_lies_at_the_lawn_and_is_no_pit
 
 
 def test_a_cave_s_pale_ground_is_a_paler_floor_and_the_dotted_hole_s_is_icy():
-    """BUG-5e1a7c22: FireRed lays a broad pale ring round the gem's stone, and the Sapphire Room's whole floor is pale blue."""
+    """BUG-5e1a7c22: FireRed lays a broad pale ring round the gem's stone, and the Sapphire Room's floor is the same dry stone as the floors over it."""
     def kinds(name, tileset, metatiles, kind='cave'):
         made = place(['.....'], {}, metatiles, tilesets=('primary/general', tileset))
         got = added_cells.table(dict(made, id=name), zone(['.....'], kind))
         return [kind_of(got, x, 0) for x in range(5)]
     plain = {(x, 0): 0x281 for x in range(5)}
-    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'sand', 'cave', 'sand', 'cave']
-    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['ice', 'sand', 'ice', 'sand', 'ice']
+    assert kinds('mt_ember_ruby_path_b5f', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4, (3, 0): 0x300}) == ['cave', 'pale', 'cave', 'pale', 'cave']
+    assert kinds('dotted_hole_sapphire_room', 'secondary/navel_rock', {**plain, (1, 0): 0x346, (3, 0): 0x2F4}) == ['cave', 'pale', 'cave', 'pale', 'cave']
+    # one pale tile alone in a place is a fleck of its floor (the Ember Spa draws it as its neighbours): no patch of another stone
+    assert kinds('kindle_road_ember_spa', 'secondary/mt_ember', {**plain, (1, 0): 0x2FC}) == ['cave'] * 5
     assert kinds('navel_rock_fork', 'secondary/navel_rock', plain) == ['cave'] * 5      # Navel Rock's own halls stay as they are
     assert kinds('mt_ember_exterior', 'secondary/mt_ember', {**plain, (1, 0): 0x2F4}, 'route') == ['grass'] * 5
 
@@ -305,3 +313,110 @@ def test_the_middle_of_fire_red_s_path_block_is_the_path_and_no_pale_sand():
     was = dict(zone(['...']), floor_kinds={'p': 'path'}, floor=['ppp'])
     got = added_cells.table(place(['...'], {}, metatiles={(0, 0): 0xD0, (1, 0): 0xD9, (2, 0): 0xD9}), was)
     assert [got['floor_kinds'][c] for c in got['floor'][0]] == ['path'] * 3
+
+
+def test_the_dotted_hole_s_four_floors_are_dry_stone_with_a_pale_platform_and_its_slab():
+    """BUG-5e1a7c22, seen on the mend: B1F to B4F took the Sapphire Room's ice by their name, white glints like rain; FireRed draws a dry
+    cobble floor, in its middle a pale platform, and on it the braille slab, which stood as a boulder."""
+    for floor in ('b1f', 'b2f', 'b3f', 'b4f'):
+        made = place(['.....'], {}, {**{(x, 0): 0x281 for x in range(5)}, (1, 0): 0x2F3, (2, 0): 0x2C0, (3, 0): 0x305},
+                     tilesets=('primary/general', 'secondary/navel_rock'))
+        made['signs'] = [{'at': [2, 0], 'script': 'X_EventScript_BrailleUp'}]
+        made['tiles'], made['behaviors'], made['cells'] = made['tiles'] * 3, made['behaviors'] * 3, made['cells'] * 3
+        made['signs'][0]['at'] = [2, 1]
+        got = added_cells.table(dict(made, id='dotted_hole_' + floor), zone(['.....', '..#..', '.....'], 'cave'))
+        assert [kind_of(got, x, 1) for x in (0, 1, 3, 4)] == ['cave', 'pale', 'pale', 'cave'], floor
+        assert got['slabs'] == [[2, 1, 1]], floor
+
+
+def test_a_braille_message_on_a_cave_wall_is_found_for_its_slab():
+    """BUG-5e1a7c22: the Sapphire Room's north wall wears FireRed's braille slab above the gem, and ours wore bare rock."""
+    made = place(['.....', '.....'], {}, {(x, z): 0x281 for x in range(5) for z in range(2)}, tilesets=('primary/general', 'secondary/navel_rock'))
+    made['signs'] = [{'at': [2, 0], 'script': 'X_EventScript_Braille'}, {'at': [3, 1], 'script': 'X_EventScript_Sign'}]
+    got = added_cells.table(dict(made, id='dotted_hole_sapphire_room'), zone(['##.##'.replace('.', '#'), '.....'], 'cave'))
+    assert got['wall_slabs'] == [[2, 0, 1]]
+    outside = added_cells.table(dict(made, id='x'), zone(['#####', '.....'], 'route'))
+    assert 'wall_slabs' not in outside
+
+
+def test_every_braille_cell_of_the_ruby_path_s_reading_room_carries_a_plate():
+    """BUG-5e1a7c2a: B4F's twenty-seven braille cells stood as bare blocks of rock. FireRed lays the letters on the floor: three cells make
+    one plate (0x350 0x351 0x352), 0x353 is a plate of one cell."""
+    rows = ['.............', '.###.###.#...', '.............', '.###.###.#...', '.............']
+    tiles, signs = {}, []
+    for z in (1, 3):
+        for first in (1, 5):
+            tiles.update({(first + i, z): 0x350 + i for i in range(3)})
+        tiles[9, z] = 0x353
+    signs = [{'at': list(c), 'script': 'X_EventScript_Braille'} for c in sorted(tiles)]
+    made = place(['.' * 13] * 5, {}, tiles, tilesets=('primary/general', 'secondary/mt_ember'))
+    made['signs'] = signs
+    got = added_cells.table(dict(made, id='mt_ember_ruby_path_b4f'), zone(rows, 'cave'))
+    assert got['slabs'] == [[1, 1, 3], [5, 1, 3], [9, 1, 1], [1, 3, 3], [5, 3, 3], [9, 3, 1]]
+    assert sum(w for _, _, w in got['slabs']) == len(signs) and 'wall_slabs' not in got
+    assert all(got['walls'][z][x] == ' ' for x, z in tiles), 'no rock of a wall on a plate\'s cell'
+
+
+def test_a_slanting_coasts_tile_is_said_as_a_slant():
+    """FireRed's 0x27A (land to the south-east) and 0x27C (to the south-west): half sea, half cliff, each was a whole square of rock."""
+    fm = place(['WWXX', 'WXXX'], {}, {(2, 0): 0x27A, (1, 1): 0x27A})
+    got = added_cells.applied(fm, dict(zone(['~~#.', '~#..']), walls=['  r ', ' r  ']))
+    assert got['slants'] == [[2, 0, 1], [1, 1, 1]]
+    assert added_cells.applied(place(['XXWW'], {}, {(1, 0): 0x27C}), dict(zone(['.#~~']), walls=[' r  ']))['slants'] == [[1, 0, -1]]
+    other = place(['WWXX'], {}, {(2, 0): 0x27A}, tilesets=('primary/building',))
+    assert 'slants' not in added_cells.applied(other, dict(zone(['~~#.']), walls=['  r ']))
+    view = __import__('made_water').under_rocks(got)      # the water runs under its open half; the walking keeps FireRed's shut cell
+    assert view['cells'] == ['~~~.', '~~..'] and got['cells'] == ['~~#.', '~#..']
+    assert view['heights'][0][2] == got['heights'][0][1] and view['heights'][1][1] == got['heights'][1][0]
+
+
+def test_a_plateau_s_rim_is_the_path_it_rims_and_mt_ember_s_stays_sand():
+    # SAFARI WEST (26,20): metatile 0x207 is the plateau's rim, the same tan as the way beside it (0x0D9) with a thin line: laid as sand
+    # it was a pale band one cell wide; on Mt. Ember's and Sevault's tilesets the same tile edges a sand way (BUG-5e1a7c39)
+    cells = dict(place(['     '], {(0, 0): 0x0C}, metatiles={(0, 0): 0x207, (1, 0): 0x0D9}, tilesets=('primary/general', 'secondary/fuchsia_city')))
+    walked = dict(zone(['.....']), floor=['ppppp'], floor_kinds={'p': 'path'})
+    got = added_cells.table(cells, walked)
+    assert [kind_of(got, x, 0) for x in range(2)] == ['path', 'path']
+    ember = place(['     '], {(0, 0): 0x0C}, metatiles={(0, 0): 0x207}, tilesets=('primary/general', 'secondary/sevii_islands_123'))
+    assert kind_of(added_cells.table(ember, walked), 0, 0) == 'sand'
+
+
+def test_a_mountain_top_wears_the_ground_firereds_tile_draws_and_walks_as_before():
+    # BUG-5e1a7c39: Mt. Ember's sand way (metatile 0x385 and its edges, behaviour 0x0C) was laid as rock like the tops beside it
+    sand = {(0, 0): 0x385, (1, 0): 0x2C1, (2, 0): 0x207}
+    rows = ['....', '####']
+    fm = place(['    ', 'XXXX'], {(x, 0): 0x0C for x in range(4)}, metatiles={**sand, (3, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_123'))
+    asked = dict(zone(rows), walls=['    ', 'rrrr'])
+    got = added_cells.table(fm, asked)
+    assert [kind_of(got, x, 0) for x in range(4)] == ['sand', 'sand', 'sand', 'rock']
+    assert asked['cells'] == rows and asked['walls'] == ['    ', 'rrrr'] and 'cells' not in got      # the walk and the shut tops as they were
+
+
+def test_a_sevault_mountain_top_is_sand_by_its_own_tilesets_tile():
+    fm = place(['   '], {(x, 0): 0x0C for x in range(3)}, metatiles={(0, 0): 0x349, (1, 0): 0x351, (2, 0): 0x332},
+               tilesets=('primary/general', 'secondary/sevii_islands_67'))
+    got = added_cells.table(fm, zone(['...']))
+    assert [kind_of(got, x, 0) for x in range(3)] == ['sand', 'sand', 'greystone']
+
+
+def test_birth_island_s_burnt_ground_is_the_grey_stone_of_a_cave_wherever_its_tiles_lie():
+    """BUG-5e1a7c48: FireRed draws DEOXYS's ground grey and stony, unlike any path of the islands; Let's Go's brown rock was laid there.
+    Its floor kind is its own, worn in Rock Tunnel's grey floor, walked and fought on as rock is."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[12, 12, 0, 12], cells=[0x329, 0x332, 0x359, 0x340])
+    zone = dict(width=4, kind='route')
+    assert [added_cells._ground(place, zone, x, 0) for x in range(4)] == ['greystone', 'greystone', 'greystone', 'sand']
+    letter = added_cells.LETTERS['greystone']
+    assert list(added_cells.LETTERS.values()).count(letter) == 1
+    table = json.load(open(os.path.join(os.path.dirname(__file__), 'dress.json'), encoding='utf-8'))
+    assert table['ground_from']['greystone'] == {'from': 'r010d0101', 'material': 'greenblend01_com'}
+    assert 'greystone' in made_ground.BARE and 'greystone' in make_zone.TRODDEN
+    assert arenas.fought_as('greystone') == 'rock' and arenas.fought_as('sand_safe') == 'sand'
+
+
+def test_birth_island_s_stone_is_stone_to_its_tip_and_down_its_middle():
+    """BUG-5e1a7c48: the two metatiles that draw the tip of the grey ground (0x359) and its middle cell (0x35A) are walked as plain floor,
+    so they came out lawn between the rock: two brown squares with grass where FireRed's middle is bare."""
+    place = dict(tilesets=['primary/general', 'secondary/sevii_islands_67'], behaviors=[0, 0, 0], cells=[0x359, 0x35A, 0x008])
+    zone = dict(width=3, kind='route')
+    assert [added_cells._ground(place, zone, x, 0) for x in range(3)] == ['greystone', 'greystone', 'grass']

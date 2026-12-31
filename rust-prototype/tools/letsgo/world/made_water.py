@@ -24,7 +24,6 @@ BAND_LIFT, BAND_UP, BAND_U = 0.02, 0.19, 0.7
 # A fall's band at a row is wavy and soft, as FireRed draws it (BUG-5e1a7c23): both edges move up and down the slope together, WAVE cells
 # either way, a crest each CREST cells, in PIECES short pieces a crest, and the strip runs FEATHER cells further at each side to nothing.
 WAVE, CREST, PIECES, FEATHER = 0.06, 0.7, 6, 0.05
-FOAM_ALPHA = 255      # the foot of a fall: the picture's own alpha whole
 FALL_NET = 4      # how often the fall's net lies across for once along (Diamond's own foam net on its fall)
 SINK = 0.12      # a sheet level with its land lies this far under it (the game's own pond sink)
 # Where Let's Go keeps the water of each kind of place: {water_kind: a zone, or a pack of an area}
@@ -60,9 +59,20 @@ def under_rocks(zone):
     """`zone` with the water running under its rocks (`searocks`) and lying in its shut pools (`pools`): the cells its ground and sheet are
     made by. The walking keeps its own."""
     rocks = {(x, z) for key in ('searocks', 'pools') for x, z in zone.get(key, ())}
-    if not rocks:
+    slants = zone.get('slants') or ()
+    if not rocks and not slants:
         return zone
-    return dict(zone, cells=[''.join('~' if (x, z) in rocks else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])
+    wet = rocks | {(x, z) for x, z, _ in slants}
+    out = dict(zone, cells=[''.join('~' if (x, z) in wet else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])])
+    if slants and zone.get('heights'):      # a slanting coast's cell is water at its sea's height, not at the land's
+        heights = [list(row) for row in zone['heights']]
+        for x, z, side in slants:
+            for m, n in ((x - side, z), (x, z - 1)):
+                if 0 <= n < len(heights) and 0 <= m < len(heights[n]) and zone['cells'][n][m] == '~':
+                    heights[z][x] = heights[n][m]
+                    break
+        out['heights'] = heights
+    return out
 
 
 def falls_of(zone):
@@ -204,7 +214,8 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 into += WAVE * math.sin(2 * math.pi * (ox + px) / CREST)
                 # (over the lip it lies flat on the head's water, not on the slope carried on up)
                 y = min(falling[0] + (falling[1] - falling[0]) * into, high) + BAND_LIFT
-                return ((px, round(y, 4), round(z + into, 4)), (-BAND_U * (ox + px), v), alpha)
+                # the game reads the band from the picture's bottom (BUG-5e1a7bd0): written turned over, crest downhill
+                return ((px, round(y, 4), round(z + into, 4)), (-BAND_U * (ox + px), round(1 - v, 2)), alpha)
             east, west = ends_x
             cuts = max(1, math.ceil((east - west) * PIECES / CREST))
             xs = [round(east + (west - east) * i / cuts, 4) for i in range(cuts + 1)]
@@ -215,8 +226,9 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
         for dx, dz in shores:
             top = round(min(height(x + dx, z + dz), level + BAND_UP), 4)
             foot = (x + dx, z + dz) in falls
-            if foot:      # the fall's whole last row: up to its north edge, on the slope
-                top = round(slope(x + dx, z + dz)[0][0] + BAND_LIFT, 4)
+            if foot:      # on the slope, no higher up it than a shore's third row stands (BUG-5e1a7bd0: read from the bottom it holds the teeth)
+                high, low = slope(x + dx, z + dz)[0]
+                top = round(low + (high - low) * BAND_UP + BAND_LIFT, 4)
             along = (dz, -dx)      # the edge, walked so that the strip's face is up
             start = (x + 0.5 + 0.5 * dx - 0.5 * along[0], z + 0.5 + 0.5 * dz - 0.5 * along[1])
 
@@ -233,9 +245,9 @@ def shapes(zone, cells, lies=None, rock=None, lean=0.5, fall=None):
                 pz = start[1] + end * along[1] + stretch * along[1] + under(dx, dz) * dz
                 u = BAND_U * ((ox + px) * along[0] + (oz + pz) * along[1])
                 if row == 2 and foot:
-                    px, pz = px + dx, pz + dz
+                    px, pz = px + dx * BAND_UP, pz + dz * BAND_UP
                 px, pz = round(px, 4), round(pz, 4)
-                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), FOAM_ALPHA if foot else BAND_ALPHA)
+                return ((px - into * dx, top if row == 2 else round(level + BAND_LIFT, 4), pz - into * dz), (u, v), BAND_ALPHA)
             for row in (0, 1):
                 a, b, c, d = point(0, row), point(1, row), point(1, row + 1), point(0, row + 1)
                 band += [a, c, b, a, d, c]
