@@ -2416,7 +2416,7 @@ def test_an_undrawn_parent_still_bears_its_children():
 
 
 def waza(folder, name):
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', folder, name)
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', folder, name)
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
     with open(path, 'rb') as f:
@@ -2437,7 +2437,7 @@ def test_earthquakes_guide_is_still_not_drawn():
 
 def test_pound_s_and_tackle_s_hit_flecks_square_their_colour():
     """BUG-5e1a7c3e: ew008_hit kona_plus02 reads another picture between the sample and the product."""
-    path = os.path.join(os.environ.get('FIRERED_LG_ROMFS', r'C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs'), 'bin', 'battle', 'waza', 'particle', 'ew008', 'ew008_hit.ptcl')
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew008', 'ew008_hit.ptcl')
     if not os.path.isfile(path):
         pytest.skip('no Let\'s Go files here')
     with open(path, 'rb') as f:
