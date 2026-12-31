@@ -152,6 +152,18 @@ def test_a_fixed_gradient_steps_and_does_not_glide():
     assert abs(at(alpha, 0.6)[0] - 0.5) < 0.01 and abs(at(colour, 0.6)[1] - 0.5) < 0.01
 
 
+def test_a_fixed_gradient_keeps_its_step_through_the_start_colour():
+    """BUG-5e1a7c4e (D-2348 rule 3): the product of the start colour and the colour over life kept one key a moment, so GIGA
+    IMPACT's balls still faded in from 0.2 to the end of their life."""
+    white = {'r': 1.0, 'g': 1.0, 'b': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 1, 'm_NumAlphaKeys': 2, 'key0': dict(white, a=0.0), 'key1': dict(white, a=1.0),
+                'ctime0': 0, 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+    alpha = bd_particles._keys(gradient)[1]
+    for product in (bd_particles._times(bd_particles.WHITE[1], alpha), bd_particles._times(alpha, bd_particles.WHITE[1])):
+        assert [bd_particles._at(product, t) for t in (0.19, 0.21, 0.6)] == [[0.0], [1.0], [1.0]], product
+    assert bd_particles._times([[0.0, 0.5], [1.0, 1.0]], [[0.0, 1.0]]) == [[0.0, 0.5], [1.0, 1.0]], 'no step, one key a moment'
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False

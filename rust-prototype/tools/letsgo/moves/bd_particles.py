@@ -130,8 +130,15 @@ def _at(keys, t):
 
 
 def _times(a, b):
-    """Two runs of keys multiplied, at every time either has one."""
-    return [[t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))] for t in sorted({k[0] for k in a} | {k[0] for k in b})]
+    """Two runs of keys multiplied, at every time either has one; where either steps (two keys at one moment), both sides."""
+    out = []
+    for t in sorted({k[0] for k in a} | {k[0] for k in b}):
+        out.append([t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))])
+        at = [[k for k in keys if k[0] == t] for keys in (a, b)]
+        if any(len(own) > 1 for own in at):
+            after = [own[-1][1:] if own else _at(keys, t) for own, keys in zip(at, (a, b))]
+            out.append([t] + [_n(x * y) for x, y in zip(*after)])
+    return out
 
 
 WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
