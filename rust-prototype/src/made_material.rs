@@ -1244,7 +1244,8 @@ mod cut_tests {
         assert_eq!(shown((1., 1.), (0., 0.), first, second), (second, 1.));
         assert_eq!(shown((1., 1.), (1., 1.), first, second), (first, 1.));
         assert!(super::WGSL.contains("var t = one * two;"));
-        assert!(super::WGSL.contains("} else if (p.join.x > 0.5) {\n        t.a = min(one.a + two.a, 1.0);"));
+        // (they add held to one; under the cut alone they pass it)
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
         assert!(super::WGSL.contains("var colour = mix(p.second.rgb, p.first.rgb, t.rgb);"));
     }
 
