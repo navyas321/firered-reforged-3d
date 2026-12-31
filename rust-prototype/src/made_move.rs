@@ -2638,6 +2638,9 @@ impl Made {
 
     /// What one set's particles are multiplied by at `frame`.
     pub fn set_colour(&self, handle: u32, frame: f32) -> [f32; 4] {
+        if !self.lets_go() {
+            return [1.; 4]; // (the step is empty in Brilliant Diamond's program, D-2340)
+        }
         self.multiplied("particle_colour", Some(handle), frame)
     }
 
@@ -2678,7 +2681,7 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.what == "model") {
             let Some(file) = self.models.get(&s.file).filter(|file| self.animated.contains(file)) else { continue };
             motions.insert((file.as_str(), 0));
-            for p in self.steps.iter().filter(|p| p.what == "model_state" && p.handle == s.handle) {
+            for p in self.steps.iter().filter(|p| self.lets_go() && p.what == "model_state" && p.handle == s.handle) {
                 if let Some(index) = self.states.get(&s.file).and_then(|list| list.iter().position(|n| *n == p.state)) {
                     motions.insert((file.as_str(), index));
                 }
@@ -2764,7 +2767,8 @@ impl Made {
             // The motion it was last asked for, by name: one of the .glb's, or the model's own name for its own.
             let (mut clip, mut began) = (0, s.at);
             let own = s.file.rsplit('/').next().and_then(|n| n.split('.').next()).unwrap_or_default();
-            for p in self.steps.iter().filter(|p| p.what == "model_state" && p.handle == s.handle && p.at <= frame) {
+            // (empty in Brilliant Diamond's program: a model runs on from when it was switched on, D-2340)
+            for p in self.steps.iter().filter(|p| self.lets_go() && p.what == "model_state" && p.handle == s.handle && p.at <= frame) {
                 let named = self.states.get(&s.file).and_then(|list| list.iter().position(|n| *n == p.state));
                 if let Some(index) = named.or_else(|| (p.state == own).then_some(0)) {
                     (clip, began) = (index, p.at);
@@ -3049,7 +3053,8 @@ impl Made {
             // Brilliant Diamond's screen is its own view; Let's Go's places are the lens's centimetres already.
             let view = self.screen && self.on_screen(s) && self.lens_step(s.handle, frame).is_none();
             // The latest stencil command by now.
-            let behind = view && self.steps.iter().rev().find(|p| p.what == "stencil" && p.at <= frame).is_some_and(|p| p.on != 0);
+            // (the particle step's own draw type says where a card of the screen stands, D-2340: the `stencil` step is empty there)
+            let behind = view && s.draw_type == 2;
             out[first..].iter_mut().for_each(|one| (one.lens, one.view, one.behind) = (lens, view, behind));
             let body = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= frame).filter(|_| self.lets_go() && !lens);
             if let Some(body) = body {
@@ -8779,13 +8784,49 @@ mod tests {
         assert_eq!(read("MOVE_SANDSTORM")[2], 0., "a move keeps its own file");
     }
 
+    /// D-2340: the particle step's own draw type says where a screen card stands (1 over the Pokemon, 2 behind them); the
+    /// `stencil` step is empty in Brilliant Diamond's program (the game's own, design/diamond-empty-steps-design-1231.md).
     #[test]
-    fn a_screen_card_is_behind_the_pokemon_while_the_stencil_is_on() {
-        let made = Made::parse(r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"stencil","on":1},
-            {"at":0,"to":80,"do":"particle","handle":1,"file":"f","draw_type":1},{"at":52,"to":52,"do":"stencil","on":0}]},
-            "files":{"f":[{"count":1,"life":90,"size":[1,1,1]}]}}"#).expect("the made-up move reads");
-        assert!(made.sprites(10., anchor)[0].behind);
-        assert!(!made.sprites(60., anchor)[0].behind);
+    fn a_screen_card_stands_by_its_draw_type_not_by_the_stencil() {
+        let card = |kind: u32, stencil: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":90,"steps":[{stencil}{{"at":0,"to":80,"do":"particle","handle":1,"file":"f","draw_type":{kind}}}]}},
+                "files":{{"f":[{{"count":1,"life":90,"size":[1,1,1]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let on = r#"{"at":0,"to":0,"do":"stencil","on":1},"#;
+        assert!(!card(1, on).sprites(10., anchor)[0].behind, "type 1 is over them");
+        assert!(card(2, "").sprites(10., anchor)[0].behind, "type 2 is behind them");
+    }
+
+    /// `particle_colour` is empty in Brilliant Diamond's program: TRICK's light was halved by it.
+    #[test]
+    fn a_sets_colour_step_does_nothing_in_a_diamond_move() {
+        let made = |game: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"{game}","rate":30,"end":60,"steps":[{{"at":6,"to":18,"do":"particle_colour","handle":2,"colour":[1,1,1],"alpha":0.5,"reset":0}}]}},"files":{{}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        assert_eq!(made("bdsp").set_colour(2, 30.), [1.; 4]);
+        assert_eq!(made("lgpe").set_colour(2, 30.)[3], 0.5);
+    }
+
+    /// `model_state` is empty there too: BATON PASS's hand started its motion over at 9.
+    #[test]
+    fn a_models_state_does_not_start_a_diamond_models_motion_over() {
+        let made = |game: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"{game}","rate":30,"end":90,"steps":[{{"at":0,"to":90,"do":"model","handle":3,"file":"made/hand.gfbmdl"}},
+                {{"at":0,"to":0,"do":"model_place","handle":3,"who":0,"node":2,"pos":[0,0,0]}},{{"at":9,"to":9,"do":"model_state","handle":3,"state":"hand"}}]}},
+                "files":{{}},"models":{{"made/hand.gfbmdl":"models/hand.glb"}},"animated":["models/hand.glb"]}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let at = |game: &str| made(game).models_stood(9., &Stood::default(), anchor)[0].secs.expect("it has a motion");
+        assert!((at("bdsp") - 0.3).abs() < 1e-4, "it has run nine frames: {}", at("bdsp"));
+        assert!(at("lgpe").abs() < 1e-4, "Let's Go's own starts it over");
     }
 
     #[test]
