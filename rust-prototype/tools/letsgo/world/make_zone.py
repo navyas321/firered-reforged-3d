@@ -89,7 +89,7 @@ def maker_code(root=None):
     named, todo = {}, []
     for base, _, names in os.walk(root):
         for n in names:
-            if not n.endswith('.py') or n.startswith('test_') or n == 'conftest.py':
+            if not n.endswith('.py') or n.startswith('test_') or n in ('conftest.py', 'par.py'):      # par.py: the queue, no made file
                 continue
             path = os.path.join(base, n)
             stem = os.path.basename(base) if n == '__init__.py' else n[:-3]
@@ -5645,12 +5645,19 @@ def ground_wear(romfs, world, work, entry, table):
             ground = ground[0], told, ground[2]
             roles['apart_pale'] = number, made_land.apart_rows(said), repeat
             # where the pale stone is the floor (made_ground.pale_floor) its band fades into FireRed's darker band: that one as its first ground
-            made_ice.saved(dict(band_ground=made_ice.pale_picture(made_ice.BAND)), texdir)
+            made_ice.saved(dict(band_ground=made_ice.band_picture()), texdir)
             textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
                                                                       '_band', ('GrassTex01', 'GrassTex02'))
             ground[0]['textures'], ground[0]['materials'] = textures, materials
             ground = ground[0], told, ground[2]
             roles['apart_pale_floor'] = number, made_land.apart_rows(said), repeat
+            # and the band's middle is the same material with the band under every layer: a flat picture of another shader stood as a grey
+            # bar with a hard edge inside the soft one (BUG-5e1a7c4c)
+            textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
+                                                                      '_whole', ('GroundTex01', 'GroundTex02'))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials
+            ground = ground[0], told, ground[2]
+            roles['band_floor'] = number, made_land.apart_rows(said), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)
@@ -6091,9 +6098,13 @@ def banded(world, zone, chosen):
     pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
     if not made_ground.pale_floor(zone):
         return chosen, None
-    model, settings, pictures = made_ice.pale_material(made_ice.BAND)
-    folder = made_ice.saved(pictures)
-    out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
+    folder = None
+    if 'band_floor' in chosen:
+        out = dict(chosen, cave=chosen['band_floor'])
+    else:      # a floor laid without the two-ground material: the made stone at the band's tone
+        model, settings, pictures = made_ice.pale_material(made_ice.BAND)
+        folder = made_ice.saved(pictures)
+        out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
     if 'apart_pale_floor' in out:
         out['apart_pale'] = out['apart_pale_floor']
     return out, folder

@@ -139,6 +139,30 @@ def rested(tops, cells, heights, cell, kind, doll, shown=None):
     return (x + 0.5, floor, z + 0.5)
 
 
+def seated(triangles, cell, floor):
+    """Where one whom the layer seats is drawn (models.rs `seat_at`): over the middle of the seat under him, or a quarter cell beside
+    where his point lies on the seat's back; None where no seat is there."""
+    for east, south in ((0, 0), (0, 0.25), (0, -0.25), (0.25, 0), (-0.25, 0)):
+        x, z = cell[0] + 0.5 + east, cell[1] + 0.5 + south
+        a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+        across = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+        flat = np.abs(across) < 1e-6
+        across = np.where(flat, 1, across)
+        u = ((b[:, 2] - c[:, 2]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (z - c[:, 2])) / across
+        v = ((c[:, 2] - a[:, 2]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (z - c[:, 2])) / across
+        high = u * a[:, 1] + v * b[:, 1] + (1 - u - v) * c[:, 1] - floor
+        high = high[~flat & (u >= 0) & (v >= 0) & (u + v <= 1) & (high >= 0.2) & (high <= 0.65)]
+        if not len(high):
+            continue
+        middle = triangles.mean(1)
+        on = (np.abs(middle[:, 1] - floor - high.max()) <= 0.03) & (np.abs(middle[:, 0] - x) <= 0.5) & (np.abs(middle[:, 2] - z) <= 0.5)
+        size = np.abs((b[:, 0] - a[:, 0]) * (c[:, 2] - a[:, 2]) - (b[:, 2] - a[:, 2]) * (c[:, 0] - a[:, 0])) * on
+        if size.sum():
+            x, z = (middle[:, 0] * size).sum() / size.sum(), (middle[:, 2] * size).sum() / size.sum()
+        return (float(x), floor, float(z))
+    return None
+
+
 def hidden(people, walked, heights, triangles, names, place, cameras=()):
     """[(who, cell, the best share seen, the material most in the way)] of `people` [(who, cell, kind)] that no cell a player stands at it on sees."""
     boom, pitch = view_of(place)[1], room_pitch(triangles, walked, heights, place)
@@ -217,6 +241,9 @@ def rooms_hidden(world, maps, field_kinds):
         if not people:
             continue
         triangles, names = drawn(world, zone['zone'])
+        for i, (who, cell, kind, stand) in enumerate(people):
+            if kind == 'person' and len(triangles) and who[who.rindex('(') + 1:-1] in layer.get('sits', []):
+                people[i] = (who, cell, kind, seated(triangles, cell, stand[1]) or stand)
         walked = sightline.walked_of(zone['cells'])
         for who, cell, share, before in hidden(people, walked, zone.get('heights'), triangles, names, layer['firered'], zone.get('cameras') or ()):
             out.append((layer['firered'], zone['zone'], who, cell, share, before))
