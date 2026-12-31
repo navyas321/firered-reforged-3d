@@ -2814,12 +2814,15 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
         under_it = [[a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands)]
         if not cave:
             zone.setdefault('gate_floors', []).extend(under_it)
+            zone.setdefault('lot_rock', []).extend(made_buildings.bare_by_rock(zone, stands))
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
             zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
-            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in stands])
+            way = {c for c in stands if abs(c[0] - x) <= 1.5 * size}      # its floor is as wide as Let's Go cuts it: the way through
+            zone.setdefault('gate_legs', []).extend(sorted([a, b, zone['heights'][z][x] if zone.get('heights') else 0] for a, b in stands - way))
+            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in way])
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -2830,7 +2833,7 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
             at_x, at_z = row['at'][0], row['at'][2]
             zone.setdefault('mouth_boxes', []).append([round(v, 4) for v in (at_x + size * x0, at_x + size * x1, height, height + size * tall, at_z + size * back, at_z + size * arch)])
             zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
-            zone.setdefault('mouth_bodies', []).append([round(at_x + size * covers[0], 4), round(at_x + size * covers[2], 4), round(at_z + size * covers[1], 4),
+            zone.setdefault('mouth_bodies', []).append([round(at_x + size * (covers[0] - 0.5), 4), round(at_x + size * (covers[2] - 0.5), 4), round(at_z + size * (covers[1] - 0.5), 4),
                                                         round(at_z + size * arch, 4), size, x, z])      # the rock rises round it (made_ground)
             dark = pieces.doorway(dim=MOUTH_LIT)
             if dark:      # inside it Let's Go's dark from the arch in, at a cave mouth's shade: floor, walls and roof, where lawn and the rock's foot showed

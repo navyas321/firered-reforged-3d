@@ -67,6 +67,9 @@ def stair_rise(zone, stairs, x, z):
 FALL_ROW = added_cells.OPEN_STEP / 100
 
 
+LANE_GROUND = ('sand', 'path')      # the grounds FireRed draws a boulder's lane in (Navel Rock's is its sand path)
+
+
 def boulder_lanes(zone):
     """{(x, z)}: the boulders FireRed draws (zone `boulders`) and the sand it draws beside them, followed over its own sand cells. No rule
     for shut cells takes one: Navel Rock's two boulders by the gate and the lanes behind them lay under one slab of rock (BUG-5e1a7bd7)."""
@@ -76,7 +79,7 @@ def boulder_lanes(zone):
     stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
     if not floor:
         return stones
-    sand = lambda x, z: (0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '~' and kinds.get(floor[z][x]) == 'sand')
+    sand = lambda x, z: (0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '~' and kinds.get(floor[z][x]) in LANE_GROUND)
     out, todo = set(), [(x + a, z + b) for x, z in stones for a in (-1, 0, 1) for b in (-1, 0, 1)]
     while todo:
         x, z = todo.pop()
@@ -156,6 +159,11 @@ def laid(zone, under=(), taken=(), wells=()):
     cells `wells` (a stair down)."""
     if zone.get('boulders') and 'lanes' not in zone:
         zone = dict(zone, lanes=sorted(list(c) for c in boulder_lanes(zone)))
+    bare = {tuple(c) for c in zone.get('lot_rock', ())}      # a building's cells its piece leaves bare, beside rock: rock (rule D)
+    if bare and zone.get('walls'):
+        zone = dict(zone, walls=[''.join('r' if (x, z) in bare and zone['cells'][z][x] == '#' else c for x, c in enumerate(row)) for z, row in enumerate(zone['walls'])])
+    legs = {(c[0], c[1]) for c in zone.get('gate_legs', ())}      # under a gate's legs FireRed's rock stays: its floor is its way (rule B)
+    under = [c for c in under if tuple(c) not in legs]
     drawn = zone.get('cells', [])
     zone = decked(cornered(closed(zone)))
     cells = zone.get('cells', [])
@@ -586,8 +594,10 @@ def rock_field(zone, way=None):
     plain = added_cells.PLAIN.get(zone.get('kind'), 'ground')
     tops = own_tops(zone, rock)
     top = set(tops)
+    lot = {tuple(c) for c in zone.get('lot_rock', ())}      # a building's bare cells (rule D): rock for the ring alone, no link between two tops
+    lot_floor = {(g[0], g[1]) for g in zone.get('gate_floors', ())} if lot else set()
     if zone.get('south_walls') is not None:
-        tops = tiered(tops, rock, zone['south_walls'])
+        tops = tiered(tops, rock - lot, zone['south_walls'])
     face = rock - top
     faced = zone.get('south_faces')      # FireRed's south-wall tiles (BUG-5e1a7bc1)
     stairs, falls, shut_stairs = flights(zone), flights(zone, 'waterfall'), shut_flights(zone)
@@ -647,6 +657,8 @@ def rock_field(zone, way=None):
             ring = {}
             for x, z in todo:
                 found = [(n, f) for n in near(x, z) if (f := out.get(n) if n in patch else source(*n))]
+                if (x, z) in lot:      # the rock beside hands it its height, never the building's own floor
+                    found = [(n, f) for n, f in found if n not in lot_floor]
                 # FireRed draws a mass with top tiles and corner tiles: a cell that touches a top by a corner alone, rock between, is of it
                 found += [((x + dx, z + dz), (tops[x + dx, z + dz], 'rock')) for dx in (-1, 1) for dz in (-1, 1)
                           if (x + dx, z + dz) in tops and (x + dx, z) in rock and (x, z + dz) in rock]
@@ -666,6 +678,11 @@ def rock_field(zone, way=None):
     for x, z in (*zone.get('corners', ()), *zone.get('upper', ())):      # and so does the column behind a ledge's face (added_cells)
         if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
             out[x, z] = (round(heights[z][x] / 100, 4), out[x, z][1])
+    for x, z, floor_ in zone.get('gate_legs', ()):      # the rock under a gate's leg: no lower than Let's Go's bank beside its own gate (rule B)
+        if (x, z) in out and out[x, z][0] < floor_ / 100 + KERB - EDGE:
+            out[x, z] = (round(floor_ / 100 + KERB, 4), 'rock')
+        elif (x, z) in out:
+            out[x, z] = (out[x, z][0], 'rock')
     before = (dict(tops), dict(out))
     stood_behind_mouths(zone, rock, tops, out)
     gate_rock = {c for c in rock if (tops.get(c), out.get(c)) != (before[0].get(c), before[1].get(c))}
