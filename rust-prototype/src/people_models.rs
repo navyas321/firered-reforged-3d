@@ -277,6 +277,11 @@ impl Table {
         self.exhibits.get(species).map(|e| format!("thing_{}", e.name))
     }
     /// The kind of a picture, None for a graphic with no row (drawn as a post).
+    /// Whether what is drawn keeps one side towards the north, whatever its facing: every thing but the boat, which points the way it
+    /// sails (`boat_heading`).
+    pub fn keeps_side(&self, graphics: &str) -> bool {
+        self.row(graphics).is_some_and(|r| r.kind == Kind::Thing && r.object.as_deref() != Some("ferry"))
+    }
     pub fn kind_of(&self, graphics: &str) -> Option<Kind> {
         self.row(graphics).map(|r| r.kind)
     }
