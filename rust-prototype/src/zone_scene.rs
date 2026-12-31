@@ -1004,7 +1004,18 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
         .collect()
 }
 
-/// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
+/// How near a door is (cells, the longer way) before the map behind it is asked for.
+const DOOR_AHEAD: i32 = 4;
+
+/// The map behind the nearest door within `DOOR_AHEAD` cells of `cell`: a room from the open, or the way out of one. A door is a way
+/// into the next map as a border is, and its files were first asked under the fade's black (BUG-24511ded).
+fn door_ahead(world: &firered_native_prototype::World, map: &firered_native_prototype::Map, cell: Cell) -> Option<String> {
+    let far = |at: Cell| (at.0 - cell.0).abs().max((at.1 - cell.1).abs());
+    map.warps.iter().filter(|w| far(w.at) <= DOOR_AHEAD && w.to_indoor.is_some() && w.map != map.id && !world.map(&w.map).heights.is_empty())
+        .min_by_key(|w| far(w.at)).map(|w| w.map.clone())
+}
+
+/// Asks for the models and pieces of the zones a walk through a door near by, or over the nearest border, would bring into view.
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
     mut at: Local<Option<(String, i32, i32, u8)>>) {
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
@@ -1027,7 +1038,10 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     *at = Some(state);
     let map = s.world.map(&s.game.map);
     let held_via = ahead.of.as_ref().map(|of| of.1.as_str());
-    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via, pace)).flatten();
+    let made = !map.heights.is_empty();
+    let door = made.then(|| door_ahead(&s.world, map, cell)).flatten();
+    let through = door.is_some();
+    let via = door.or_else(|| (made && !map.indoor).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via, pace)).flatten());
     let of = via.map(|via| (map.id.clone(), via));
     if of == ahead.of {
         return;
@@ -1071,6 +1085,10 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
                 let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                 pieces.push((stood_key(&zone, &p, offset), format!("{name}/{}", p.file), at, (at.translation + off).distance_squared(player)));
             }
+        }
+        // (through a door the place is made anew under the black: its files are held, and none of its pieces stands ahead)
+        if through {
+            pieces.clear();
         }
         NextView { files, pieces }
     }));
