@@ -438,3 +438,16 @@ def test_a_dressed_place_draws_as_many_grounds_as_its_zone_names(tmp_path, monke
     listed.write_text(json.dumps(dict(pieces=rows)), encoding='utf-8')
     sinnoh_dress.undressed(str(tmp_path), 'room', shell=False, keep=sinnoh_dress.apart_cells(zone))
     assert json.loads(listed.read_text(encoding='utf-8'))['pieces'] == rows[1:]
+
+
+def test_a_sand_floor_that_is_the_whole_place_is_floored_like_any_floor():
+    """BUG-5e1a7c5b, Mt. Ember's summit: all but one walked cell is sand. Taken for a ground apart, the set drew no floor there, and no
+    joined piece of Let's Go's floor lay on sand alone, so 89 walked cells had nothing under them."""
+    cells = ['.....'] * 3
+    zone = dict(zone='mt_ember_summit', kind='cave', width=5, height=3, origin=[0, 0], cells=cells, floor_kinds={'c': 'cave', 's': 'sand'},
+                floor=['sssss', 'sscss', 'sssss'])
+    drawn = sinnoh_dress.tiled(zone, [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)], MESHES.__getitem__)
+    laid = {tuple(int(sum(p[i] for p in m[1][k:k + 4]) // 4) for i in (0, 2)) for m in drawn for k in range(0, len(m[1]), 4)
+            if len({p[1] for p in m[1][k:k + 4]}) == 1}
+    assert laid >= {(x, z) for z in range(3) for x in range(5)}, 'every walked cell has a floor'
+    assert sinnoh_dress.apart_cells(zone) == set(), 'and no piece of the first dress is owed for it'
