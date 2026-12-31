@@ -248,14 +248,15 @@ pub(super) fn sea_heights(cells: &[(i32, i32)], pins: &Corners, laid: f32) -> Co
     out
 }
 
-/// The bed at every corner of `cells`: `SEA_FLOOR_UNDER` under the lowest of the sea there (`sea`) and the own water over the four
-/// cells that meet at the corner (`low`): over no cell that holds water does the bed lie over it.
-pub(super) fn bed_heights(cells: &[(i32, i32)], sea: &Corners, low: &std::collections::HashMap<(i32, i32), f32>) -> Corners {
+/// The bed at every corner of `cells`: `SEA_FLOOR_UNDER` under the lowest of the sea there (the own water's where it reaches the
+/// corner, else `sea`) and the own water over the four cells that meet at the corner (`low`): over no cell that holds water does the
+/// bed lie over it.
+pub(super) fn bed_heights(cells: &[(i32, i32)], sea: &Corners, own: &Corners, low: &std::collections::HashMap<(i32, i32), f32>) -> Corners {
     cells
         .iter()
         .flat_map(|&cell| corners_of(cell))
         .filter_map(|(x, z)| {
-            let at = *sea.get(&(x, z))?;
+            let at = *own.get(&(x, z)).or_else(|| sea.get(&(x, z)))?;
             let lowest = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)].iter().filter_map(|c| low.get(c)).copied().fold(at, f32::min);
             Some(((x, z), lowest - crate::presentation::SEA_FLOOR_UNDER))
         })

@@ -1922,14 +1922,9 @@ pub(super) fn outer_water_look(
                 c.entity(entity).try_insert(Visibility::Hidden);
             } else if sloped.insert(entity, seen) != Some(seen) {
                 at.translation.y = 0.;
-                let mut surface = super::zone_scene::sea_heights(&cells, &pins, flat.unwrap_or(sea.level));
+                let surface = super::zone_scene::sea_heights(&cells, &pins, flat.unwrap_or(sea.level));
                 let mesh = if water.bed {
-                    for (corner, y) in &own {
-                        if let Some(h) = surface.get_mut(corner) {
-                            *h = *y;
-                        }
-                    }
-                    super::presentation::far_bed_at(&cells, &super::zone_scene::bed_heights(&cells, &surface, &low))
+                    super::presentation::far_bed_at(&cells, &super::zone_scene::bed_heights(&cells, &surface, &own, &low))
                 } else {
                     super::presentation::far_sheet_at(&cells, &surface)
                 };
