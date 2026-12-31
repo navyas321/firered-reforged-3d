@@ -28,28 +28,13 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: fifty moves have their Let's Go effects again
+### What's new in <version>: caves and rock walls are tidier
 
-Some fifty moves, THUNDERBOLT and HYPER BEAM among them, have their Let's Go effects again. The list below is everything that changed since the last release.
+The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
 
-- Some fifty moves, THUNDERBOLT, HYPER BEAM, HYDRO PUMP, FLAMETHROWER and PSYCHIC among them, have their Let's Go effects again.
-- TAKE DOWN's comet shows once and is gone after the hit.
-- Hit sparks, beams and glows of moves have deeper colours.
-- BUBBLE BEAM's bubbles are clear with bright rims, and AURORA BEAM's ring lightens what is behind it.
-- WATERFALL's splash rises with your Pokémon.
-- EARTHQUAKE shows its own ground in place of the arena the first time too.
-- Behind EARTHQUAKE's cracks and SEISMIC TOSS's flight it is black, not sky.
-- DARK PULSE's haze takes the game's own tint.
-- In the Celadon Game Corner the way to the Rocket Hideout stays shut until you press the switch behind the poster.
-- Mt. Ember's sandy way is sand again, not the brown of the rock tops.
-- The Safari Zone's round trees show their leaves, and no dark gap runs through the ground before the house in the east.
-- One tree stands on Birth Island where a clump stood, and the bare ground widens from its tip.
-- Rock corners at the water on the Sevii Islands are rounded, with no low squares left beside them.
-- When you run from a wild Pokémon the camera holds its view to the black screen; it no longer flashes another view for a moment.
-- With the camera turned, the ground and rock of routes and caves reach on to the south; a place no longer ends in open air there.
-- Lost Cave's side passages are dark openings in the wall.
-- Cave floors no longer show brown scraps beside the rocks.
-- You step out of a building ready to move: the game no longer plays the door and a step while you wait, and going in you step the moment you press.
-- Walking from one map into the next, the next map is read as you walk towards it, so the crossing itself no longer stalls.
-- Icefall Cave's rocks wear round caps of snow, and its snow mound is whole.
-- In the Rocket Warehouse the chairs stand beside the computer desk, not inside it.
+- The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
+- Navel Rock's and the Dotted Hole's boulders are white, as in FireRed.
+- In caves the walls' tops stay level to where they join the rock, and ledges and the sides of pits and pools show real stone in place of smeared stripes.
+- The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
+- The sea round the S.S. Anne runs on when you turn the camera.
+- Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.

@@ -2389,6 +2389,417 @@ def _covers(tri, x, z):
     return all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns)
 
 
+# Rock cells left off their row (BUG-5e1a7bc1, design/rock-slope-rows-design-1230.md): rows cut from the standing zone files as they stand.
+def rows_field(zone, under=()):
+    """(tops, faces) of `zone` laid, its surface and faces run to their end."""
+    laid = made_ground.laid(zone, under=under)
+    field = made_ground.rock_field(laid)
+    made_ground.surface(laid, {'r': 1.0})
+    made_ground.faces(laid, {'r': 1.0}, lambda role: 'cliff')
+    return field
+
+
+def stands(field, cell):
+    tops, faces = field
+    return tops.get(cell, faces.get(cell, (None,))[0])
+
+
+FOUR_ROWS = {      # four_island, x 34..46, z 7..18
+    'kind': 'town',
+    'cells': [
+        '#############',
+        '#############',
+        '#############',
+        '#############',
+        '#############',
+        '####.########',
+        '~~.....######',
+        '~~.....######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+    ],
+    'walls': [
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrr rrrrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+    ],
+    'tops': [
+        'TTTTTTTTTTTTT',
+        '            T',
+        'TTTTTTTTTTT T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+    ],
+    'floor': [
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '    g        ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+    ],
+    'south_walls': [
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+    ],
+    'heights': [
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+    ],
+    'floor_kinds': {'g': 'grass'},
+    'gate_floors': [[2, 4, 31, 'g'], [2, 5, 31, 'g'], [3, 4, 31, 'g'], [3, 5, 31, 'g'], [4, 4, 31, 'g'], [4, 5, 31, 'g'], [5, 4, 31, 'g'], [5, 5, 31, 'g'], [6, 4, 31, 'g'], [6, 5, 31, 'g']],
+    'mouths': [[4, 5]],
+    'mouth_bodies': [[2.840299999999999, 7.159700000000001, 2.3398000000000003, 4.2486999999999995, 1, 4, 5]],
+    'mouth_boxes': [[3.6148000000000025, 5.3851999999999975, 0.31, 2.1008, 2.0, 4.2486999999999995]],
+    'mouth_darks': [3.1999999999999993],
+    'mounds': [None],
+    'spots': [{'cell': [2, 6]}],
+    'doors': [{'cells': [[4, 5]]}],
+}
+
+
+NAVEL_ROWS = {      # navel_rock_exterior, x 0..18, z 0..12
+    'kind': 'route',
+    'cells': [
+        '~~~~~~~~~~~~~~~~~~~',
+        '~~~~###########~~~~',
+        '~~~#############~~~',
+        '~~####.#####.####~~',
+        '~~###############~~',
+        '~~###.#######.###~~',
+        '~~###.#######.###~~',
+        '~~###########.###~~',
+        '~~####.##.#######~~',
+        '~~#####.....#####~~',
+        '~~#####.....#####~~',
+        '~~~#####...#####~~~',
+        '~~~~~~~~...~~~~~~~~',
+    ],
+    'walls': [
+        '                   ',
+        '    rrrrrrrrrrr    ',
+        '   rrrrrrrrrrrrr   ',
+        '  rrrr rrrrr rrrr  ',
+        '  rrrwrrrrrrrwrrr  ',
+        '  rrr rrrrrrr rrr  ',
+        '  rrr rrrrrrr rrr  ',
+        '  rrrwrrrrrrr rrr  ',
+        '  rrrr rr rrwrrrr  ',
+        '  rrrrr     rrrrr  ',
+        '  rrrrr     rrrrr  ',
+        '   rrrrr   rrrrr   ',
+        '                   ',
+    ],
+    'tops': [
+        '                   ',
+        '                   ',
+        '    T         T    ',
+        '        TTT        ',
+        '        TTT        ',
+        '        TTT        ',
+        '         T         ',
+        '                   ',
+        '    T         T    ',
+        '     T       T     ',
+        '                   ',
+        '                   ',
+        '                   ',
+    ],
+    'floor': [
+        'ggggggggggggggggggg',
+        'gggg           gggg',
+        'ggg             ggg',
+        'gg    p     p    gg',
+        'gg               gg',
+        'gg   p       p   gg',
+        'gg   p       p   gg',
+        'gg           p   gg',
+        'gg    p  g       gg',
+        'gg     ppppp     gg',
+        'gg     ppppp     gg',
+        'ggg     xxx     ggg',
+        'ggggggggkkkgggggggg',
+    ],
+    'heights': [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0, 0, 0],
+        [0, 0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 0, 81, 81, 81, 81, 81, 56, 56, 56, 81, 81, 81, 81, 81, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 0, 0, 0, 0, 0, 0, 0, 0],
+    ],
+    'floor_kinds': {'g': 'grass', 'p': 'path', 'x': 'stairs', 'k': 'plank'},
+    'boulders': [[5, 4, 1, 1], [13, 4, 1, 1], [5, 7, 1, 1], [12, 8, 1, 1]],
+    'gate_floors': [[7, 7, 81, 'g'], [7, 8, 81, 'g'], [8, 7, 81, 'g'], [8, 8, 81, 'g'], [9, 7, 81, 'g'], [9, 8, 81, 'g'], [10, 7, 81, 'g'], [10, 8, 81, 'g'], [11, 7, 81, 'g'], [11, 8, 81, 'g']],
+    'mouths': [[9, 8]],
+    'mouth_bodies': [[7.8403, 12.1597, 5.3398, 7.2487, 1, 9, 8]],
+    'mouth_boxes': [[8.6148, 10.3852, 0.81, 2.6008, 5.0, 7.2487]],
+    'mouth_darks': [6.2],
+    'mounds': [None],
+    'doors': [{'cells': [[9, 8]]}],
+}
+
+
+def test_a_cell_left_in_a_hole_by_the_walk_steps_is_filled_last():
+    assert stands(rows_field(FOUR_ROWS), (7, 8)) == 1.31
+
+
+def test_no_lane_of_rock_one_cell_wide_lies_under_the_rock_on_both_its_sides():
+    field = rows_field(NAVEL_ROWS)
+    lane = [(2, 5), (3, 5), (4, 5), (14, 5), (15, 5), (16, 5), (6, 7)]
+    assert [stands(field, c) for c in lane] == [1.81] * 7
+    for x, z in ((5, 5), (5, 6), (13, 5), (13, 6), (13, 7)):
+        assert NAVEL_ROWS['cells'][z][x] == '.' and NAVEL_ROWS['heights'][z][x] == 81 and (x, z) not in field[1]
+
+
+def test_filling_moves_no_held_cell():
+    field = rows_field(NAVEL_ROWS)
+    assert [stands(field, (9, v)) for v in (6, 7)] == [0.81, 0.81]
+    laid = made_ground.laid(NAVEL_ROWS)
+    for x, z in ((5, 4), (13, 4), (5, 7), (12, 8)):
+        assert laid['floor'][z][x] == NAVEL_ROWS['floor'][z][x]
+
+
+def test_after_the_rock_field_no_free_rock_cell_has_three_higher_sides():
+    chance = random.Random(1230)
+    for n in range(60):
+        blocks = [[(chance.choice('r.~'), chance.choice((31, 81, 131))) for _ in range(4)] for _ in range(4)]
+        marked = [[chance.random() < 1 / 3 for _ in range(4)] for _ in range(4)]
+        rows = {'cells': [], 'walls': [], 'tops': [], 'floor': [], 'heights': []}
+        for z in range(8):
+            row = [blocks[z // 2][x // 2] for x in range(8)]
+            rows['cells'].append(''.join('#' if k == 'r' else k for k, _ in row))
+            rows['walls'].append(''.join('r' if k == 'r' else ' ' for k, _ in row))
+            rows['tops'].append(''.join('T' if k == 'r' and marked[z // 2][x // 2] else ' ' for x, (k, _) in enumerate(row)))
+            rows['floor'].append('g' * 8)
+            rows['heights'].append([0 if k == '~' else h for k, h in row])
+        tops, faces = rows_field(dict(rows, kind='route', floor_kinds={'g': 'grass'}))
+        for x in range(1, 7):
+            for z in range(1, 7):
+                if (x, z) not in tops and (x, z) not in faces:
+                    continue
+                high = stands((tops, faces), (x, z))
+                up = [stands((tops, faces), c) for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))]
+                over = [u is not None and u >= high + 0.5 for u in up]
+                assert not (sum(over) >= 3 or over[0] and over[1] or over[2] and over[3]), (n, x, z, high, up)
+
+
+TANOBY_ROWS = {      # tanoby_ruins, x 112..126, z 5..15
+    'kind': 'route',
+    'cells': [
+        '~~~..#######..#',
+        '~~..#########..',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###.#.#.###.',
+        '~~.####...####.',
+        '~~..###...###..',
+        '~~~..##...##..~',
+        '~~~~..........~',
+        '~~~~~......~~~~',
+    ],
+    'walls': [
+        '     rrrrrrr  w',
+        '    rrrrrrrrr  ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrr r r rrr ',
+        '   rrrr   rrrr ',
+        '    rrr   rrr  ',
+        '     rr   rr   ',
+        '               ',
+        '               ',
+    ],
+    'tops': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'floor': [
+        'gggss       ss ',
+        'ggss         ss',
+        'ggs           s',
+        'ggs           s',
+        'ggs           s',
+        'ggs   s s s   s',
+        'ggs    sss    s',
+        'ggss   xxx   ss',
+        'gggss  xxx  ssg',
+        'ggggssssssssssg',
+        'gggggssssssgggg',
+    ],
+    'south_walls': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'heights': [
+        [0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 131, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 106, 106, 106, 106, 106, 106, 106, 31, 31, 31],
+        [0, 0, 0, 31, 31, 31, 56, 56, 56, 56, 56, 31, 31, 31, 0],
+        [0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 0, 0, 0, 0],
+    ],
+    'floor_kinds': {'g': 'grass', 's': 'sand', 'x': 'stairs'},
+    'spots': [{'cell': [9, 6]}, {'cell': [13, 0]}],
+    'doors': [{'cells': [[8, 5]]}],
+}
+
+
+def test_a_flight_s_cheek_stands_at_its_head_from_head_to_foot():
+    field = rows_field(TANOBY_ROWS, under=[(7, 5), (9, 5)])
+    assert [stands(field, c) for c in ((6, 7), (6, 8), (10, 7), (10, 8))] == [1.31] * 4
+
+
+def inland_cut(cuts):
+    """A lawn north and west of a mass of rock whose north-west edge is one diagonal, its tops inside."""
+    cells = ['.......', '...####', '..#####', '.######', '.######']
+    heights = [[81] * 7 for row in cells]
+    tops = ['       ', '       ', '    TTT', '   TTTT', '  TTTTT']
+    return dict(rock_zone(cells, heights, tops), width=7, height=5, cuts=cuts)
+
+
+@pytest.mark.parametrize('row', (None, lambda role: 'cliff'))
+def test_a_slanting_inland_wall_stands_on_its_cells_diagonal(row):
+    zone = inland_cut([[3, 1, 1], [2, 2, 1], [1, 3, 1]])
+    faces = made_ground.faces(zone, {}, row)
+    steep = [t for t in triangles(faces) if max(p[1] for p in t) - min(p[1] for p in t) > 1e-6]
+    feet = {(p[0], p[2]) for t in steep for p in t if abs(p[1] - 0.81) < 1e-6 and 1.05 < p[2] < 3.95 and 1.05 < p[0] < 3.95}
+    assert feet and all(abs(x + z - 5) < 1e-6 for x, z in feet), sorted(feet)
+    assert not unshared(triangles(faces), (0.5, 0.5, 6.5, 4.5))
+
+
+def test_a_cut_cell_between_rock_takes_the_ground_of_its_line():
+    """The wall's end has rock on both outer sides: it takes the ground of the next cell of its line; one level with its walk stays square."""
+    zone = dict(kind='route', cells=['######', '..####', '..####', '.#####'], cuts=[[2, 2, 1], [3, 1, 1], [1, 3, 1]])
+    lawn, rock = (1.81, 'grass'), (2.81, 'rock')
+    half = {(i, j): lawn if zone['cells'][j // 2][i // 2] == '.' else rock for i in range(12) for j in range(8)}
+    half.update({(i, j): lawn for i in (2, 3) for j in (6, 7)})      # (1, 3) stands level with the lawn beside it
+    got = made_ground.slanted(zone, dict(half))
+    for x, z in ((3, 1), (2, 2)):
+        assert [got[q] for q in ((2 * x, 2 * z), (2 * x + 1, 2 * z), (2 * x, 2 * z + 1))] == [lawn] * 3, (x, z)
+        assert got[2 * x + 1, 2 * z + 1] == rock
+    assert all(got[i, j] == half[i, j] for i in (2, 3) for j in (6, 7))
+    assert set(made_ground.slant_points(zone, got)) == {(8, 3), (7, 4), (6, 5), (5, 6)}
+
+
+def test_a_slanting_wall_leaves_every_walked_half_cell():
+    zone = inland_cut([[3, 1, 1], [2, 2, 1], [1, 3, 1]])
+    with_, without = made_ground.surface(zone, {}), made_ground.surface(inland_cut([]), {})
+    assert with_ != without
+    walked = [(i, j) for j in range(10) for i in range(14) if zone['cells'][j // 2][i // 2] == '.']
+    assert walked and [with_[q] for q in walked] == [without[q] for q in walked]
+
+
+@pytest.mark.parametrize('height', (1.0, 2.5, 4.0))
+def test_a_slanting_wall_shares_every_edge_and_stands_no_tall_piece_on_one_foot(height):
+    cells = ['.......', '.#####.', '.#####.', '.#####.', '.#####.', '.#####.', '.......']
+    heights = [[81] * 7 for row in cells]
+    tops = ['       ', '       ', '  TTT  ', '  TTT  ', '  TTT  ', '       ', '       ']
+    zone = dict(rock_zone(cells, heights, tops), width=7, height=7, cuts=[[1, 2, 1], [2, 1, 1], [4, 1, -1], [5, 2, -1]])
+    assert made_ground.laid_cuts(zone, made_ground.surface(zone, {}))
+    assert not unshared(triangles(made_ground.faces(zone, {}, lambda role: 'grass')), (0.5, 0.5, 6.5, 6.5))
+    for left, right in [c for role, items in made_ground.faces(zone, {}, lambda role: 'grass').items() if role.startswith(made_ground.COURSED) for c in items]:
+        a, b, c = left[0], left[-1], right[-1]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        area = sum((u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) ** 2 for i in range(3))
+        assert not (max(b[1], c[1]) - a[1] >= 1.5 - 1e-3 and (area > 1e-8 or len(left) > 2 or len(right) > 2)), (left, right)
+
+
+def south_wall_field(north_top):
+    cells = ['.....', '#####', '#####', '#####', '#####', '#####', '.....']
+    heights = [[150] * 5, [0] * 5, [150] * 5, [0] * 5, [300] * 5, [0] * 5, [300] * 5]
+    tops = ['     ', '     ', 'TTTTT' if north_top else '     ', '     ', 'TTTTT', '     ', '     ']
+    return dict(rock_zone(cells, heights, tops), width=5, height=7, south_faces=['     '] * 3 + [' UUU '] + ['     '] * 3)
+
+
+def test_a_south_wall_between_two_tops_stands_with_the_rock_north_of_it():
+    _, faces = made_ground.rock_field(south_wall_field(True))
+    _, plain = made_ground.rock_field(dict(south_wall_field(True), south_faces=None))
+    assert [faces[x, 3][0] for x in (1, 2, 3)] == [2.5] * 3, faces
+    assert {c: f for c, f in faces.items() if c[1] != 3} == {c: f for c, f in plain.items() if c[1] != 3}
+
+
+def test_a_south_wall_with_one_top_beside_it_stands_as_it_did():
+    _, faces = made_ground.rock_field(south_wall_field(False))
+    assert [faces[x, 3][0] for x in (1, 2, 3)] == [4.0] * 3, faces
+
+
 def test_a_small_mound_of_snow_has_no_raised_spine():
     """BUG-5e1a7c4b: south of 1F's pillars the white mound had a course one cell wide standing out of it, bare rock in the white."""
     cells = ['.......', '.###...', '.###...', '.###...', '.###...', '.###...', '.......']
@@ -2398,3 +2809,96 @@ def test_a_small_mound_of_snow_has_no_raised_spine():
     wide = ['########'] * 8
     deep = made_ground.surface(dict(_cave(*(['.' * 8] + wide + ['.' * 8])), zone='icefall_cave_1f'), {'r': 1.0})
     assert deep[8, 10][0] > 1.0, 'a wide mass still rises in courses'
+
+def _made(zone):
+    """faces() of a made cave with the rock row, taken on through model_of to its end."""
+    faces = made_ground.faces(zone, TOPS, lambda role: 'cave')
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {role: (0, None, 0.25) for role in faces}
+    wear['course_cave'] = (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)
+    model = made_ground.model_of(faces, wear, dict(textures=[], materials=[{}]))
+    return faces, model
+
+
+_SPUR_ICE = dict(heights=[[100] * 9] * 2 + [[0] * 9] * 3)
+
+
+@pytest.mark.parametrize('cells, more, top, stretches, sides', [
+    (['.......', '...#...', '...#...', '.#####.', '.#####.', '.#####.', '.......'], {}, 1.0, [(3.5, 1.7, 3.5, 'z')], 2),      # on its own height
+    (['#########'] * 3 + ['##.###.##', '.........'], _SPUR_ICE, 2.0, [(4.5, 1.5, 2.5, 'z')], 2),      # Icefall's: under a higher course
+    (['........', '....###.', '....###.', '.######.', '........'], {}, 1.0, [(3.5, 1.7, 4.5, 'x')], 1),      # into a mass's corner
+    (['.......', '...#...', '...#...', '.###...', '...#...', '...#...', '.......'], {}, 1.0, [(3.5, 1.7, 5.3, 'z'), (3.5, 1.7, 3.2, 'x')], 2),
+    (['.......', '...#...', '...#...', '.#####.', '...#...', '...#...', '.......'], {}, 1.0, [(3.5, 1.7, 5.3, 'z'), (3.5, 1.7, 5.3, 'x')], 2),
+])
+def test_a_one_cell_cave_wall_s_top_runs_level_to_the_rock_it_joins(cells, more, top, stretches, sides):
+    """BUG-5e1a7c44: at its root the level top closed to one point, a white gable on the foot of the wall behind (Icefall's entrance)."""
+    zone = _cave(*cells, **more)
+    faces, _ = _made(zone)
+    tris = triangles(faces)
+    flat = [t for t in tris if all(abs(p[1] - top) < 1e-6 for p in t)]
+    lost = []
+    for across, start, end, along in stretches:
+        for n in range(int(round((end - start) / 0.05)) + 1):
+            s = start + 0.05 * n
+            at = lambda off: (across + off, s) if along == 'z' else (s, across + off)
+            wide = [any(_covers(t, *at(off)) for t in flat) for off in (-0.15, 0.15)]
+            if not any(_covers(t, *at(0)) for t in flat) or sum(wide) < sides:
+                lost.append(at(0))
+    assert not lost, (len(lost), lost[:6])
+    width, height = len(cells[0]), len(cells)
+    assert not unshared(tris, (0.26, 0.26, width - 0.26, height - 0.26))
+
+
+_LADDER = dict(floor=['ccccc', 'cclcc', 'ccccc'], floor_kinds={'c': 'cave', 'l': 'ladder'})
+
+
+@pytest.mark.parametrize('cells, more', [(['.....'] * 3, _LADDER), (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46))])
+def test_the_top_step_lays_nothing_where_no_ridge_parts_a_cell_s_halves(cells, more):
+    """BUG-5e1a7c44: a ladder pit's wall and rock lowered for somebody stood got an upright face in the top's picture, over the side's own."""
+    faces, _ = _made(_cave(*cells, **more))
+    assert not [f for f in faces.get('lid', ()) if max(p[1] for p in f) - min(p[1] for p in f) > 1e-6]
+    seen = [tuple(sorted(tuple(round(c, 3) for c in p) for p in t)) for t in triangles(faces)]
+    seen = [t for t in seen if len(set(t)) == 3]
+    assert len(seen) == len(set(seen)), len(seen) - len(set(seen))
+
+
+@pytest.mark.parametrize('cells, more, high', [
+    (['....'] * 4, dict(heights=[[50] * 4] * 2 + [[0] * 4] * 2), 0.5),
+    (['....'] * 4, dict(heights=[[4] * 4] * 2 + [[0] * 4] * 2), 0.04),
+    (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46), None),
+])
+def test_every_upright_side_of_a_coursed_cave_is_a_side_of_its_course(cells, more, high):
+    """BUG-5e1a7c44: FireRed's ledge on Ruby Path was a band of broad smeared stripes: a cave's upright faces never reached its course."""
+    faces, model = _made(_cave(*cells, **more))
+    width, height = len(cells[0]), len(cells)
+    inside = [f for f in faces.get('wall', ()) if all(0.01 < p[0] < width - 0.01 and 0.01 < p[2] < height - 0.01 for p in f)]
+    assert not inside, inside[:2]
+    assert faces.get('course_cave')
+    if high is None:
+        return
+    course = made_ground.model_of({'course_cave': faces['course_cave']}, {'course_cave': (None, {'whole': dict(high=1.0, rows=[
+        dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)], material=0, rate=0.5, donor='d')}, 1.0)},
+        dict(textures=[], materials=[{}]))
+    mesh = course['meshes'][-1]
+    corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+    step = [(round(c[1] / made_ground.UNITS, 3), round(c[9], 3)) for c in corners if abs(c[2] / made_ground.UNITS - 2) < 1e-3]
+    assert {v for y, v in step if y < 1e-3} == {round(1 - high, 3)} and {v for y, v in step if abs(y - high) < 1e-3} == {1.0}, sorted(set(step))
+
+@pytest.mark.parametrize('role, cells, more', [
+    ('pit', ['.....'] * 3, _LADDER),
+    ('shore', ['.....', '.~~~.', '.~~~.', '.....'], {}),
+])
+def test_a_pit_s_and_a_pool_s_sides_wear_the_walls_stone_at_the_walls_measure(role, cells, more):
+    """BUG-5e1a7c44: they stood on the plain rule at the ground's measure, the wall's stone twice as wide, taller and upside down."""
+    faces, _ = _made(_cave(*cells, **more))
+    sides = [f for f in faces[role] if max(p[1] for p in f) - min(p[1] for p in f) > 1e-6]
+    assert sides
+    rows = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
+    wear = {role: (0, None, 0.25), 'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=0.5, donor='d')}, 1.0)}
+    mesh = made_ground.model_of({role: sides}, wear, dict(textures=[], materials=[{}]))['meshes'][-1]
+    corners = [struct.unpack_from('<8f', mesh['data'], at) for at in range(0, len(mesh['data']), 32)]
+    for k, side in enumerate(sides):
+        high = max(p[1] for p in side)
+        for p, c in zip(side, corners[4 * k:4 * k + 4]):
+            along = p[0] if len({q[2] for q in side}) == 1 else p[2]
+            assert (round(c[6], 4), round(c[7], 4)) == (round(along * 0.5, 4), round(1.0 - (high - p[1]), 4)), (p, c[6], c[7])
