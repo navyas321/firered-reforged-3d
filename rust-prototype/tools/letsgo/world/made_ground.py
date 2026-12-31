@@ -329,16 +329,27 @@ def sunk_bed(zone):
 
 def carried(zone):
     """{(x, z) outside the grid: the edge cell it lies past} where a cave's rock goes on to where the camera stops seeing: past a shut edge
-    cell alone."""
+    cell, and past an open one no way reaches (FireRed's black round the map, MT. EMBER SUMMIT PATH 2F: the black past the map stood there
+    as tall wedges, BUG-5e1a7c8a)."""
     cells = zone['cells']
     if zone.get('kind') != 'cave' or not cells:
         return {}
     w, h = len(cells[0]), len(cells)
+    reached = {tuple(c) for door in zone.get('doors', ()) for c in door['cells']}
+    if reached:
+        left = list(reached)
+        while left:
+            x, z = left.pop()
+            for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if 0 <= b < h and 0 <= a < w and (a, b) not in reached and cells[b][a] not in '# ':
+                    reached.add((a, b))
+                    left.append((a, b))
+    lost = lambda x, z: bool(reached) and cells[z][x] != ' ' and (x, z) not in reached      # a blank cell is a summit's sky
     out = {}
     for z in range(-skirt.BORDER_REACH, h + skirt.BORDER_REACH):
         for x in range(-skirt.BORDER_REACH, w + skirt.BORDER_REACH):
             cx, cz = min(max(x, 0), w - 1), min(max(z, 0), h - 1)
-            if (x, z) != (cx, cz) and cells[cz][cx] == '#':
+            if (x, z) != (cx, cz) and (cells[cz][cx] == '#' or lost(cx, cz)):
                 out[x, z] = cx, cz
     return out
 
