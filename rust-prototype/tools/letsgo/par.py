@@ -248,6 +248,39 @@ def keep_free():
     return int(float(os.environ.get('FR3D_IMPORT_KEEP_FREE_GB') or 0) * (1 << 30))
 
 
+# Where a developer's PC can read what a gate waits for (import_all.py names the folder, beside Setup's kept figures in the install's .setup-cache): one
+# file a process, "<bytes> <since>", while a unit waits for memory. tools/install-memory.ps1 then leaves that much free beside our own runs (owner 12-31:
+# Setup goes first). On a player's PC nothing reads it.
+WAIT_ENV = 'FR3D_IMPORT_WAIT_DIR'
+
+
+class SetupWait:
+    """The file that says what this process's gate waits for. `say(need)`: the bytes of physical memory the refused unit and the running ones may still
+    take, or None when nothing waits for memory (the file goes). Its age says it is current: it is written again at every look."""
+
+    def __init__(self, folder=None):
+        folder = os.environ.get(WAIT_ENV, '').strip() if folder is None else folder
+        self.path = os.path.join(folder, 'gate-wait-%d.txt' % os.getpid()) if folder else None
+        self.since = None
+
+    def say(self, need):
+        if not self.path:
+            return
+        try:
+            if need is None:
+                if self.since is not None:
+                    self.since = None
+                    os.remove(self.path)
+                return
+            if self.since is None:
+                self.since = int(time.time())
+            with open(self.path + '.part', 'w', encoding='ascii') as f:
+                f.write('%d %d\n' % (need, self.since))
+            os.replace(self.path + '.part', self.path)
+        except OSError:
+            pass      # a folder that cannot be written, or a reader holding the file: the next look writes it
+
+
 # Setup runs Brilliant Diamond's importer beside Let's Go's (bd-models-beside). A gate sees only its own workers, so the two share a folder of claims:
 # what each importer's process may still take (its running units' rest and the unit it has just let start), one file per process, read and written
 # under one lock, so the same free memory is never given twice.
@@ -359,6 +392,7 @@ class MemoryGate:
         # never taken for a small one. What this PC measures stands before it, and only that is kept.
         self.shipped = {}
         self.floor = 0      # the least one unit is ever taken for, whatever this run has measured so far
+        self.needs = None      # the physical memory the last refused start wanted; None when it was not memory that refused it
         if gate == 'world':      # its units are 'world:<zone>'
             import field_peaks
             self.shipped = {'world:%s' % m: b for m, b in field_peaks.WORLD.items()}
@@ -401,6 +435,7 @@ class MemoryGate:
     def may_start(self, running, workers, free=None, figure=None, running_figures=None, paired=False):
         """_may_start, with what another importer beside this one claims (CLAIMS_ENV) taken off the free memory first and this one's claim
         written under the same lock; and, beside Let's Go's import (BESIDE_ENV), no more than beside_cap() units."""
+        self.needs = None
         beside = beside_now()
         if beside and running >= beside_cap():
             return False
@@ -452,8 +487,10 @@ class MemoryGate:
             self.still = sum(max(0, figure - now) for now in nows[:running]) + figure * max(0, running - len(nows))
             self.begin = grows - self.still
             if (free_commit() if free is None else free) - grows < reserve() + self.extra:
+                self.needs = grows + others
                 return False
             if running and not physical_holds(grows + others, told):      # one unit of its own always runs
+                self.needs = grows + others
                 return False
             return share is None or sum(nows) + grows <= share
         else:
@@ -466,12 +503,14 @@ class MemoryGate:
             still += begin * max(0, running - len(each)) if len(each) < running else 0
         self.still, self.begin = still, begin
         if (free_commit() if free is None else free) - still < begin + reserve() + self.extra:
+            self.needs = still + begin + others
             return False
         # and the physical memory, by what the running units may still take from the workers that hold least (an idle worker's kept memory is
         # not theirs)
         most, nows = sorted(each, reverse=True), sorted(now for now, _ in held)
         taken = sum(max(0, f - now) for f, now in zip(most, nows)) + sum(most[len(nows):]) + begin * max(0, running - len(each))
         if running and not physical_holds(taken + begin + others, told):
+            self.needs = taken + begin + others
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False
@@ -773,7 +812,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
     gate, procs, futures, queued, seen = MemoryGate(gate), {}, {}, Queue(len(units)), {}
     # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
     began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
-    figures = GateFigures()
+    figures, waiter = GateFigures(), SetupWait()
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
@@ -806,6 +845,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     waits_for = None if not queued else 'worker' if len(futures) >= n else 'memory'
                     since = time.monotonic()
                     figures.free(free_memory())
+                    waiter.say(gate.needs if waits_for == 'memory' else None)
                     done, _ = concurrent.futures.wait(futures, timeout=1.0,      # a look at the memory each second, to the last unit
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
                     if waits_for == 'worker':
@@ -834,6 +874,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                 raise
     finally:
         gate.release()
+        waiter.say(None)
         wall, share = time.monotonic() - began, gate.current_share()
         print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s%s'
               % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),
