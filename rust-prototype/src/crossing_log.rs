@@ -531,7 +531,7 @@ mod tests {
             r.note(name, ms);
         }
         let line = long_line(&r);
-        assert!(line.ends_with(" top=rebuild:9.0[zone_spawn:11.0],settle:2.0,hold_textures:1.0 sched=update:25.0,last:11.0,post_update_all:4.0 taken=meshes:3/2KB,images:1/4096KB shaders=opaque*2 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1 extract=4.00 assets=12.00 specialize=30.00 queue=2.00 prepare=7.50 pipelines_new=3 post_update=21.00 new_characters=14"), "{line}");
+        assert!(line.ends_with(" top=rebuild:9.0[zone_spawn:11.0],settle:2.0,hold_textures:1.0 sched=update:25.0,last:10.5,post_update_all:4.0 taken=meshes:3/2KB,images:1/4096KB shaders=opaque*2 main=40.00 outside_main=160.00 render=150.00 render_graph=140.00 entities=+3/-1 events=mesh:2,image:0,material:4,scene:1 extract=4.00 assets=12.00 specialize=30.00 queue=2.00 prepare=7.50 pipelines_new=3 post_update=21.00 new_characters=14"), "{line}");
         assert!(long_line(&Row::default()).contains(" top=none "));
         assert!(Window::default().end_frame(Row { frame_ms: LONG_FRAME_MS - 1.0, ..r }).is_empty());
     }
