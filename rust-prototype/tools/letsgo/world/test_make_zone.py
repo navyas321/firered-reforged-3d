@@ -8341,7 +8341,8 @@ def made_cave_in_both_dresses(tmp_path, monkeypatch, floor, kinds, cells, tilese
     first = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
     monkeypatch.setattr(sinnoh_dress, 'EARTH', ())
     scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
-    assert sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append), said
+    done = sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append)
+    assert done or any('pale' in line for line in said), said      # (a pale cave wears no second dress, BUG-5e1a7c4c)
     return first, json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces'], said
 
 
@@ -8377,7 +8378,8 @@ def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path
     first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 'e': 'pale'}, cells, 'cave')
     import made_ice
     band = make_zone.np.asarray(made_ice.pale_picture(made_ice.BAND).convert('RGBA'), float).reshape(-1, 4)[:, :3].mean()
-    for pieces, grass in ((first, 'band_ground'), (second, 'set_floor')):
+    assert second == first      # a pale cave wears no second dress: its flat sheet of the band was a hard bar (BUG-5e1a7c4c)
+    for pieces, grass in ((first, 'band_ground'), (second, 'band_ground')):
         [(row, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale_band')
         assert (slots['GroundTex01'], slots['GrassTex01']) == ('pale_ground', grass), (slots, said)
         j = read((tmp_path / row['model']).read_bytes())[0]
