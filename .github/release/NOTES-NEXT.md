@@ -58,3 +58,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - With the camera turned, the sea meets in one piece: no line across the water, no sea bed showing through and no sky at its corner.
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
+- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
