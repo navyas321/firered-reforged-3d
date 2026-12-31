@@ -6207,7 +6207,7 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
 
         def doorway(self, *a, black=False, dim=1.0):
             # (the shade asked, not flat black: Let's Go's own opening is a dark teal the path fades into)
-            return 'pieces/%s.glb' % ('dark' if dim == make_zone.MOUTH_LIT and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
+            return 'pieces/%s.glb' % ('dark' if dim == make_zone.GATE_SHADE and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
         def piece(self, *a, **k):
             return None
@@ -7868,23 +7868,18 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow of pieces/blue.glb'}, "Icefall's lumps stay its own"
 
 
-def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
-    """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave; ours had a notch with
-    plain floor running into bare rock."""
-    class Pieces:
-        def doorway(self, black=False, dim=1.0):
-            return 'dark', ['p'], -0.0
+def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_is_a_gap():
+    """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave. It is a gap in the
+    wall going dark (BUG-5e1a7c82, design cave-way-out-anew): noted for the made ground, no piece stood in it."""
     def cave(floor, north='#'):
         return dict(zone='z', kind='cave', floor_kinds={'c': 'cave', 'l': 'ladder'}, floor=['ccc', 'c%sc' % floor, 'ccc'],
                     cells=['.%s.' % north, '...', '...'], heights=[[0] * 3 for _ in range(3)],
                     doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
     zone = cave('c')
-    rows, files, _ = make_zone.cave_ways(zone, Pieces())
-    # (BUG-5e1a7c82: the dark's middle was the cell's, 0.5, its front on the wall's foot, and stood proud of the leaning face)
-    assert [(r['model'], r['at'][0], r['at'][2], r['way']) for r in rows] == [('dark', 1.5, 0.25, 'z:door:1')] and 'dark' in files
-    assert zone['mound_doors'] == [[1, 1]] and zone['mouth_boxes'][0][:2] == [1.0, 2.0], 'the rock is cut and stands round it'
-    for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no mouth
-        assert make_zone.cave_ways(other, Pieces())[0] == [] and 'mound_doors' not in other
+    assert make_zone.cave_ways(zone, None) == ([], set(), set())
+    assert [n[:5] for n in zone['notches']] == [[1, 1, 0, -1, 'z:door:1']]
+    for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no gap
+        assert make_zone.cave_ways(other, None) == ([], set(), set()) and not other.get('notches')
 
 
 def test_an_icefall_rock_wears_a_snow_cap_on_its_top(monkeypatch):

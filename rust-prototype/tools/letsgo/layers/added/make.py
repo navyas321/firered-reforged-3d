@@ -220,6 +220,13 @@ def shut_rows(place, rows):
     return out
 
 
+def stair_shut(place):
+    """The `blocked` rows of a Center's stair up: the upper floor is out (D-1501), the escalator stands as scenery (D-2319) and nobody
+    steps onto it. Nothing is drawn for them."""
+    return [{"cell": list(w["at"]), "what": BEHIND} for w in place.get("warps", [])
+            if str(place["id"]).endswith("_center") and w.get("map") == place["id"] + "_2f"]
+
+
 ISLAND = 30      # dry ground of this many cells or more is someone's way in (a script's arrival), door or none
 
 
@@ -377,7 +384,7 @@ def layer(place, made, field=None):
     answers = [{"cell": [i % w, i // w], "behavior": b} for w in (len(place["tiles"][0]),)
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS or b in ICE or b in (boulders.BUTTON, boulders.HOLE, anchors.COUNTER) or b in EDGES or b in STAIRS or b in SOUNDS]  # the grid being FireRed's, each on its own cell
     flows = acts.currents(place, made["cells"], own=True)      # a fall is floor to FireRed's collision: only this shuts it
-    rocks = shut_rows(place, made["cells"])
+    rocks = shut_rows(place, made["cells"]) + stair_shut(place)
     second = dress2.of(place)
     tiles, forms = tiles_of(place)
     sitting = seats.sitters(place)

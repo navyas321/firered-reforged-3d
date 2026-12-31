@@ -2372,6 +2372,8 @@ impl Made {
         // where its ramp has got to (BUG-5e1a7c8e: a black-blue on its way to 0.7 was drawn on the sky alone until it passed 0.5).
         let mut named = [0.; 4];
         let mut arena = true;
+        // Where the last screen ramp is bound, and by when: the file begins the next one a frame early (BUG-5e1a7c1a).
+        let (mut bound, mut due) = ([0.; 4], 0.);
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
         // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
@@ -2393,7 +2395,8 @@ impl Made {
             match s.what.as_str() {
                 "screen_colour" => {
                     let to = [s.colour[0], s.colour[1], s.colour[2], s.alpha];
-                    let from = if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
+                    let from = if s.at < due { bound } else if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
+                    (bound, due) = (to, s.to);
                     back = std::array::from_fn(|i| mix(from[i], to[i]));
                     named = [to[0], to[1], to[2], if k < 1. { from[3].max(to[3]) } else { to[3] }];
                 }
@@ -2776,7 +2779,12 @@ impl Made {
             let to = match s.what.strip_prefix(kind) {
                 Some("_place") => {
                     let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
-                    yaw = beside.yaw;
+                    // By the user and then by the foe on one frame: the first says the facing, the second the place (BUG-5e1a7c43:
+                    // SURF's drain).
+                    let second = s.who == 1 && s.to <= s.at && self.steps.iter().take_while(|p| !std::ptr::eq(*p, s)).any(|p| p.what == s.what && p.handle == s.handle && p.at == s.at && p.who == 0 && p.to <= p.at);
+                    if !second {
+                        yaw = beside.yaw;
+                    }
                     let size = self.measure(s, stood, anchor);
                     let to = beside.place(s.pos.map(|v| v * size));
                     // An axis the step switches off (`axes`, Diamond's enableElem) keeps the set's place on it: with none before, the
@@ -3763,8 +3771,9 @@ impl Made {
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
             move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
         });
-        // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
-        // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
+        // A mesh lying flat in a set tipped out of the level rings the set's own z, the line its beam runs along, and then takes
+        // the set's turn (SOLAR BEAM's rings round the foe: level they showed edge on, about the set's upright they lay along the
+        // beam, BUG-5e1a7bf7; a reading from that one move, the only one with such a part).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
             let [x, _, z] = self.set_roll(s.handle, if follows { frame } else { born });
             x != 0. || z != 0.
@@ -3784,7 +3793,9 @@ impl Made {
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
-            Some(born_card.map_or_else(|| lies.map_or(outer, |o| euler_yxz(|v| tilted(tilted(v, o), outer))), |born| euler_yxz(|v| tilted(born(v), outer))))
+            // (its spin is about its own upright, ahead of the quarter turn that stands it on the set's z)
+            let ringed = |o: [f32; 3]| euler_yxz(|v| tilted(tilted(tilted(v, o), [-std::f32::consts::FRAC_PI_2, 0., 0.]), outer));
+            Some(born_card.map_or_else(|| if tipped { ringed(lies.unwrap_or_default()) } else { outer }, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
             turn3
         };
@@ -6611,8 +6622,9 @@ mod tests {
         let level = made("").sprites(2., anchor)[0].clone();
         assert!(level.turn3.is_none_or(|[x, _, z]| x == 0. && z == 0.), "{:?}", level.turn3);
         let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
+        // (the mesh lies level in its file; a quarter turn stands it on the set's z, and the set's 135 takes it from there)
         let [x, _, z] = tipped.turn3.expect("the set's turn");
-        assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
+        assert!((x - 45f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
     }
 
     /// SOLAR BEAM's two rings after the hit (BUG-5e1a7bf7): spinning, each about its own upright, they lie one inside the other
@@ -6633,6 +6645,9 @@ mod tests {
             tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.])
         }).collect();
         assert!(faces.len() == 2 && (0..3).all(|i| (faces[0][i] - faces[1][i]).abs() < 1e-3), "the rings face {faces:?}");
+        // and round the beam, which runs along the set's own z: their axis is that line
+        let beam = tilted([0., 0., 1.], [135f32.to_radians(), 0., 0.]);
+        assert!((0..3).map(|i| faces[0][i] * beam[i]).sum::<f32>().abs() > 0.999, "the rings face {faces:?}, the beam runs {beam:?}");
     }
 
     /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
@@ -9060,5 +9075,75 @@ mod program_tests {
         assert_eq!((program.pictures.len(), program.inputs["3"].as_str(), program.cull), (1, "uv0", 0));
         assert_eq!(program.numbers_at(0.5), vec![1., 3.]);
         assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
+    }
+}
+
+#[cfg(test)]
+mod overlapped_ramp_tests {
+    use super::*;
+
+    /// BUG-5e1a7c1a: MEGAHORN's file asks for full black and begins the way back a frame ahead of the ramp's end (108 to 113, then
+    /// 112 to 117), so ours never passed 0.9 and the field went black once. A ramp a later one overlaps has its end's value there.
+    #[test]
+    fn a_ramp_the_next_one_overlaps_still_reaches_its_value() {
+        let veil = |steps: &str, frame: f32| {
+            let made = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},{steps}]}},"files":{{}}}}"#
+            ))
+            .expect("reads");
+            made.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint[3]
+        };
+        let dark = |at: u32, to: u32, alpha: f32| format!(r#"{{"at":{at},"to":{to},"do":"screen_colour","colour":[0,0.01,0],"alpha":{alpha}}}"#);
+        let both = [dark(12, 57, 0.5), dark(108, 113, 1.), dark(112, 117, 0.5), dark(118, 123, 1.), dark(122, 127, 0.5)].join(",");
+        let full = veil(&dark(108, 113, 1.), 113.);
+        for frame in [112., 122.] {
+            assert!((veil(&both, frame) - full).abs() < 1e-4, "frame {frame}: {} of {full}", veil(&both, frame));
+        }
+        assert!(veil(&both, 117.) < full - 0.1, "and goes back");
+    }
+}
+
+#[cfg(test)]
+mod lifted_foe_view_tests {
+    use super::*;
+
+    /// BUG-5e1a7c38: WATERFALL sets the foe 5 m up and tells its view from the foe; ours looked at the foe's home point under it,
+    /// and neither Pokemon was ever seen in the fall.
+    #[test]
+    fn a_view_told_from_a_foe_set_off_its_ground_stands_with_it() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":174,"steps":[
+                {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},{"at":25,"to":25,"do":"float","who":1,"on":1},
+                {"at":25,"to":25,"do":"camera_to","who":1,"node":0,"pos":[200,-400,400],"look":[0,-600,0],"fov":45},
+                {"at":26,"to":101,"do":"camera_to","who":1,"node":5,"pos":[100,-150,250],"look":[0,0,0],"fov":50},
+                {"at":154,"to":154,"do":"move_back","who":1},{"at":154,"to":154,"do":"float","who":1,"on":0},
+                {"at":155,"to":155,"do":"camera_to","who":1,"node":5,"pos":[100,0,250],"look":[0,0,0],"fov":50}]},"files":{}}"#,
+        )
+        .expect("reads");
+        assert!((made.camera(25.).lift[1] - 5.).abs() < 1e-3, "{:?}", made.camera(25.).lift);
+        let at = made.camera(60.);
+        assert!((at.lift[0] - 5.).abs() < 1e-3 && (at.lift[1] - 5.).abs() < 1e-3, "{:?}", at.lift);
+        assert_eq!(made.camera(160.).lift[1], 0., "home again, the view too");
+    }
+}
+
+#[cfg(test)]
+mod placed_twice_tests {
+    use super::*;
+
+    /// BUG-5e1a7c43: SURF's drain is placed twice on one frame, by the user and then by the foe, and its sheet lies to one side of its
+    /// middle: faced as the foe faces, it ran back to the user. It stands by the foe and faces as the user does.
+    #[test]
+    fn a_part_placed_by_the_user_then_the_foe_on_one_frame_faces_as_the_user() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":10,"to":80,"do":"particle","handle":20,"file":"f"},
+                {"at":10,"to":10,"do":"particle_place","handle":20,"who":0,"node":0,"pos":[0,5,0]},
+                {"at":10,"to":10,"do":"particle_place","handle":20,"who":1,"node":0,"pos":[0,5,450]}]},"files":{}}"#,
+        )
+        .expect("reads");
+        let stand = |who: usize, _: u32| Anchor { pos: [0., 0., [1.6, -3.8][who.min(1)]], yaw: [std::f32::consts::PI, 0.][who.min(1)] };
+        let (at, yaw) = made.placed("particle", 20, 20., &Stood::default(), &stand);
+        assert!((at[2] - 0.7).abs() < 1e-3, "4.5 m before the foe: {at:?}");
+        assert!((yaw - std::f32::consts::PI).abs() < 1e-3, "faces the foe: {yaw}");
     }
 }

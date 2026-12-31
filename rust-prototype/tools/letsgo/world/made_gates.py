@@ -388,6 +388,29 @@ def built(kind, blocks, textures, materials, cut=(), colours=None, top=None):
     return dict(textures=textures, materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
 
 
+def dark_skin(triangles):
+    """(model, materials, texture folder) of the black skin of a cave's way out: `triangles` [3 x (x, y, z, alpha 0..1) in cells], blended
+    by its corners' alpha (a material named a shadow is blended, not cut)."""
+    data = bytearray()
+    for triangle in triangles:
+        u, v = [triangle[1][i] - triangle[0][i] for i in range(3)], [triangle[2][i] - triangle[0][i] for i in range(3)]
+        normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.sqrt(sum(n * n for n in normal)) or 1.0
+        for p in triangle:
+            data += struct.pack('<8f', *[v * UNITS for v in p[:3]], *(n / length for n in normal), 0.5, 0.5)
+            data += struct.pack('<4B', 0, 0, 0, round(p[3] * 255))
+    folder = tempfile.mkdtemp()
+    name = 'shadow_way'
+    Image.new('RGBA', (8, 8), (0, 0, 0, 255)).save(os.path.join(folder, name + '.png'))
+    cut = dict(BlendMode=5)
+    materials = [dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values=cut, colors={})]
+    settings = [dict(name=name, shader='FieldObjectShader', switches={}, values=cut, colors={}, render={}, maps=[dict(slot='Texture01', picture=name, sampler={})])]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=8, count=4)]
+    polys = [dict(material=0, faces=list(range(3 * len(triangles))))]
+    model = dict(textures=[name], materials=materials, bones=[BONE], groups=[dict(bone=0, mesh=0)], meshes=[dict(polys=polys, attrs=attrs, data=bytes(data))])
+    return model, settings, folder
+
+
 def tilt(model, a, b):
     """Shear a made model (own()) so that its foot lies along a face rising `a` a cell east and `b` a cell south; its normals with it."""
     for mesh in model['meshes']:

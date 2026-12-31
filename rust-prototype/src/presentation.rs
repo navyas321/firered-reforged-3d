@@ -7132,6 +7132,10 @@ pub(super) fn rebuild(
                             ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
                             shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
                             rest = top - ground;
+                        } else {
+                            // (no piece of the made room under it: on the floor, whatever FireRed's furniture was)
+                            ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
+                            (shift, rest) = (Vec2::ZERO, 0.);
                         }
                     } else {
                         // BUG-5e1a7c41: on what is drawn under its own point; a walked cell takes a step or a plank, never more.

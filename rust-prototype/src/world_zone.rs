@@ -1029,6 +1029,11 @@ const SHELF_MOST: f32 = 2.5;
 /// else, for a doll (D-1122: FireRed draws a piece's top in the wall row, where the doll sits), what stands on the cell south of it.
 /// A top is `tops`' flat face, else the highest point of the piece (`solid`: a locker's top is not flat). `floor`: the ground there.
 pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -> Option<(f32, Cell)> {
+    rest_where(folder, zone, cell, floor, doll, |_, top| Some(top))
+}
+
+/// `rest_top`, each cell that has a figure asked of `drawn` for the height there: None and the next cell is looked at.
+fn rest_where(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool, drawn: impl Fn(Cell, f32) -> Option<f32>) -> Option<(f32, Cell)> {
     let json = kept_json(&folder.join("models").join(format!("{zone}.json"))).ok();
     let said = |key: &str, at: Cell, most: f32| {
         let rows = json.as_ref()?[key].as_array()?;
@@ -1036,12 +1041,18 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
         Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= most)
     };
     let below = Cell(cell.0, cell.1 + 1);
-    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
+    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).and_then(|top| drawn(at, top)).map(|top| (top, at)))
 }
 
-/// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell.
+/// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell. The height
+/// is the highest face drawn under that cell's middle: a piece that only reaches into the cell holds no doll, which then stands on the
+/// floor (BUG-5e1a7c31: a bed reaching 0.04 into three cells held three dolls in the air). A cell with no face read keeps its figure.
 pub fn doll_top(folder: &Path, zone: &str, cell: Cell, floor: f32, walked: bool) -> Option<(f32, Cell)> {
-    rest_top(folder, zone, cell, floor, !walked)
+    let faces = faces_of(folder, zone);
+    rest_where(folder, zone, cell, floor, !walked, |at, top| match faces.0.get(&at) {
+        Some(here) => here.iter().copied().filter(|h| *h > floor + 0.05 && *h <= top + 0.01).reduce(f32::max),
+        None => Some(top),
+    })
 }
 
 /// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
@@ -1880,6 +1891,26 @@ mod tests {
         assert_eq!(tops[&Cell(4, 0)], 2.6, "the loft's own floor stands");
         assert_eq!((tops[&Cell(0, 0)], tops[&Cell(1, 0)], tops[&Cell(2, 0)]), (0., 1.0, 4.6), "the light, the seat under one, the wall");
         assert_eq!((tops[&Cell(3, 0)], tops[&Cell(9, 9)]), (3., 3.), "only a floor drawn, or nothing at all: as the zone says");
+    }
+
+    /// BUG-5e1a7c31: a bed reaching 0.04 into the cells beside it gave them its height, and LORELEI's dolls hung there in the air.
+    #[test]
+    fn a_doll_beside_a_piece_that_only_reaches_into_its_cell_stands_on_the_floor() {
+        // a tall piece in the corner of cell (1, 0), a table over cell (2, 0), a floor under cell (1, 0)
+        let points: [[f32; 3]; 8] = [[1.7, 1.25, 0.7], [1.95, 1.25, 0.7], [1.95, 1.25, 0.95], [1.7, 1.25, 0.95], [2., 0.65, 0.], [3., 0.65, 0.], [3., 0.65, 1.], [2., 0.65, 1.]];
+        let under = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.]];
+        let dir = std::env::temp_dir().join(format!("fr3d-doll-drawn-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        std::fs::rename(made_glb(&points, [0, 0], serde_json::json!({})), dir.join("models").join("house.glb")).unwrap();
+        std::fs::rename(made_glb(&under, [0, 0], serde_json::json!({})), dir.join("pieces").join("floor.glb")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [{"model": "pieces/floor.glb", "at": [0, 0, 0]}], "solid": [[1, 0, 125], [2, 0, 65], [3, 0, 49]]}"#).unwrap();
+        let doll = |x, walked| doll_top(&dir, "house", Cell(x, 0), 0., walked);
+        assert_eq!(doll(1, true), None, "only a corner of a piece in the cell: the floor");
+        assert_eq!(doll(1, false), None, "a shut cell too");
+        assert_eq!(doll(2, true), Some((0.65, Cell(2, 0))), "the table under it");
+        assert_eq!(doll(3, true), Some((0.49, Cell(3, 0))), "no face read there: the zone's figure");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// BUG-5e1a7c41: item balls hung in the air beside a machine, a box, a desk: the cell's figure is the highest of anything in it.
