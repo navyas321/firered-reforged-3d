@@ -11,6 +11,9 @@ import wall_kinds
 from added import make
 
 HERE = os.path.dirname(__file__)
+# drawn by the thing on them, with tests of their own: the strength button and the boulder's hole (made_furniture), the spinning
+# arrows and their stop tiles (the arrow rows)
+BY_RULE = {0x20, 0x66, 0x54, 0x55, 0x56, 0x57, 0x58}
 
 
 def rows():
@@ -38,7 +41,7 @@ def falls(zone, place):
                 rock = letter == "r" and number not in (place.get("stone_metatiles") or ()) and wall_kinds.LOOKED_AT.get((tileset, number)) != "r"
                 if rock or (letter is None and (x, z) not in things and not place["behaviors"][i]):
                     out.add((tileset, number))
-            elif (zone.get("floor_kinds", {}).get(zone["floor"][z][x], "?") == plain and not place["behaviors"][i]
+            elif (zone.get("floor_kinds", {}).get(zone["floor"][z][x], "?") == plain and place["behaviors"][i] not in BY_RULE
                   and place["tiles"][z][x] == "." and (x, z) not in things):
                 out.add((tileset, number))
     return out
