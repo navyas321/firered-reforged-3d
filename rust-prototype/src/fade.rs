@@ -150,7 +150,7 @@ pub(super) fn update_after_every_warp() -> bevy::ecs::schedule::ScheduleConfigs<
     update.after(super::advance).after(super::field_screen::update)
 }
 
-/// What the game's door sequence of an arrival (`Game::door_exit`) is told of the screen each frame: its frames are not counted while the
+/// What the game is told of the screen each frame: a player just out of a door is held (`Game::door_held`), its frames waiting while the
 /// screen is dark for the new place (a way through begun, or its darkness full and held), and its last step waits for the screen to be lit
 /// (FieldFadeTransitionBackgroundEffectIsFinished).
 pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {

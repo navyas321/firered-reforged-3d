@@ -1077,7 +1077,7 @@ fn said_battle_lines(said: &mut Vec<String>, read: &mut usize, starts: &mut u32,
 /// refuses a save on a cell that is not walkable (persistence.rs 328-331, "Invalid saved location"): K16.9 was cut there and K16.10 could
 /// not start. The cut waits until a door's sequence, in or out, is over and he stands on a cell the load takes.
 fn a_save_here_loads(game: &firered_native_prototype::Game, world: &firered_native_prototype::World) -> bool {
-    game.door_warp.is_none() && game.door_exit.is_none() && world.map(&game.map).terrain_walkable(game.position)
+    game.door_warp.is_none() && !game.door_arrival && world.map(&game.map).terrain_walkable(game.position)
 }
 
 /// The game's scripts and its maps' script tables, read once: Act::Unlock's plan runs maps' ON_LOAD scripts and the signs' own.
