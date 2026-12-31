@@ -580,3 +580,36 @@ def test_the_maker_s_own_temp_folders_go_with_the_work_folder_even_when_it_stops
     assert os.path.dirname(folder) == work and named == [work] * 3, 'the worker processes make theirs there too'
     assert not list(temp.iterdir()) and not os.path.exists(work)
     assert tempfile.gettempdir() == str(temp) and os.environ.get('TEMP') == before
+
+
+def test_a_setup_s_whole_run_takes_the_reading_the_last_one_kept_and_makes_the_same_files(tmp_path, monkeypatch):
+    """Setup's step 1 read the whole world again on every update, minutes whatever the update changed. With FR3D_WORLD_READ_WHOLE a whole run
+    takes the kept reading while nothing it was made of changed; its files are byte for byte what reading again writes."""
+    ran = []
+    out = game(tmp_path)
+    data = tmp_path / 'data'
+    monkeypatch.setenv('FR3D_WORLD_READ_CACHE', str(tmp_path / 'kept'))
+    monkeypatch.setenv('FR3D_WORLD_READ_WHOLE', '1')
+
+    def read(romfs, world, say):
+        ran.append('read')
+        os.makedirs(os.path.join(world, 'zones'), exist_ok=True)
+        for name in ('zones/a.json', 'lights.json'):
+            with open(os.path.join(world, name), 'w') as f:
+                f.write((data / 'world.json').read_text() or name)
+        with open(data / 'world.json') as f:
+            f.read()
+    add = lambda world, data, say: None
+    steps = (read, lambda world, data: 'laid', add, lambda romfs, world, work, log: None, lambda second, world, say: [])
+    files = lambda: [open(os.path.join(out, 'world', n), 'rb').read() for n in ('zones/a.json', 'lights.json')]
+    stage.make('romfs', out, say=lambda line: None, steps=steps)
+    first = files()
+    for name in ('zones/a.json', 'lights.json'):      # what a later step wrote over them
+        with open(os.path.join(out, 'world', name), 'w') as f:
+            f.write('{"by": "the maker"}')
+    ran.clear()
+    stage.make('romfs', out, say=lambda line: None, steps=steps)
+    assert ran == [] and files() == first
+    (data / 'world.json').write_text('{"new": 1}')
+    stage.make('romfs', out, say=lambda line: None, steps=steps)
+    assert ran == ['read'] and b'"new": 1' in files()[0]
