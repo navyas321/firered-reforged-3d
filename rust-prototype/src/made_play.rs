@@ -1614,7 +1614,7 @@ pub(super) fn draw(
                 }
             }
         }
-        let (stood, sees, lens_now) = reckoned(&mut moved, look.serial, look.turn, &at, pose(None), from, to, turn, still(1, 0).pos, [still(0, 5).pos, still(1, 5).pos]);
+        let (stood, sees, lens_now) = reckoned(&mut moved, look.serial, look.turn.into(), &at, pose(None), from, to, turn, still(1, 0).pos, [still(0, 5).pos, still(1, 5).pos]);
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
         let size = m.shake(frame);
         let axis = m.shake_axis(frame);
