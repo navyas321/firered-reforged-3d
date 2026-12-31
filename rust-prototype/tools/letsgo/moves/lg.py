@@ -99,6 +99,8 @@ def step(record):
             base['ahead'] = _int(words[68])
     else:
         base.update(_values(kind, timeline.words(record.params)))
+        if base.get('turn') == [0.0] * 3:       # a follower's own turn (words 15 to 17): none is not said
+            del base['turn']
     if kind.do == 'particle_follow_model' and base.get('model', -1) >= 0:     # words 1 to 8: the point of the model, by name
         point = b''.join(struct.pack('<I', w) for w in timeline.words(record.params)[1:9]).split(b'\0')[0].decode('latin1')
         if point:

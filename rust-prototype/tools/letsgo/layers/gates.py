@@ -23,6 +23,14 @@ def made(tilesets):
     return next((MAKES[t.split("/")[-1]] for t in tilesets or () if t.split("/")[-1] in MAKES), "barrier")
 
 
+def slab(spot):
+    """The two cells a slab (Let's Go's kairiki_wall) stands over: its own and the one its turn reaches, as a door's leaf."""
+    if "kairiki_wall" not in str(spot.get("model")):
+        return ()
+    x, z = spot["cell"]
+    return ((x, z), (x, z - 1) if spot.get("turn") == 90.0 else (x - 1, z))
+
+
 def doorways(spots, ground):
     """The cells of each of the zone's own shutting doors: the door spot's cell and the one beside it that its turn reaches (turned a
     quarter it runs north and south), those that are walked."""
@@ -494,6 +502,13 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
             s = min(near)[2]
             gate.update(model=s["model"], spot=s["id"], at=s.get("at"), turn=s.get("turn", 0))
             door = [c for way in doorways([s], ground) for c in way]
+            bed = [c for c in slab(s) if c in ground] if not row else []
+            if len(bed) == len(cells) and not door:      # Let's Go's floor has a bed for its slab (BUG-5e1a7c49): the gate shuts its cells
+                gate["cells"] = [list(c) for c in sorted(bed, key=lambda c: (c[1], c[0]))]
+                for n in named:
+                    if (n[0], n[1]) in piece:
+                        n[2], n[3] = gate["cells"][sorted(piece).index((n[0], n[1]))]
+                        to[n[0], n[1]] = (n[2], n[3])
             if door and not row:      # Let's Go's own shutter shuts its doorway and no more: FireRed's row says which door and state
                 worn.add(s["id"])
                 door.sort(key=lambda c: (c[1], c[0]))

@@ -10,6 +10,11 @@ use std::collections::HashMap;
 pub const UNIT: f32 = 0.01;
 /// The games' numbers for a Pokemon's attack clips (those their attack steps name).
 const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
+/// The class clip of an attack motion number where the Pokemon has no row of its own: 30 and 32 to 37 are asked by moves that touch
+/// (the physical clip, 3), 31 and 38 to 42 by moves that shoot, breathe or work on their user (the special clip, 6).
+pub fn attack_split(number: u32) -> usize {
+    if matches!(number, 30 | 32..=37) { 3 } else { 6 }
+}
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
 /// The games' own name for clip 12 is MOTION_ATK_TOKUSHU1 (Brilliant Diamond's metadata; 16 is MOTION_DAMAGE and 30 up the attack
@@ -29,6 +34,37 @@ pub enum Asked {
 const RUN_MOTION: u32 = 8;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
+
+/// A step's `turn`: what a `feedback` turns the picture by (one number), or a follower's own turn beside its model in degrees
+/// (words 15 to 17 of Let's Go's 0x44).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum Turned {
+    One(f32),
+    Three([f32; 3]),
+}
+
+impl Default for Turned {
+    fn default() -> Self {
+        Turned::One(0.)
+    }
+}
+
+impl Turned {
+    fn one(self) -> f32 {
+        match self {
+            Turned::One(v) => v,
+            Turned::Three(_) => 0.,
+        }
+    }
+
+    fn three(self) -> [f32; 3] {
+        match self {
+            Turned::One(_) => [0.; 3],
+            Turned::Three(v) => v,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
@@ -143,7 +179,7 @@ pub struct Step {
     /// The screen's feedback (`feedback`): how much of the last picture, its size, turn in degrees and colour.
     pub weight: f32,
     pub zoom: f32,
-    pub turn: f32,
+    pub turn: Turned,
     pub bright: f32,
     pub contrast: f32,
     pub saturation: f32,
@@ -1255,6 +1291,10 @@ pub struct Sprite {
     pub through: bool,
     /// Where its particle file stands, where that file holds a stretched mesh: the place its parts are ordered at in the draw.
     pub file_place: Option<[f32; 3]>,
+    /// Let's Go: the body its set is placed on (the `who` of the set's latest `particle_place`), and the set's turn (the frame its
+    /// step starts, the step's place in the file). A part that tests no depth is painted by this turn (`lifts`). None: a set placed on
+    /// no body, or before the lens.
+    pub turn_of: Option<(usize, u32, u32)>,
     /// A mesh's fade by the view angle (`view_fade_at`), done by its program.
     pub view_fade: Option<[f32; 2]>,
     /// A bent part's strength now (`bend_share` of its life).
@@ -1482,9 +1522,10 @@ pub fn about_middle([x, y, across, down]: [f32; 4], clamped: [bool; 2]) -> [f32;
 }
 
 /// Where a mesh ring's second picture lies: one that is clamped is laid about the ring's middle, as a bent part's mask is (from the
-/// edge, a picture laid many times over shows its last column alone). `wraps`: as `Picture::wraps` gives them.
-pub fn second_lie(slid: [f32; 4], wraps: [f32; 4], ring: bool) -> [f32; 4] {
-    if !ring {
+/// edge, a picture laid many times over shows its last column alone). `wraps`: as `Picture::wraps` gives them. `said`: the row's own
+/// places (`slide_at`): a row that says where its reading starts has been laid about the middle by the converter, and is not moved again.
+pub fn second_lie(slid: [f32; 4], wraps: [f32; 4], ring: bool, said: &[[f32; 2]]) -> [f32; 4] {
+    if !ring || !said.is_empty() {
         return slid;
     }
     about_middle(slid, [wraps[2] == 3., wraps[3] == 3.])
@@ -1890,7 +1931,7 @@ impl Made {
                     now = Feedback {
                         weight: mix(now.weight, s.weight),
                         zoom: mix(now.zoom, s.zoom),
-                        turn: mix(now.turn, s.turn),
+                        turn: mix(now.turn, s.turn.one()),
                         bright: mix(now.bright, s.bright),
                         contrast: mix(now.contrast, s.contrast),
                         saturation: mix(now.saturation, s.saturation),
@@ -1987,6 +2028,15 @@ impl Made {
     pub fn cries(&self, turn: u8) -> Vec<(f32, usize)> {
         let (from, to) = self.span(turn);
         self.steps.iter().filter(|s| s.what == "cry" && s.at >= from && s.at <= to).map(|s| ((s.at - from) / self.rate, s.who.min(1))).collect()
+    }
+
+    /// The attack motion number the user's attack step asks (BUG-5e1a7c36): which clip that is, the Pokemon's own row says (the
+    /// importer's `motions`), else Let's Go's split of the numbers (`attack_split`). None: no such step, or Brilliant Diamond's file.
+    pub fn attack_number(&self) -> Option<u32> {
+        if self.screen {
+            return None;
+        }
+        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && ATTACK_MOTIONS.contains(&s.motion)).map(|s| s.motion)
     }
 
     /// When the user's own attack clip starts.
@@ -2508,7 +2558,7 @@ impl Made {
     /// `sprites`, each placed set where its record's point was held (`stood`).
     pub fn sprites_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
+        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
             let lens = self.before_lens(s, frame);
@@ -2530,7 +2580,7 @@ impl Made {
                         let at = anchor(p.toward.min(1), 0).pos;
                         (at[0] - world[0]).atan2(at[2] - world[2])
                     }
-                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1],
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()) + self.turn_offset(s.handle, f)[1] + self.follow_turn(s.handle, f)[1],
                 };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
@@ -2573,6 +2623,10 @@ impl Made {
             // The latest stencil command by now.
             let behind = view && self.steps.iter().rev().find(|p| p.what == "stencil" && p.at <= frame).is_some_and(|p| p.on != 0);
             out[first..].iter_mut().for_each(|one| (one.lens, one.view, one.behind) = (lens, view, behind));
+            let body = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= frame).filter(|_| self.lets_go() && !lens);
+            if let Some(body) = body {
+                out[first..].iter_mut().for_each(|one| one.turn_of = Some((body.who, s.at.max(0.) as u32, step as u32)));
+            }
             // A tube aimed at a target has its own place far up the beam, behind the lens in a shot at the target: the parts of its
             // file are ordered in the draw from where the file stands.
             if !lens && emitters.iter().any(|e| e.mesh.is_some() && e.draw == "stretched") {
@@ -2778,13 +2832,19 @@ impl Made {
         [at[0] + v[0] * frac, (at[1] + v[1] * frac).max(hit[1]), at[2] + v[2] * frac]
     }
 
-    /// The turn about x and z (radians) a set's latest turn command gives it by `frame`; its turn about the upright is the way it
-    /// faces (`sprites`).
+    /// The own turn (radians) of a set that goes with a model by its turn: added where a `particle_turn` of the set is.
+    fn follow_turn(&self, handle: u32, frame: f32) -> [f32; 3] {
+        self.followed("particle", handle, frame).filter(|p| p.on_turn != 0).map_or([0.; 3], |p| p.turn.three().map(f32::to_radians))
+    }
+
+    /// The turn about x and z (radians) a set's latest turn command gives it by `frame`, and its own turn beside the model it
+    /// goes with; its turn about the upright is the way it faces (`sprites`).
     fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
         let turn = self.steps.iter().rev().find(|p| p.what == "particle_turn" && p.handle == handle && p.at <= frame);
         let [x, y, z] = turn.map_or([0.; 3], |p| [p.rot[0].to_radians(), 0., p.rot[2].to_radians()]);
         let [more_x, _, more_z] = self.turn_offset(handle, frame);
-        [x + more_x, y, z + more_z]
+        let [own_x, _, own_z] = self.follow_turn(handle, frame);
+        [x + more_x + own_x, y, z + more_z + own_z]
     }
 
     /// The turn (radians) added to a set's own by `frame`: each offset command goes from the offset before it, over its span, to
@@ -3072,7 +3132,8 @@ impl Made {
             let turner = |d: u32| e.turns_with.filter(|_| matches!(d, 9 | 11 | 12 | 16..=18 | 20)).unwrap_or(n as u32);
             // (a ball's parts stand on an even spiral: the height by the part's number, the turn by the golden share; the engine's own
             // table of points is not in the files, a reading)
-            let ball = (e.sphere_parts > 0 && e.shape == "sphere").then(|| index % e.sphere_parts);
+            // (and in equal parts by a table, `points`: the particle takes its own point of it)
+            let ball = (e.sphere_parts > 0 && matches!(e.shape.as_str(), "sphere" | "points")).then(|| index % e.sphere_parts);
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
@@ -3262,9 +3323,15 @@ impl Made {
             let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
-        let turn3 = if e.draw == "flat" {
+        // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
+        // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
+        let tipped = e.draw == "flat" && e.mesh.is_some() && {
+            let [x, _, z] = self.set_roll(s.handle, if follows { frame } else { born });
+            x != 0. || z != 0.
+        };
+        let turn3 = if e.draw == "flat" && !tipped {
             born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
-        } else if e.draw == "own" {
+        } else if e.draw == "own" || tipped {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
             let [mut x, mut y, mut z] = if born_card.is_some() { plane.unwrap_or_default() } else { turn3.unwrap_or(still) };
@@ -3312,7 +3379,7 @@ impl Made {
                 lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
             }
         }
-        let sprite = Sprite { water: None, plus, dissolve, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { strip_wide: Vec::new(), dissolve, water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, turn_of: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -5690,6 +5757,51 @@ mod tests {
         assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
     }
 
+    /// SOLAR BEAM's beam goes with a point that is not drawn, 40 degrees tipped and 10 to one side of it (words 15 to 17 of its
+    /// follow record): the player took the point's place and facing alone, and the beam left level (BUG-5e1a7bf7).
+    #[test]
+    fn a_followers_own_turn_tips_its_set() {
+        let made = |on_turn: i32, follow: &str, turn: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"model","handle":19,"file":"m"}},
+                {{"at":0,"to":0,"do":"model_place","handle":19,"who":0,"node":2,"pos":[0,0,0]}},
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"on_turn":{on_turn},"offset":[0,0,0]{follow}}}{turn}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"path":[[0,0,0,300]]}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let by = r#","turn":[40,-10,0]"#;
+        let told = r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[40,-10,0]}"#;
+        let at = |m: &Made| m.sprites(5., anchor)[0].pos;
+        let (own, as_told, level) = (at(&made(1, by, "")), at(&made(1, "", told)), at(&made(1, "", "")));
+        assert!((0..3).all(|i| (own[i] - as_told[i]).abs() < 1e-4), "{own:?} {as_told:?}");
+        assert!(own[1] < level[1] - 1., "{own:?} under {level:?}");
+        assert_eq!(at(&made(0, by, "")), at(&made(0, "", "")), "a follow that takes no turn takes none of its own either");
+    }
+
+    /// A mesh lying flat in a set tipped out of the level tips with it: SOLAR BEAM's rings round the foe lay level and showed edge
+    /// on (BUG-5e1a7bf7).
+    #[test]
+    fn a_flat_mesh_tips_with_its_set() {
+        let made = |turn: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}}{turn}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat",
+                "mesh":{{"pos":[[50,0,0],[0,0,50],[-50,0,0],[0,0,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let level = made("").sprites(2., anchor)[0].clone();
+        assert!(level.turn3.is_none_or(|[x, _, z]| x == 0. && z == 0.), "{:?}", level.turn3);
+        let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
+        let [x, _, z] = tipped.turn3.expect("the set's turn");
+        assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
+    }
+
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
     #[test]
     fn a_particle_its_model_lets_go_stays_where_it_was() {
@@ -5884,10 +5996,13 @@ mod tests {
     fn a_mesh_rings_second_picture_laid_many_times_over_is_read_about_its_middle() {
         // Twenty times across, clamped: laid from the edge the whole ring reads the picture's last column.
         let slid = [20., 1., 0., 0.];
-        let [across, down, x, y] = second_lie(slid, [3., 3., 3., 3.], true);
+        let [across, down, x, y] = second_lie(slid, [3., 3., 3., 3.], true, &[]);
         assert!((across * 0.5 + x - 0.5).abs() < 1e-6 && (down * 0.5 + y - 0.5).abs() < 1e-6, "{across} {x} {down} {y}");
-        assert_eq!(second_lie(slid, [3., 3., 2., 3.], true), slid, "a repeating one lies as it says");
-        assert_eq!(second_lie(slid, [3., 3., 3., 3.], false), slid, "a card keeps its own lie");
+        assert_eq!(second_lie(slid, [3., 3., 2., 3.], true, &[]), slid, "a repeating one lies as it says");
+        assert_eq!(second_lie(slid, [3., 3., 3., 3.], false, &[]), slid, "a card keeps its own lie");
+        // SOLAR BEAM's rings (BUG-5e1a7bf7): moved twice, the second picture's band fell off the first's and no ring was drawn.
+        let own = [[0., -0.5], [0., -0.5]];
+        assert_eq!(second_lie([1., 2., 0., -0.5], [2., 3., 2., 3.], true, &own), [1., 2., 0., -0.5], "the row has placed it");
     }
 
     #[test]
@@ -6243,6 +6358,19 @@ mod tests {
         assert_eq!(of(1, 30), Some((1., 3)));
         assert_eq!(of(1, 16), None, "its hurt is played by another rule");
         assert_eq!(of(0, 31), None, "the user's is its attack");
+    }
+
+    #[test]
+    fn without_a_row_the_step_s_number_splits_between_the_two_class_clips() {
+        let of = |game: &str, motion: u32| {
+            let text = r#"{"format":1,"move":{"game":"GAME","rate":60,"end":200,"steps":[{"at":90,"to":90,"do":"attack_motion","who":0,"motion":N}]},"files":{}}"#;
+            Made::parse(&text.replace("GAME", game).replace('N', &motion.to_string())).expect("reads").attack_number()
+        };
+        assert_eq!(of("letsgo", 38), Some(38), "EXPLOSION's");
+        assert_eq!(of("letsgo", 16), None, "no attack motion");
+        assert_eq!(of("bdsp", 38), None, "Brilliant Diamond's file");
+        assert_eq!([30, 32, 37].map(super::attack_split), [3, 3, 3]);
+        assert_eq!([31, 38, 41].map(super::attack_split), [6, 6, 6]);
     }
 
     #[test]
