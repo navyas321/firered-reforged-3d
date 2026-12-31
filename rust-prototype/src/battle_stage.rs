@@ -2665,6 +2665,10 @@ pub(super) fn camera(
     });
     if let Some(home) = home {
         (eye, look) = from_home(home, !director.player.waiting_views_play());
+        // With one gone, home is told from the other alone and moves: the field's tall grass, cleared under the cast only, may
+        // stand before it (the view inside the blades at 'Wild METAPOD fainted!', BUG-5e1a7c3b).
+        let left: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
+        (eye, look) = home_of_those_left(state.outdoor.as_mut(), frame, (eye, look), home.0, &left, layout.count());
     }
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
@@ -3670,6 +3674,14 @@ fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3)
         Some(o) => o.view(frame, home, FOV_Y_DEGREES, shown, &[], &[]).unwrap_or(home),
         None => home,
     }
+}
+
+/// `view`, the waiting one, while all `sides` stand; once one is gone, `still` as the field's sight test passes it for those left.
+fn home_of_those_left(outdoor: Option<&mut Outdoor>, frame: Frame, view: (Vec3, Vec3), still: (Vec3, Vec3), left: &[(Vec3, f32)], sides: usize) -> (Vec3, Vec3) {
+    if left.is_empty() || left.len() == sides || outdoor.is_none() {
+        return view;
+    }
+    home_on_field(outdoor, frame, still, left)
 }
 
 /// The faces a battle out of doors is asked against: every zone's model and every piece as it stands, none ever taken away, and
@@ -5569,6 +5581,31 @@ mod tests {
         let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, &shown);
         assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
         assert_eq!(home_on_field(None, Frame::STAGE, home, &shown), home, "the arena keeps its home");
+    }
+
+    /// The wild one fainted: the view of that line is told from the winner alone, and tall grass beside the cast, not cleared,
+    /// stands where it would be: the eye steps to a place that sees him (BUG-5e1a7c3b).
+    #[test]
+    fn after_a_faint_no_grass_stands_before_the_winner() {
+        use super::{home_of_those_left, Frame, Outdoor, Sight, Stand, STAGE};
+        let tuft = |x: f32, z: f32| {
+            let at = |dx: f32, y: f32| [STAGE.x + x + dx, STAGE.y + y, STAGE.z + z];
+            [[at(-0.5, 0.), at(0.5, 0.), at(0.5, 1.4)], [at(-0.5, 0.), at(0.5, 1.4), at(-0.5, 1.4)]]
+        };
+        let mut sight = Sight::default();
+        for x in -1..=1 {
+            let at = STAGE + Vec3::new(x as f32, 0., 3.);
+            sight.add_grass(&tuft(x as f32, 3.), at, STAGE);
+        }
+        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
+        let still = (STAGE + Vec3::new(0., 0.8, 5.), STAGE + Vec3::new(0., 0.6, 0.));
+        let winner = [(STAGE, 1.)];
+        let stands = [Stand { feet: STAGE, height: 1., radius: 0.2 }];
+        assert!(!o.sight.sees(still.0, &stands, &[], &[], o.floor, &[]), "the blades hide him from home");
+        let (eye, _) = home_of_those_left(Some(&mut o), Frame::STAGE, still, still, &winner, 2);
+        assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
+        assert_eq!(home_of_those_left(Some(&mut o), Frame::STAGE, still, still, &[winner[0], winner[0]], 2), still, "both stand: the view as it was");
+        assert_eq!(home_of_those_left(None, Frame::STAGE, still, still, &winner, 2), still, "the arena keeps its view");
     }
 
     /// A battle on four grass cells: their tufts are not drawn while it lasts and all are drawn again after it.
