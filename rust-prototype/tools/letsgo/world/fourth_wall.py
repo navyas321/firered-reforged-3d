@@ -15,7 +15,8 @@ ABOVE = 0.6      # cells: how far the rail and cap stand over a wall row's top
 EPS = 0.02
 PROUD = 0.3      # cells
 BACK = 0.15      # cells: how far back along a side wall its carried length also lies, just behind the wall's own faces
-UNDER = 0.004      # cells: how far the added wall's level faces lie under the room's own where both cover a spot
+UNDER = 0.004
+NEAR = 0.0015      # two faces nearer than this fight for the same pixels      # cells: how far the added wall's level faces lie under the room's own where both cover a spot
 
 
 # how high the way out stands open, cells: over RED's cap (1.47) as the camera sees him from half a cell behind the wall, at play's 0.42 rad and
@@ -506,7 +507,77 @@ def add(data, zone, door_tall=DOOR):
         if material != black:
             new[material] = [[dict(c, POSITION=(c['POSITION'][0], c['POSITION'][1] - UNDER, c['POSITION'][2])) for c in t]
                              if all(c['NORMAL'][1] > 0.7 for c in t) else t for t in tris_]
-    return append(j, binary, new)
+    return append(j, binary, give_way(tris, new))
+
+
+def _over(a, b):
+    """The area two triangles of one plane share, each [(u, v)] * 3."""
+    turn = lambda p: (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])
+    out, b = list(a), b if turn(b) > 0 else b[::-1]
+    for i in range(3):
+        (ax, ay), (bx, by) = b[i], b[(i + 1) % 3]
+        side = [(bx - ax) * (y - ay) - (by - ay) * (x - ax) for x, y in out]
+        kept = []
+        for n, p in enumerate(out):
+            q, here, there = out[(n + 1) % len(out)], side[n], side[(n + 1) % len(out)]
+            if here >= 0:
+                kept.append(p)
+            if here * there < 0:
+                k = here / (here - there)
+                kept.append((p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k))
+        out = kept
+        if not out:
+            return 0.0
+    return abs(sum(out[i - 1][0] * out[i][1] - out[i][0] * out[i - 1][1] for i in range(len(out)))) / 2
+
+
+def _plane_of(tri):
+    """(axis, way, at, [(u, v)]) of a face that lies in a plane across one axis; None for another."""
+    at = [c['POSITION'] for c in tri]
+    for axis in range(3):
+        normal = tri[0]['NORMAL'][axis]
+        if abs(normal) > 0.7 and max(p[axis] for p in at) - min(p[axis] for p in at) < 1e-3:
+            flat = [tuple(p[k] for k in range(3) if k != axis) for p in at]
+            return axis, 1 if normal > 0 else -1, sum(p[axis] for p in at) / 3, flat
+    return None
+
+
+def give_way(tris, new):
+    """`new` with no face in the plane of another that looks the same way (BUG-5e1a7c5d: hatched stripes on a fourth wall's top, two
+    faces in one plane): a face of the fourth wall that would share one with the room's, or with one laid before it, lies UNDER behind."""
+    planes = {}      # (axis, way, bin) -> [(at, triangle in the plane)]
+    bin_of = lambda at: int(math.floor(at / NEAR))
+
+    def taken(axis, way, at, flat):
+        for k in (-1, 0, 1):
+            for other, there in planes.get((axis, way, bin_of(at) + k), ()):
+                if abs(other - at) < NEAR and all(min(max(p[n] for p in flat), max(p[n] for p in there)) - max(min(p[n] for p in flat), min(p[n] for p in there)) > 1e-4 for n in (0, 1))\
+                        and _over(flat, there) > 1e-4:
+                    return True
+        return False
+
+    def keep(axis, way, at, flat):
+        planes.setdefault((axis, way, bin_of(at)), []).append((at, flat))
+
+    for _, tri in tris:
+        found = _plane_of(tri)
+        if found:
+            keep(*found)
+    out = {}
+    # the last laid is looked at first and keeps its place: a board laid over a wall's face still shows over it
+    for material, laid in reversed(list(new.items())):
+        for tri in reversed(laid):
+            found = _plane_of(tri)
+            if found:
+                axis, way, at, flat = found
+                moved = 0
+                while moved < 8 and taken(axis, way, at - way * UNDER * moved, flat):
+                    moved += 1
+                if moved:
+                    tri = [dict(c, POSITION=tuple(v - way * UNDER * moved if k == axis else v for k, v in enumerate(c['POSITION']))) for c in tri]
+                keep(axis, way, at - way * UNDER * moved, flat)
+            out.setdefault(material, []).append(tri)
+    return out
 
 
 def append(j, binary, new):
