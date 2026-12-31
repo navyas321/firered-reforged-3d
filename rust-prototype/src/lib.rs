@@ -3165,8 +3165,13 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("pokemon_tower_5f", Cell(4, 9)));
         let at = route::At { map: landing.map.clone(), cell: landing.position, elevation: landing.elevation };
         assert!(route::route(&w, &at, "pokemon_tower_6f", None).is_some(), "5F's stairs up to 6F are reached from the landing");
-        // West on them is the way back down, onto 4F's stairs, facing east.
+        // The west still held from the climb takes nothing (D-2336); let go and pressed again it is the way back down, onto 4F's
+        // stairs, facing east.
+        let mut held = landing.clone();
+        complete(&mut held, &w, WEST, false);
+        assert_eq!(&*held.map, "pokemon_tower_5f", "the arrow still held from the climb");
         let mut back = landing.clone();
+        back.tick(&w, Input::default());
         complete(&mut back, &w, WEST, false);
         assert_eq!((&*back.map, back.position, back.facing), ("pokemon_tower_4f", Cell(4, 10), EAST));
         // 5F's up-right stairs (18, 10): south onto them from the floor he stands on them; east from on them takes them up to 6F.
@@ -3194,7 +3199,13 @@ mod tests {
                 g.arrive(&w);
                 assert_eq!((&*g.map, g.position, g.facing), (warp.map.as_str(), warp.to, Cell(-back_way.0, -back_way.1)), "{here}: he lands on the stairs, facing away");
                 for d in [NORTH, SOUTH, WEST, EAST] {
+                    if d == back_way && back_way == way {
+                        let mut held = g.clone();
+                        complete(&mut held, &w, d, false);
+                        assert_eq!(held.map, g.map, "{here}: the arrow still held takes nothing");
+                    }
                     let mut next = g.clone();
+                    next.tick(&w, Input::default());
                     complete(&mut next, &w, d, false);
                     if d == back_way {
                         assert_ne!(next.map, g.map, "{here}: their own way from on them takes the stairs");

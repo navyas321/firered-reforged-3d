@@ -8181,6 +8181,19 @@ mod tests {
         for named in [r#"{"at":9,"to":9,"do":"attack_motion","who":0}"#, r#"{"at":9,"to":9,"do":"motion","who":0,"motion":31}"#, r#"{"at":9,"to":9,"do":"clip_slot","who":0}"#] {
             assert!(!kept("letsgo", &format!("{hop},{named}")), "{named}");
         }
+        // The rule stops only the attack clip the player adds: a motion the row names for its user is still asked. TAKE DOWN's run
+        // (8), MIRROR COAT's special (12), SELF-DESTRUCT's hurt (16). DIG's, idle at its first frame, stands as it did.
+        let asks = |motion: u32| {
+            let text = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":49,"steps":[{"at":8,"to":8,"do":"motion","who":0,"motion":N}]},"files":{}}"#;
+            Made::parse(&text.replace("N}]", &format!("{motion}}}]"))).expect("the made-up move reads")
+        };
+        for motion in [8, 12, 16] {
+            assert!(asks(motion).keeps_its_user_idle(0), "{motion}");
+        }
+        assert!(asks(8).run(0, 10.).is_some());
+        assert!(matches!(asks(12).clips(0, 10.)[0], Some((_, Asked::Special))));
+        assert!(matches!(asks(16).clips(0, 10.)[0], Some((_, Asked::Hurt))));
+        assert!(kept("letsgo", r#"{"at":0,"to":0,"do":"motion","who":0,"motion":0}"#));
     }
 
     #[test]
