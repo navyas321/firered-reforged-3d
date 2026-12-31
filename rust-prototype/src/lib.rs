@@ -4490,12 +4490,10 @@ mod tests {
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }
-    /// Row door-arrive-sounds-and-hidden-player, walking out: arriving on a door that has a record keeps him, hidden, on the door's cell; the
-    /// frames of Task_ExitDoor (door_anim::Exiting) then run one by one: hidden at the first (case 5), the door's sound and the door opening
-    /// at the 25th count (case 6), shown and walking one step south when it has opened (frame 45), on the cell south of the door when the
-    /// step ends (16 frames), the door shut at frame 79 (case 9) and the field his again at frame 80 (case 4). No frame counts while the screen is dark.
+    /// D-2173 (BUG-24511ded), walking out: when the picture comes back he stands outside, facing out, the door shut behind him: no door and no
+    /// step are played in the lit picture. While the screen is dark his key moves nobody; from the first light it moves him.
     #[test]
-    fn arriving_through_a_door_hides_him_until_the_door_has_opened_and_walks_him_out() {
+    fn out_of_a_door_he_stands_outside_with_the_door_shut_and_moves_with_the_light() {
         let w = world();
         for (door, kind, inside, room) in saffron_doors(&w) {
             let south = Cell(door.0, door.1 + 1);
@@ -4509,43 +4507,17 @@ mod tests {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
                 ticks += 1;
             }
-            assert_eq!((g.map.as_str(), g.position, g.facing), ("saffron", door, SOUTH), "{inside}: he stands on the door's cell, facing out");
-            assert!(g.door_hidden && g.door_exit.is_some() && g.screen_held, "{inside}: hidden, the sequence begun, the screen dark");
-            // The screen is dark: nothing counts.
+            assert_eq!((g.map.as_str(), g.position, g.facing, g.door_hidden), ("saffron", south, SOUTH, false), "{inside}: outside at once, seen, facing out");
+            assert!(g.screen_held && g.motion.is_none(), "{inside}: dark, no step under way");
+            assert_eq!(g.door_moving(&|c| c == door), door_anim::Door::Closed, "{inside}: the door is shut behind him");
+            assert_eq!(g.door_sounds, vec![kind], "{inside}: the door's sound once");
             for _ in 0..40 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
             }
-            assert_eq!((g.position, g.door_hidden, g.door_sounds.clone(), g.motion.is_none()), (door, true, Vec::new(), true), "{inside}: frames wait for the light");
+            assert_eq!((g.position, g.motion.is_none()), (south, true), "{inside}: nobody moves in the dark");
             g.screen_held = false;
-            for f in 0..=80u32 {
-                g.tick(&w, Input { direction: (f <= 60).then_some(SOUTH), run: false, interact: false });
-                if f == 60 {
-                    // BUG-24511ded: the field is his when the step out of the doorway has ended; the door closes behind him.
-                    let mut next = g.clone();
-                    next.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
-                    assert!(next.motion.is_some(), "{inside}: his input moves him on frame 61");
-                }
-                let amount = g.door_exit.as_ref().or(g.door_closing.as_ref()).map(|x| x.exiting.door.open_amount());
-                // He is shown at 45 and the 14th count after it, frame 59, makes the closing door task, which runs in that frame: after frame f it has run
-                // f - 58 frames (five to a step, Door::step), twenty in all, so it is shut after frame 78.
-                let open_until_59 = |f: u32| if f < 59 { 1.0 } else { (3 - ((f - 58) / 5).min(3)) as f32 / 3.0 };
-                match f {
-                    0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.clone()), (true, door, Some(0.0), Vec::new()), "{inside}: frame {f}"),
-                    25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "{inside}: frame {f}: the door's sound"),
-                    26..=44 => {
-                        // The door task is made on frame 25 and runs in it: after frame f it has run f - 24 frames, five to a step (Door::step).
-                        let step = ((f - 24) / 5).min(3);
-                        assert_eq!((g.door_hidden, g.position, amount), (true, door, Some(step as f32 / 3.0)), "{inside}: frame {f}: the door is opening, he is not shown");
-                    }
-                    45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "{inside}: frame {f}: open, he is shown and walks"),
-                    46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "{inside}: frame {f}: the step south is under way"),
-                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_none(), amount), (south, true, true, Some(open_until_59(f))), "{inside}: frame {f}: out and free, the door closing behind him"),
-                    _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "{inside}: frame {f}: the field is his"),
-                }
-                if f != 25 {
-                    assert_eq!(g.door_sounds, if f > 25 { vec![kind] } else { Vec::new() }, "{inside}: frame {f}: one sound, at the 25th");
-                }
-            }
+            g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            assert!(g.motion.is_some(), "{inside}: his key moves him on the first frame of the light");
         }
     }
     /// A door that has no record for the cell he arrives on puts him on the cell south of it at once, as it always did (no hidden player, no
@@ -5975,11 +5947,6 @@ mod door_moving_tests {
         g.door_warp = Some(DoorWarp { cell: door, entering, walked: false });
         assert_eq!(g.door_moving(&has), door_anim::Door::Open, "walking in");
         assert_eq!(g.door_moving(&|_| false), door_anim::Door::Closed, "another door");
-        g.door_warp = None;
-        let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
-        exiting.door = door_anim::Door::Opening(3);
-        g.door_exit = Some(DoorExit { map: g.map.clone(), cell: door, out: Cell(3, 5), exiting });
-        assert_eq!(g.door_moving(&has), door_anim::Door::Opening(3), "walking out");
     }
 
     /// The ending at Indigo Plateau, and Oak's lab: a script opens a door the player is not walking through.
@@ -6035,14 +6002,14 @@ mod door_moving_tests {
         assert_eq!(g.door_sounds.len(), 1, "one door sound going in");
         (g.position, g.facing, g.motion, g.door_sounds) = (mat, SOUTH, None, Vec::new());
         let (mut shown, mut ticks) = (Vec::new(), 0);
-        while (g.map != "pallet" || g.door_exit.is_some() || g.motion.is_some()) && ticks < 200 {
+        while (g.map != "pallet" || g.motion.is_some()) && ticks < 200 {
             g.screen_held = false;
             g.tick(&world, Input { direction: (g.map != "pallet").then_some(SOUTH), run: false, interact: false });
             shown.push(g.door_moving(&has));
             ticks += 1;
         }
         assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.facing), ("pallet", step, false, SOUTH), "out, before the door");
-        assert!(shown.contains(&door_anim::Door::Open), "the door opens to let him out: {shown:?}");
+        assert!(shown.iter().all(|d| *d == door_anim::Door::Closed), "shut behind him when the picture comes back: {shown:?}");
         assert_eq!(g.door_sounds.len(), 1, "one door sound coming out");
     }
 }

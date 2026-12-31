@@ -1446,12 +1446,12 @@ mod tests {
 
     /// Puts the door at (3, 4) of the drawn map where FireRed's door sequence would have it; None: no sequence is under way.
     fn walking_through(app: &mut App, door: Option<firered_native_prototype::door_anim::Door>) {
-        use firered_native_prototype::{Cell, DoorExit, door_anim};
+        use firered_native_prototype::{Cell, DoorWarp, door_anim};
         let game = &mut app.world_mut().resource_mut::<crate::Simulation>().game;
-        game.door_exit = door.map(|door| {
-            let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
-            exiting.door = door;
-            DoorExit { map: game.map.clone(), cell: Cell(3, 4), out: Cell(3, 5), exiting }
+        game.door_warp = door.map(|door| {
+            let mut entering = door_anim::Entering::new();
+            entering.door = door;
+            DoorWarp { cell: Cell(3, 4), entering, walked: false }
         });
     }
 
