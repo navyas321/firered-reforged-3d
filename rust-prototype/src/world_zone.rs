@@ -663,11 +663,18 @@ pub struct Placed {
 }
 
 /// Where each door's leaf stands among what `drawing` stands, with the cells of its door (FORM.md "A door"): the maker's piece that
-/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`.
-pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`; and whether he stands before it as it opens
+/// (`door_anim::he_stands`, read from the leaf's own model).
+pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>, bool)>, String> {
     #[derive(Deserialize)]
     struct Leaf {
         at: [f32; 3],
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        turn: f32,
+        #[serde(default)]
+        scale: Option<[f32; 3]>,
         #[serde(default)]
         door: Option<String>,
     }
@@ -698,8 +705,62 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     Ok(pieces.pieces.into_iter().filter_map(|p| {
         let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect()))
+        // (a north door's piece stands unturned)
+        let shapes = if p.turn == 0. { leaf_shapes(&folder.join(&p.model), [p.at[0], p.at[2]], p.scale.map_or(1., |s| s[0])) } else { Vec::new() };
+        let stands = !shapes.is_empty() && door.cells.iter().any(|c| crate::door_anim::he_stands(&shapes, (c.0, c.1)));
+        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect(), stands))
     }).collect())
+}
+
+/// The leaves of a door's model (a GLB: each node with a mesh a cell high or more), stood at `at` at `scale`, with what the model's
+/// motion does to each by its last key; none for a file that does not read so.
+pub fn leaf_shapes(file: &Path, at: [f32; 2], scale: f32) -> Vec<crate::door_anim::LeafShape> {
+    let read = || -> Option<Vec<crate::door_anim::LeafShape>> {
+        let data = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(data.get(12..16)?.try_into().ok()?) as usize;
+        let j: serde_json::Value = serde_json::from_slice(data.get(20..20 + long)?).ok()?;
+        let bin = data.get(28 + long..)?;
+        let num = |v: &serde_json::Value, i: usize| v.get(i).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+        let index = |v: &serde_json::Value| v.as_u64().map(|n| n as usize);
+        // the last value of an accessor of `width` floats
+        let last = |accessor: usize, width: usize| -> Option<Vec<f32>> {
+            let a = &j["accessors"][accessor];
+            let view = &j["bufferViews"][index(&a["bufferView"])?];
+            let from = index(&view["byteOffset"]).unwrap_or(0) + index(&a["byteOffset"]).unwrap_or(0) + (index(&a["count"])?.checked_sub(1)?) * width * 4;
+            (0..width).map(|i| Some(f32::from_le_bytes(bin.get(from + i * 4..from + i * 4 + 4)?.try_into().ok()?))).collect()
+        };
+        let motion = &j["animations"][0];
+        let mut out = Vec::new();
+        for (node, n) in j["nodes"].as_array()?.iter().enumerate() {
+            let Some(mesh) = index(&n["mesh"]) else { continue };
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for part in j["meshes"][mesh]["primitives"].as_array()? {
+                let a = &j["accessors"][index(&part["attributes"]["POSITION"])?];
+                for i in 0..3 {
+                    (lo[i], hi[i]) = (lo[i].min(num(&a["min"], i)), hi[i].max(num(&a["max"], i)));
+                }
+            }
+            // (a handle or a plate is no leaf of its own)
+            if hi[1] - lo[1] < 1. {
+                continue;
+            }
+            let shut = [num(&n["translation"], 0), num(&n["translation"], 2)];
+            let (mut turn, mut shift) = (0., [0.; 2]);
+            for c in motion["channels"].as_array().into_iter().flatten().filter(|c| index(&c["target"]["node"]) == Some(node)) {
+                let out_of = index(&motion["samplers"][index(&c["sampler"])?]["output"])?;
+                if c["target"]["path"] == "rotation" {
+                    let q = last(out_of, 4)?;
+                    turn = 2. * q[1].atan2(q[3]);
+                } else if c["target"]["path"] == "translation" {
+                    let v = last(out_of, 3)?;
+                    shift = [(v[0] - shut[0]) * scale, (v[2] - shut[1]) * scale];
+                }
+            }
+            out.push(crate::door_anim::LeafShape { node: [at[0] + shut[0] * scale, at[1] + shut[1] * scale], lo: [lo[0] * scale, lo[2] * scale], hi: [hi[0] * scale, hi[2] * scale], turn, shift });
+        }
+        Some(out)
+    };
+    read().unwrap_or_default()
 }
 
 /// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): each one's model, where it stands among
@@ -2525,6 +2586,37 @@ mod kept_glb_tests {
 mod camera_tests {
     use crate::riding::camera_in;
     use crate::Cell;
+
+    /// BUG-5e1a7c6b: a door's leaf is read from its model: its joint, its box and what its motion does by the last key.
+    #[test]
+    fn a_door_s_leaf_is_read_from_its_model() {
+        let dir = crate::TestPath::new(format!("leaf-shape-{}", crate::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let bin: Vec<u8> = [0f32, 0., 0., 1., 0., -0.6, 0., 0.8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut json = serde_json::json!({
+            "asset": {"version": "2.0"}, "nodes": [{"mesh": 0, "translation": [0.5, 0, 0]}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"min": [-1.0, 0.0, 0.0], "max": [0.0, 1.8, 0.2]}, {"bufferView": 0, "count": 2}],
+            "bufferViews": [{"byteOffset": 0}],
+            "animations": [{"samplers": [{"output": 1}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "rotation"}}]}]}).to_string();
+        while json.len() % 4 != 0 {
+            json.push(' ');
+        }
+        let mut glb = b"glTF".to_vec();
+        for n in [2, 28 + json.len() as u32 + bin.len() as u32, json.len() as u32, 0x4e4f534a] {
+            glb.extend(u32::to_le_bytes(n));
+        }
+        glb.extend(json.as_bytes());
+        glb.extend((bin.len() as u32).to_le_bytes());
+        glb.extend(0x004e4942u32.to_le_bytes());
+        glb.extend(&bin);
+        std::fs::write(dir.join("leaf.glb"), glb).unwrap();
+        let got = super::leaf_shapes(&dir.join("leaf.glb"), [5.0, 6.0], 1.);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].node, got[0].lo, got[0].hi, got[0].shift), ([5.5, 6.0], [-1.0, 0.0], [0.0, 0.2], [0.; 2]));
+        assert!((got[0].turn - 2. * (-0.6f32).atan2(0.8)).abs() < 1e-5, "{}", got[0].turn);
+        assert!(super::leaf_shapes(&dir.join("none.glb"), [0.; 2], 1.).is_empty());
+    }
 
     /// How many ways in a made place has: `cells` its rows, one door on `at` to the place itself, `dir` and `face` as written.
     fn doors_of(kind: &str, cells: &[&str], at: (i32, i32), dir: Option<&str>, face: &str) -> usize {

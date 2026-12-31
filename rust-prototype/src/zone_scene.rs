@@ -575,7 +575,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let gate = barred.iter().filter(|(file, ..)| *file == p.file).map(|(_, stand, cells)| (stand, cells))
                         .chain(gates.iter().map(|(stand, cells)| (stand, cells)))
                         .find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
-                    let door = doors.iter().find(|(stand, _)| *stand == p.at);
+                    let door = doors.iter().find(|(stand, ..)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
                     let appears = (!p.shown_when.is_empty()).then(|| ZoneAppears(p.shown_when.clone()));
@@ -608,7 +608,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                             // (the cells alone: its motion, if it has one, goes on as it was)
                             root.insert(ZoneGate(cells.clone()));
                         }
-                        if let Some((_, cells)) = door {
+                        if let Some((_, cells, _)) = door {
                             let cells = cells.clone();
                             root.entry::<ZoneLeaf>().and_modify(move |mut leaf| leaf.cells = cells);
                         }
@@ -693,14 +693,14 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
-                    if let Some((_, cells)) = door {
+                    if let Some((_, cells, stands)) = door {
                         let from = std::time::Instant::now();
                         let animated = firered_native_prototype::world_zone::animated(&folder.join(&p.file));
                         heads += from.elapsed();
                         let from = std::time::Instant::now();
                         let motion = animated.then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
                         loads += from.elapsed();
-                        root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
+                        root.insert(ZoneLeaf { cells: cells.clone(), motion, stands: *stands }).observe(leaf_ready);
                     }
                 }
             }
@@ -825,6 +825,8 @@ pub(super) struct ZoneLeaf {
     cells: Vec<Cell>,
     /// The model's `open`, where Let's Go's files hold the leaf's motion.
     motion: Option<Handle<AnimationClip>>,
+    /// He stands before this door as it opens (D-2310).
+    stands: bool,
 }
 
 /// A swinging leaf's model has loaded: its motion is put on the player the model came with.
@@ -1042,9 +1044,14 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
 
 /// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
 /// slides open and back, one without is taken out of the way.
-pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
+pub(super) fn open_doors(mut s: ResMut<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
     use firered_native_prototype::door_anim::Door;
+    // (the engine is told before he presses: the leaves stand with the place; written only when they change)
+    let stands: Vec<Cell> = leaves.iter().filter(|(_, leaf, _)| leaf.stands).flat_map(|(_, leaf, _)| leaf.cells.iter().copied()).collect();
+    if s.game.door_stands != stands {
+        s.game.door_stands = stands;
+    }
     for (e, leaf, mut visibility) in &mut leaves {
         let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
         let opening = matches!(door, Door::Opening(_) | Door::Open);
@@ -1176,7 +1183,7 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
     clip_of(folder, zone);
     let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
     let mut stands: Vec<Vec3> = gates.to_vec();
-    stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
+    stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, ..)| Vec3::from(at)));
     stands.extend(gate_pieces(folder, zone, offset).unwrap_or_default().into_iter().map(|(_, at, _)| Vec3::from(at)));
     stands.extend(firered_native_prototype::world_zone::machines(folder, zone, offset).into_iter().map(Vec3::from));
     stands.extend(firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_default().into_iter().map(|h| Vec3::from(h.at)));

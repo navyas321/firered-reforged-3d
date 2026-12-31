@@ -834,10 +834,12 @@ impl Controller {
             if !walking && game.motion.is_some() {
                 self.begin_motion();
             }
-            if game.motion.is_some() || game.door_warp.is_none() {
+            // (before a leaf he stands, D-2310: his body stays where it is)
+            let stands = game.motion.as_ref().is_some_and(|m| m.from == m.to);
+            if !stands && (game.motion.is_some() || game.door_warp.is_none()) {
                 self.follow_motion(game);
             }
-            self.moving = game.motion.is_some();
+            self.moving = !stands && game.motion.is_some();
             return;
         }
         // The spinner floor carries him on (Game::spin_step): the next spin step starts from where his body is.
