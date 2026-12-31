@@ -152,6 +152,18 @@ def test_a_fixed_gradient_steps_and_does_not_glide():
     assert abs(at(alpha, 0.6)[0] - 0.5) < 0.01 and abs(at(colour, 0.6)[1] - 0.5) < 0.01
 
 
+def test_a_fixed_gradient_keeps_its_step_through_the_start_colour():
+    """BUG-5e1a7c4e (D-2348 rule 3): the product of the start colour and the colour over life kept one key a moment, so GIGA
+    IMPACT's balls still faded in from 0.2 to the end of their life."""
+    white = {'r': 1.0, 'g': 1.0, 'b': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 1, 'm_NumAlphaKeys': 2, 'key0': dict(white, a=0.0), 'key1': dict(white, a=1.0),
+                'ctime0': 0, 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+    alpha = bd_particles._keys(gradient)[1]
+    for product in (bd_particles._times(bd_particles.WHITE[1], alpha), bd_particles._times(alpha, bd_particles.WHITE[1])):
+        assert [bd_particles._at(product, t) for t in (0.19, 0.21, 0.6)] == [[0.0], [1.0], [1.0]], product
+    assert bd_particles._times([[0.0, 0.5], [1.0, 1.0]], [[0.0, 1.0]]) == [[0.0, 0.5], [1.0, 1.0]], 'no step, one key a moment'
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
@@ -2159,6 +2171,19 @@ def test_a_lines_length_centre_and_parts_are_read_from_their_own_words():
     assert e['shape'] == 'line_z'
     assert e['line'] == [130.0, -1.0]
     assert e['line_parts'] == 15
+
+
+def test_a_line_bears_one_at_every_part_at_once_where_its_word_says_none_of_the_others():
+    """SOLAR BEAM's sparks (BUG-5e1a7bf7, D-2342): 100 parts, the count 10, the word at 0x874 zero; ten were born in the first
+    ten parts, out of the picture. One at each part; a count above 1 bears no more (not settled). The share at 0x88c is born less."""
+    words = lambda word, less=0: block(floats=[(0x800, 10.0), (0x854, 0.0), (0x858, 800.0)], ints=[(0x888, 100), (0x874, word), (0x88c, less)], bytes_=[(0x838, 13)])
+    every = lg_particles.emitter('made', words(0))
+    assert (every['count'], every['line_parts'], every.get('parts_pick'), every.get('line_less')) == (100.0, 100, None, None)
+    assert lg_particles.emitter('made', words(0, 50))['line_less'] == 0.5
+    chance, turn = lg_particles.emitter('made', words(1, 50)), lg_particles.emitter('made', words(2))
+    assert (chance['count'], chance['parts_pick']) == (10.0, 'chance') and 'line_less' not in chance
+    assert (turn['count'], turn.get('parts_pick')) == (10.0, None)
+    assert lg_particles.emitter('made', words(0), every=False)['count'] == 10.0, 'GUILLOTINE is left as it was'
 
 
 def test_a_line_by_chance_says_no_parts():

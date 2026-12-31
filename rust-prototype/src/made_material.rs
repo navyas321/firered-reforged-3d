@@ -45,6 +45,10 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
 
 // How much of a fall's card is left in its water's box (made_material.rs `water_share`).
 fn water_share(at: vec3<f32>) -> f32 {
+    // A box that cuts (the S.S. ANNE's foam beside rocks): all inside it, nothing outside.
+    if (p.water_y.w > 0.5) {
+        return select(0.0, 1.0, at.x >= p.water_x.x && at.x < p.water_x.y && at.z >= p.water_z.x && at.z < p.water_z.z);
+    }
     let open = smoothstep(0.0, max(min(p.water_y.y / 2.0, (p.water_z.z - p.water_z.y) / 2.0), 0.0001), at.z - p.water_z.y);
     let west = mix(p.water_x.x, p.water_x.z, open);
     let east = mix(p.water_x.y, p.water_x.w, open);
@@ -587,6 +591,9 @@ mod turn_tests {
 #[cfg(test)]
 pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
     let Some([x, z, y]) = water else { return 1. };
+    if y[3] > 0.5 {
+        return if at.x >= x[0] && at.x < x[1] && at.z >= z[0] && at.z < z[2] { 1. } else { 0. };
+    }
     let step = |v: f32, over: f32| {
         let t = (v / over.max(1e-4)).clamp(0., 1.);
         t * t * (3. - 2. * t)
@@ -627,6 +634,102 @@ fn a_mesh_shown_from_inside_loses_its_near_faces_alone() {
     assert_eq!((culled(false), culled(true)), (None, Some(bevy::render::render_resource::Face::Front)));
 }
 
+const TURNED_SHADER: Handle<Shader> = uuid_handle!("9a4c2e17-3b58-4d06-a1f9-5e8b7c0d2a63");
+
+/// The points' stage of a Let's Go mesh particle (BUG-5e1a7bf7, D-2349, design/solar-beam-green-design-1231.md): the game's program
+/// turns a mesh's normal by the particle's own axes, each one long, and the part's size goes into its place alone. Bevy's own
+/// divides the normal by the size, and SOLAR BEAM's beam, twelve times as long as it is wide, was all rim.
+pub(super) const TURNED_WGSL: &str = r#"#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip}
+#import bevy_pbr::forward_io::{Vertex, VertexOutput}
+
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_NORMALS
+    var x = world_from_local[0].xyz;
+    var y = world_from_local[1].xyz;
+    var z = world_from_local[2].xyz;
+    // (an axis of no length is the other two's cross)
+    if (dot(x, x) < 1e-12) {
+        x = cross(y, z);
+    }
+    if (dot(y, y) < 1e-12) {
+        y = cross(z, x);
+    }
+    if (dot(z, z) < 1e-12) {
+        z = cross(x, y);
+    }
+    out.world_normal = normalize(normalize(x) * vertex.normal.x + normalize(y) * vertex.normal.y + normalize(z) * vertex.normal.z);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+    return out;
+}
+"#;
+
+/// `TURNED_WGSL`'s normal, for the tests: `n` by the model's three axes, each made one long.
+#[cfg(test)]
+fn turned_normal(axes: Mat3, n: Vec3) -> Vec3 {
+    let [mut x, mut y, mut z] = [axes.x_axis, axes.y_axis, axes.z_axis];
+    if x.length_squared() < 1e-12 {
+        x = y.cross(z);
+    }
+    if y.length_squared() < 1e-12 {
+        y = z.cross(x);
+    }
+    if z.length_squared() < 1e-12 {
+        z = x.cross(y);
+    }
+    (x.normalize() * n.x + y.normalize() * n.y + z.normalize() * n.z).normalize()
+}
+
+#[cfg(test)]
+mod turned_normal_tests {
+    use super::turned_normal;
+    use bevy::math::{Mat3, Quat, Vec3};
+    use firered_native_prototype::made_move::view_fade_at;
+
+    /// SOLAR BEAM's beam: its size, one of its mesh's normals, flying at the eye and away from it.
+    const SIZE: Vec3 = Vec3::new(1.323, 11.928, 0.882);
+    const N: Vec3 = Vec3::new(0., -0.351, 0.936);
+
+    #[test]
+    fn a_lets_go_meshs_normal_is_turned_and_never_sized() {
+        let normal = turned_normal(Mat3::from_diagonal(SIZE), N);
+        let facing = normal.dot(Vec3::new(0., 0.936, 0.351)).abs();
+        assert!(facing < 0.005, "{facing}");
+        assert!((view_fade_at([1., 0.1], facing) - 1.).abs() < 0.005 && view_fade_at([0., 2.], facing) < 0.005);
+        let away = normal.dot(Vec3::new(0., -0.936, 0.351)).abs();
+        assert!((away - 0.66).abs() < 0.01, "{away}");
+    }
+
+    #[test]
+    fn an_even_size_gives_the_same_normal_either_way() {
+        let axes = Mat3::from_quat(Quat::from_euler(bevy::math::EulerRot::XYZ, 0.4, -1.1, 2.0)) * Mat3::from_diagonal(Vec3::splat(2.));
+        let inverse_transpose = (axes.inverse().transpose() * N).normalize();
+        assert!((turned_normal(axes, N) - inverse_transpose).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_size_with_a_nothing_in_it_still_gives_a_normal_one_long() {
+        let normal = turned_normal(Mat3::from_diagonal(Vec3::new(0.02, 11.9, 0.)), N);
+        assert!(normal.is_finite() && (normal.length() - 1.).abs() < 1e-5, "{normal:?}");
+    }
+}
+
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
@@ -634,6 +737,7 @@ pub(super) struct TwoKey {
     through: bool,
     inside: bool,
     near: bool,
+    turned: bool,
     takes: bool,
     floors: bool,
     blend: Blend,
@@ -641,7 +745,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, turned: m.turned, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -670,6 +774,8 @@ pub(super) struct TwoColour {
     pub inside: bool,
     /// A mesh that draws its near faces alone.
     pub near: bool,
+    /// A Let's Go mesh: its normal is turned only (`TURNED_WGSL`).
+    pub turned: bool,
     /// The part's blend: the pipeline's own where the file states one (`file_blend`).
     pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -707,6 +813,9 @@ impl Material for TwoColour {
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides, but for one whose file cuts its near faces.
         descriptor.primitive.cull_mode = cull_of(key.bind_group_data.inside, key.bind_group_data.near);
+        if key.bind_group_data.turned {
+            descriptor.vertex.shader = TURNED_SHADER;
+        }
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
@@ -1232,6 +1341,7 @@ pub(super) fn bend_plugin() -> MaterialPlugin<Bend> {
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(BEND_SHADER.id(), Shader::from_wgsl(BEND_WGSL, "made_bend.wgsl"));
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "made_two_colour.wgsl"));
+    let _ = shaders.insert(TURNED_SHADER.id(), Shader::from_wgsl(TURNED_WGSL, "made_turned.wgsl"));
     let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
 }
 
@@ -1712,6 +1822,21 @@ mod tests {
         assert!(WGSL.contains("colour = p.first.rgb + p.second.rgb * p.lit_rim.w * pow(1.0 - smoothstep(p.lit_rim.x, p.lit_rim.y, facing), p.lit_rim.z);"));
     }
 
+    /// BUG-5e1a7bb5, D-2334: a box said to cut (the S.S. ANNE's foam beside rocks) keeps all inside it and nothing outside, with no
+    /// thinning: a length of the sheet ends where the next cell begins.
+    #[test]
+    fn a_box_that_cuts_keeps_all_inside_and_nothing_outside() {
+        let cut = Some([[6., 8., 0., 0.], [4., 0., 7., 0.], [0., 0., 1., 1.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), cut);
+        for (x, y, z) in [(6., 0.9, 4.), (6.01, -1., 5.), (7.99, 0., 6.99)] {
+            assert_eq!(at(x, y, z), 1., "{x} {y} {z}");
+        }
+        for (x, y, z) in [(5.99, 0., 5.), (8., 0., 5.), (7., 0., 3.99), (7., 0., 7.)] {
+            assert_eq!(at(x, y, z), 0., "{x} {y} {z}");
+        }
+        assert!(WGSL.contains("if (p.water_y.w > 0.5)"));
+    }
+
     /// BUG-5e1a7bcc: a pale strip with ruler-straight edges lay across the pool beside the fall's foot: the box took the fall's sides north
     /// of the foot line and the pool's south of it at once, and the mist's card was cut flat by the water.
     #[test]
@@ -1856,7 +1981,14 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
         }
     }
     let (out, given) = if inputs.values().any(|kind| kind == "uv2") { (THIRD_OUT, "Third") } else { ("", "VertexOutput") };
-    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+    // (a solid part is laid with no regard to what its program ends in: its alpha written whole, or the sky behind it comes through)
+    let solid = "#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n";
+    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}{solid}    return program(a);\n}}\n")
+}
+
+/// The shader defs a part's blend asks of its program's shader.
+pub(super) fn program_defs(blend: &str) -> &'static [&'static str] {
+    if blend == "solid" { &["SOLID"] } else { &[] }
 }
 
 /// The shader of one program text, one for each text: the same text gives the same handle.
@@ -1997,6 +2129,7 @@ impl Material for ProgramPart {
         }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.shader;
+            fragment.shader_defs.extend(program_defs(&key.blend).iter().map(|d| (*d).into()));
             if let Some(Some(target)) = fragment.targets.first_mut() {
                 target.blend = program_blend(&key.blend);
             }
@@ -2055,6 +2188,15 @@ mod program_tests {
         let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    if (a[5].x != 0.0) { discard; }\n    return a[5];\n}\n", &inputs);
         assert!(source.contains("a[5] = vec4<f32>(in.uv2, in.uv2);") && source.contains("fn fragment(in: Third)") && source.contains("discard;"), "{source}");
         assert!(program_source(TEXT, &places()).contains("fn fragment(in: VertexOutput)"));
+    }
+
+    #[test]
+    fn a_solid_part_writes_alpha_one_whatever_its_program_ends_in() {
+        // CRABHAMMER's claw: its program ends in its picture's red (0.1 on the dark inside), and the day's sky showed through.
+        let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    return vec4<f32>(0.5, 0.4, 0.3, 0.1);\n}\n", &places());
+        assert!(source.contains("#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n    return program(a);\n}\n"), "{source}");
+        assert_eq!(super::program_defs("solid"), ["SOLID"]);
+        assert!(super::program_defs("over").is_empty() && super::program_defs("premultiplied").is_empty());
     }
 
     #[test]

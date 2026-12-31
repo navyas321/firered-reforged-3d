@@ -84,3 +84,17 @@ def test_a_made_room_s_nurse_is_talked_to_from_the_counter_s_front_and_the_machi
     assert front in seen, "reached from the door"
     assert layer["healer"][0] <= x - 3, "the machine's screen, 4.2 wide about its two cells' middle, ends at her left side"
 
+
+
+def test_nobody_is_left_standing_where_the_pc_is_used(tmp_path):
+    """BUG-5e1a7c7b: PEWTER's JIGGLYPUFF, SAFFRON's woman and FOUR ISLAND's gentleman stood on the one cell the PC answers from."""
+    os.makedirs(tmp_path / "layers")
+    os.makedirs(tmp_path / "zones")
+    layer = {"zone": "z", "firered": "town_center", "pc": {"cell": [3, 0], "from": [3, 1]}, "cells": {"npc:1": [3, 1], "npc:2": [2, 1]},
+             "spots": {"npc:1": "s1", "npc:2": "s2"}, "blocked": [{"cell": [4, 0], "what": "under the computer"}]}
+    (tmp_path / "layers" / "z.json").write_text(json.dumps(layer), encoding="utf-8")
+    (tmp_path / "zones" / "z.json").write_text(json.dumps({"cells": ["#....#", "......", "......"]}), encoding="utf-8")
+    assert centre.front_world(str(tmp_path)) == ["z: npc:1 moved off the cell the PC is used from"]
+    got = json.loads((tmp_path / "layers" / "z.json").read_text(encoding="utf-8"))
+    assert got["cells"] == {"npc:1": [4, 1], "npc:2": [2, 1]}, "the nearest floor that is nobody's and shuts nothing"
+    assert got["spots"] == {"npc:2": "s2"} and centre.front_world(str(tmp_path)) == []

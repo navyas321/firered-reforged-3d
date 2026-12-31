@@ -1713,6 +1713,9 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// The arrow held as a warp took him, and the place he left: until a frame without it, no warp of the grid's step leads him
+    /// back there (BUG-5e1a7c7b; the free walk holds its own, `free::Controller`).
+    pub(crate) back: Option<(Cell, String)>,
     /// FireRed's escape warp (gSaveBlock1Ptr->escapeWarp): the outdoor cell in front of the door last entered from the
     /// outdoors into a place that is not (UpdateEscapeWarp). The ESCAPE ROPE and DIG take the player there. The save keeps
     /// it (core::State::escape_warp); None until a door has been taken.
@@ -1880,6 +1883,7 @@ impl Game {
             slip: false,
             spun: false,
             escalator: false,
+            back: None,
             climbing: false,
             map: id.into(),
             position,
@@ -1960,6 +1964,9 @@ impl Game {
         self.body = None;
         self.ticks += 1;
         self.sky_tick();
+        if self.back.as_ref().is_some_and(|(way, _)| input.direction != Some(*way)) {
+            self.back = None;
+        }
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
@@ -2317,7 +2324,7 @@ impl Game {
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
         // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken; where a hole drops him is not a way back. A directional
         // stairs only the way it leads (BUG-d65a974e, `Map::warp_taken_by`: the way he steps, which is the way he faces).
-        let taken = here.warp_taken_by(self.position, self.facing);
+        let taken = here.warp_taken_by(self.position, self.facing).filter(|w| self.back.as_ref().is_none_or(|(_, left)| *left != w.map));
         let door_face = taken.and_then(|w| here.door_faces.get(w.source_index).copied());
         let ordinary = taken.map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
@@ -2341,6 +2348,7 @@ impl Game {
             // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only
             // out of a door or down a directional stair), and the arrow-warp and stair rules below are for arrivals from another map.
             let pad = to_map == self.map;
+            self.back = (!pad).then(|| (self.facing, self.map.clone()));
             self.map = to_map;
             self.position = to;
             self.spin = None;
@@ -3158,8 +3166,13 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("pokemon_tower_5f", Cell(4, 9)));
         let at = route::At { map: landing.map.clone(), cell: landing.position, elevation: landing.elevation };
         assert!(route::route(&w, &at, "pokemon_tower_6f", None).is_some(), "5F's stairs up to 6F are reached from the landing");
-        // West on them is the way back down, onto 4F's stairs, facing east.
+        // The west still held from the climb takes nothing (D-2336); let go and pressed again it is the way back down, onto 4F's
+        // stairs, facing east.
+        let mut held = landing.clone();
+        complete(&mut held, &w, WEST, false);
+        assert_eq!(&*held.map, "pokemon_tower_5f", "the arrow still held from the climb");
         let mut back = landing.clone();
+        back.tick(&w, Input::default());
         complete(&mut back, &w, WEST, false);
         assert_eq!((&*back.map, back.position, back.facing), ("pokemon_tower_4f", Cell(4, 10), EAST));
         // 5F's up-right stairs (18, 10): south onto them from the floor he stands on them; east from on them takes them up to 6F.
@@ -3187,7 +3200,13 @@ mod tests {
                 g.arrive(&w);
                 assert_eq!((&*g.map, g.position, g.facing), (warp.map.as_str(), warp.to, Cell(-back_way.0, -back_way.1)), "{here}: he lands on the stairs, facing away");
                 for d in [NORTH, SOUTH, WEST, EAST] {
+                    if d == back_way && back_way == way {
+                        let mut held = g.clone();
+                        complete(&mut held, &w, d, false);
+                        assert_eq!(held.map, g.map, "{here}: the arrow still held takes nothing");
+                    }
                     let mut next = g.clone();
+                    next.tick(&w, Input::default());
                     complete(&mut next, &w, d, false);
                     if d == back_way {
                         assert_ne!(next.map, g.map, "{here}: their own way from on them takes the stairs");

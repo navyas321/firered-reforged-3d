@@ -2138,11 +2138,13 @@ def test_a_shifted_pictures_colour_is_squared_where_its_program_squares_it(tmp_p
     (tmp_path / 'pictures').mkdir()
     Image.new('RGBA', (4, 4), (128, 128, 128, 128)).save(tmp_path / 'pictures' / 'flow.png')
     one = lambda: {'file': 'pictures/flow.png', 'across': 1, 'down': 1, 'frames': 1}
+    # (the card as `merge` makes it, BUG-5e1a7c3e: `shifted` puts slot 1 in the card's picture and slot 0, the map, in its second;
+    # laid by hand the other way round, this asked for the map to be squared)
     e = {'name': 'a', 'mesh': {}, 'shift': [0.05, 0.05], 'colour_squared': [1], 'picture': {**one(), 'second': one()}}
     made.lay({'f.ptcl': [e]}, {'f.ptcl': {}}, str(tmp_path))
-    with Image.open(tmp_path / e['picture']['second']['file']) as img:
+    with Image.open(tmp_path / e['picture']['file']) as img:
         assert img.convert('RGBA').getpixel((0, 0)) == (64, 64, 64, 128)
-    assert e['picture']['file'] == 'pictures/flow.png', 'the shift is read as stored'
+    assert e['picture']['second']['file'] == 'pictures/flow.png', 'the shift is read as stored'
 
 
 def test_a_card_laid_apart_adds_its_colours_without_a_clip_too(tmp_path):
@@ -2621,15 +2623,17 @@ def test_the_command_that_lifts_a_set_of_particles_is_read_by_its_height():
     assert 446 not in made.STAND_INS
 
 
-def test_jump_kicks_foot_on_a_small_foe_is_2_18_of_its_heights_long():
-    """D-2145: measured at equal age on Let's Go's frames, the foot on a POLIWAG (0.6 m) is 2.18 of its heights long; ours was 1.80."""
+def test_jump_kicks_foot_on_a_small_foe_covers_as_much_of_the_picture_as_lets_gos():
+    """BUG-5e1a7c64: on POLIWAG theirs is 0.70 of the picture's height along itself. Told 2.18 of the foe's height (D-2145's aim), ours
+    came out 0.60, 1.8 of the foe: the foot is tipped and seen shortened, which the figure does not count. So it is told more."""
     foot = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}]})['steps'][0]
-    assert foot['of_body'] * 0.6 == pytest.approx(2.18 * 0.6), 'metres long on POLIWAG'
+    on_screen = foot['of_body'] * (0.60 / 2.18)         # the share measured at 2.18
+    assert on_screen == pytest.approx(0.70, abs=0.02)
 
 
 def test_jump_kicks_foot_is_told_to_be_sized_by_its_foe():
     move = made.fitted({'steps': [{'do': 'model', 'file': 'ew026_foot_u.gfbmdl'}, {'do': 'model', 'file': 'other.gfbmdl'}]})
-    assert move['steps'][0]['of_body'] == 2.18 and move['steps'][0]['tall'] == 1.66
+    assert move['steps'][0]['of_body'] == 2.6 and move['steps'][0]['tall'] == 1.66
     assert 'of_body' not in move['steps'][1]
 
 

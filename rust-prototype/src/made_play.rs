@@ -736,13 +736,19 @@ const WARM_MODEL_PICTURES: u32 = 90;
 /// A warmed model's pipelines are asked in its first picture and seen as building from the next.
 const WARM_PICTURES_TO_JUDGE: u32 = 4;
 
+/// Whether a look waits for the model `file`: one that is held and neither in hand nor failed. A file nobody holds is never
+/// warmed, so a wait for it would never end.
+fn still_coming(held: &HeldModels, file: &str, failed: bool) -> bool {
+    held.0.contains_key(file) && !held.1.contains(file) && !failed
+}
+
 /// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
 /// first moment until each of its models' drawing is in hand. A model whose file failed to load is not coming.
 pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mut director: ResMut<battle_director::Director>) {
     let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
         made.files_drawn().1.iter().any(|file| {
             let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
-            !held.1.contains(*file) && !scene.is_some_and(|s| server.load_state(&s).is_failed())
+            still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()))
         })
     });
     if director.player.parts_coming != coming {
@@ -1197,6 +1203,17 @@ mod moves_stage_tests {
 
     /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
     /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn a_file_nobody_holds_holds_no_look() {
+        let mut held = HeldModels::default();
+        assert!(!still_coming(&held, "models/wing.glb", false), "nobody holds it");
+        held.0.insert("models/wing.glb".into(), HashMap::new());
+        assert!(still_coming(&held, "models/wing.glb", false));
+        assert!(!still_coming(&held, "models/wing.glb", true), "failed: not coming");
+        held.1.insert("models/wing.glb".into());
+        assert!(!still_coming(&held, "models/wing.glb", false), "in hand");
+    }
+
     #[test]
     fn jump_kick_s_foot_is_among_the_models_warmed() {
         let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
@@ -2313,7 +2330,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
-                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), blend: s.blend, depth: depth.clone(), order: 0. }
+                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), turned: emitter.mesh.is_some() && !s.screen, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let over_its_set = last.is_some();
             let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 && !over_its_set {
@@ -4117,6 +4134,30 @@ mod tests {
         let (_, worn) = twos.iter().next().expect("the own material");
         assert!(worn.worn.is_some() && worn.last.is_some());
         assert_eq!((worn.particle.added.y, worn.particle.second.w, worn.particle.dis), (5., 10., Vec4::new(0.9, 1.84, 1., 0.75)));
+    }
+
+    /// BUG-5e1a7bf7 (D-2349): a Let's Go mesh's normal is turned only; a Brilliant Diamond one (`screen`) keeps Bevy's own.
+    #[test]
+    fn a_lets_go_mesh_alone_has_its_normal_turned_only() {
+        use bevy::ecs::system::RunSystemOnce;
+        let turned_of = |screen: bool| {
+            let (mut app, depth) = lay_app();
+            app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture: made_move::Picture = serde_json::from_str(r#"{"file":"ring.png","across":1,"down":1,"frames":1}"#).unwrap();
+                let mesh: made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2],"alpha":[1,0.5,1]}"#).unwrap();
+                let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), mesh: Some(mesh), view_fade: Some([1., 0.1]), ..Default::default() }])]);
+                let sprite = made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.6], cell: 0, turn: 0., blend: Blend::Over,
+                    second: Some([0.29, 0.2, 0.14]), combine: Combine::Mix, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: Some([1., 0.1]), lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }).unwrap();
+            let twos = app.world().resource::<Assets<TwoColour>>();
+            let turned = twos.iter().next().expect("the own material").1.turned;
+            turned
+        };
+        assert!(turned_of(false) && !turned_of(true));
     }
 
     /// BUG-c6de142b (step 11): a dissolving mesh that adds its light (FLAME WHEEL's hit rings) is laid on arm five as light.

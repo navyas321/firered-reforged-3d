@@ -45,7 +45,7 @@ def textures(d):
         name_off, _, ptrs = struct.unpack_from('<QQQ', d, bi + 0x60)
         mip0 = struct.unpack_from('<Q', d, ptrs)[0]
         yield dict(name=name_at(d, name_off), fmt=fmt, w=w, h=h, block_h=1 << (layout & 7),
-                   data=d[mip0:mip0 + size])
+                   data=d[mip0:mip0 + size], map=tuple(d[bi + 0x58:bi + 0x5c]))
 
 def rgb5a1(lin, w, h):
     """The 16-bit type 0x05 (the format table's R5G5B5A1, 0x501: Let's Go's 32 x 32 item icons) as RGBA bytes: little-endian words, red in the
@@ -92,6 +92,17 @@ def to_image(t):
     im = Image.frombytes('RGBA', (wb * 4, hb * 4), raw, 'raw', 'BGRA')
     return im.crop((0, 0, t['w'], t['h']))
 
+def written(t):
+    """The picture as a maker writes it for the player: a two-channel one by its file's own channel word (`map`: where the sampled red,
+    green, blue and alpha come from, 0 nothing, 1 full, 2 to 5 the stored channels), so that what says red, red, red, green is white with
+    that alpha. `to_image` is the stored channels, which the particle pictures' makers map themselves."""
+    img = to_image(t)
+    if FMTS[t['fmt'] >> 8][2] != 'rg8' or 'map' not in t:
+        return img
+    stored = img.split()
+    return Image.merge('RGBA', [Image.new('L', img.size, 255 * c) if c < 2 else stored[c - 2] for c in t['map']])
+
+
 def put_whole(tmp, dest):
     """Renames a picture written whole to its place. Windows refuses to replace a file another process has open for reading (WinError 5): the parts of a run
     read one folder of pictures and make the same bytes, so the picture already there is the right one and the temp file is dropped."""
@@ -114,7 +125,7 @@ def export(d, outdir):
             continue
         dest = os.path.join(outdir, t['name'] + '.png')
         tmp = '%s.%d.part' % (dest, os.getpid())      # written whole under a temp name, then renamed: a reader of a shared folder never sees half
-        to_image(t).save(tmp, format='PNG')
+        written(t).save(tmp, format='PNG')
         put_whole(tmp, dest)
         names.append(t['name'])
     return names

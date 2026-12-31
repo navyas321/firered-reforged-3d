@@ -183,8 +183,9 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
     }
     let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
     // A move made as its game made it: its own pictures and models, so none is still loading when its step comes.
-    for id in screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing) {
-        let Some(made) = firered_native_prototype::made_move::plays(id, false) else { continue };
+    // (both turns of a two-turn move: the charge's file names models and pictures its strike does not)
+    let asked = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
+    for made in asked.filter_map(|id| firered_native_prototype::made_move::plays(id, false)).flat_map(firered_native_prototype::made_move::Made::turns) {
         let (pictures, models) = made.files_drawn();
         for picture in pictures {
             made_play::image_of(&mut kit, &server, "letsgo_effects", picture);

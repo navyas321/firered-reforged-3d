@@ -152,6 +152,8 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         ("made_light no uv", crate::made_light::WGSL, "made_light.wgsl", &forward_no_uv[..]),
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
         ("made_two_colour", crate::made_material::WGSL, "made_two_colour.wgsl", &forward[..]),
+        ("made_turned", crate::made_material::TURNED_WGSL, "made_turned.wgsl", &forward[..]),
+        ("made_turned no uv", crate::made_material::TURNED_WGSL, "made_turned.wgsl", &forward_no_uv[..]),
         ("made_glow", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward[..]),
         ("made_glow no uv", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward_no_uv[..]),
         ("made_bend", crate::made_material::BEND_WGSL, "made_bend.wgsl", &forward[..]),
@@ -167,6 +169,8 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     let all = [&forward[..], &["VERTEX_UVS_A", "VERTEX_UVS_B", "VERTEX_COLORS"]].concat();
     cases.push(("made_program.wgsl".to_string(), &program, "made_program.wgsl".to_string(), defs(&all)));
     cases.push(("made_program.wgsl (bare mesh)".to_string(), &program, "made_program.wgsl".to_string(), defs(&forward_no_uv)));
+    let solid = [&all[..], crate::made_material::program_defs("solid")].concat();
+    cases.push(("made_program.wgsl (solid)".to_string(), &program, "made_program.wgsl".to_string(), defs(&solid)));
     // A program that reads a third set of places has its own vertex stage, and a fragment stage that takes what that gives.
     let third = crate::made_material::third_source();
     let third_defs = [&all[..], &["THIRD_SET"]].concat();
