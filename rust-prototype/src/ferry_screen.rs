@@ -137,7 +137,7 @@ pub(super) fn update(
     }
     let wanted = [s.game.map.clone()];
     super::presentation::hold_donor_water(&mut c, &mut draw.held, &wanted, &scenery.scenes, &|p| server.load(GltfAssetLabel::Scene(0).from_asset(p.to_owned())), &|_| true);
-    let Some(parts) = &draw.parts else { return };
+    let Some((water, bed, ship, fade)) = draw.parts.as_ref().map(|p| (p.water, p.bed, p.ship, p.fade)) else { return };
     // The frame of the scene: the first tick is frame 1.
     let frame = sea::TOTAL_FRAMES - field.ferry_frames + 1;
     let east = field.ferry_east;
@@ -161,21 +161,21 @@ pub(super) fn update(
     };
     // The sea passes the other way to the boat.
     let slide = Vec3::new(sea::sea_slide(east, frame), 0., 0.);
-    place(parts.water, STAGE + slide, None, None, true);
-    place(parts.bed, STAGE + slide, None, None, true);
+    place(water, STAGE + slide, None, None, true);
+    place(bed, STAGE + slide, None, None, true);
     let ferry = sea::ferry_x(east, frame);
     // The bow points the way the boat goes: the model's bow is to the west.
     let turn = Quat::from_rotation_y(if east { std::f32::consts::PI } else { 0. });
     match ferry {
-        Some(x) => place(parts.ship, STAGE + Vec3::new(along(x), 0., 0.), None, Some(turn), true),
-        None => place(parts.ship, STAGE, None, None, false),
+        Some(x) => place(ship, STAGE + Vec3::new(along(x), 0., 0.), None, Some(turn), true),
+        None => place(ship, STAGE, None, None, false),
     }
     // The water off her, where she is (Let's Go's own, as the S.S. ANNE leaves).
     if let Some(x) = ferry {
         draw.wake = sea::wake((STAGE + Vec3::new(along(x), 0., 0.)).to_array(), if east { std::f32::consts::PI } else { 0. }, STAGE.y).to_vec();
         draw.age = frame as f32 / 60.;
     }
-    if let Ok(mut black) = fades.get_mut(parts.fade) {
+    if let Ok(mut black) = fades.get_mut(fade) {
         black.0 = Color::srgba(0., 0., 0., sea::blackness(frame));
     }
 }
