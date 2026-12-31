@@ -260,7 +260,7 @@ DEALT = 0x874
 DEALT_AS = {1: 'chance', 2: 'next'}
 
 
-def emitter(name, block):
+def emitter(name, block, every=True):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
@@ -279,6 +279,15 @@ def emitter(name, block):
         e['line'] = [_f(block, 0x858), _f(block, 0x854)]
         if block[0x838] == 13 and _i(block, 0x888) > 0:
             e['line_parts'] = _i(block, 0x888)
+            # The word at 0x874 says where a burst is born (D-2342, from public accounts of the library, a reading): 0 one at
+            # every part at once, less by chance the share at 0x88c (a count above 1 bears no more: not settled); 1 the count
+            # alone, each at a part by chance; 2 the count alone, each at the next part.
+            if _i(block, DEALT) == 1:
+                e['parts_pick'] = 'chance'
+            elif not _i(block, DEALT) and every:
+                e['count'] = e['line_every'] = float(e['line_parts'])
+                if 0 < _i(block, 0x88c) <= 100:
+                    e['line_less'] = round(_i(block, 0x88c) / 100, 4)
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
         # own program). Kinds 1 and 2 do the same sum.
@@ -449,6 +458,9 @@ def keyed(e, tag, body, block):
         keys = [[k[0]] + [round(math.radians(v), 4) + 0.0 for v in k[1:]] for k in keys]
     elif field == 'fall_over':                          # the fall's strength by the way it goes (0xb0), as `fall` is
         keys = [[f] + [round(v * _f(block, 0xb0 + 4 * i), 4) + 0.0 for i in range(3)] for f, v in keys]
+    if field == 'count_over' and e.get('line_every'):   # one at every part, whatever the count's keys say above none
+        e[field] = [[f, e['line_every'] if v > 0 else 0.0] for f, v in keys]
+        return
     e[field] = keys
 
 
@@ -1070,7 +1082,7 @@ def program_says(made, block, vertex, fragment):
     return out
 
 
-def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
+def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False, every=True):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
     `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
@@ -1093,7 +1105,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             block = data[e['data']:min(cuts + [e['at'] + e['size']])]
             if len(block) != BLOCK:
                 raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
-            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block)
+            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block, every)
             bred = parents.get(e['at']) in placed
             for part in e['attrs']:
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
