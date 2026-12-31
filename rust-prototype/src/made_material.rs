@@ -1632,7 +1632,8 @@ mod tests {
     fn a_card_fades_as_the_scene_comes_up_behind_it() {
         assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
         assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
-        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
+        // the share that is left is the alpha's (the bodies a move's part does not thin on: `share_left`)
+        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("var share = clamp(behind / p.soft.x, 0.0, 1.0);") && WGSL.contains("alpha = alpha * share;"));
         // the layers it reads are scene_depth's, joined by its rule
         use crate::scene_depth::{AFTER, BEFORE, NOW};
         assert!(WGSL.contains(&format!("var solid = textureLoad(depth, at, {NOW}, 0);")));
@@ -1818,10 +1819,14 @@ fn vertex(vertex: Vertex) -> Third {
 }
 "#;
 
+pub(super) fn third_source() -> String {
+    format!("{THIRD_OUT}{THIRD_VERTEX}")
+}
+
 pub(super) fn third_shader(shaders: &mut Assets<Shader>) -> Handle<Shader> {
     let handle = Handle::Uuid(bevy::asset::uuid::Uuid::from_u64_pair(0x6d61_6465_7468_6972, 0x6400_0000_0000_0001), std::marker::PhantomData);
     if shaders.get(&handle).is_none() {
-        let _ = shaders.insert(handle.id(), Shader::from_wgsl(format!("{THIRD_OUT}{THIRD_VERTEX}"), "made_program_third.wgsl"));
+        let _ = shaders.insert(handle.id(), Shader::from_wgsl(third_source(), "made_program_third.wgsl"));
     }
     handle
 }
