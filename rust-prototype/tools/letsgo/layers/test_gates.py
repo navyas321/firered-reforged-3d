@@ -102,6 +102,7 @@ def test_a_stair_the_load_script_hides_stands_shut_over_its_doorway_until_the_sc
     # poster's script shut it behind the switch (the way to the hideout, BUG-5e1a7c49)
     assert not [n for n in named if [n[2], n[3]] in got[0]["cells"]], named
     assert [2, 2, 2, 2] in named, "the stair's own cell stays the script's"
+    assert got[0]["veils"] is True
 
 
 def test_a_tile_the_load_script_sets_away_from_any_warp_or_once_a_flag_is_set_hides_no_stair():

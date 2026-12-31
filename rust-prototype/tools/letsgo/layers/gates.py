@@ -528,6 +528,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
             posts(tiles, named, piece, to, ground, walked)
         if any(c in (hidden or {}) for c in piece):
             veiled |= {tuple(c) for c in gate["cells"]}
+            gate["veils"] = True      # what it stands before is used only once it is open (test_reach.shut_in)
         opens = []
         for c in sorted(piece):
             if when.get(c) and when[c] not in opens:
