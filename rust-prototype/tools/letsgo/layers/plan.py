@@ -159,6 +159,37 @@ def unseated(cells, spot_of, zone, sitters=(), chairs=()):
     return sorted(e for e in asked if e in cells and not posed.get(spot_of.get(e)) and tuple(cells[e]) not in seat)
 
 
+def stand_world(world):
+    """unseated over every written layer: who is in `sits` with no seat under him as he now stands stands (BUG-5e1a7c80). The added places are
+    written apart from the plan and later steps move people, so the maker asks it after every step. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            text = f.read()
+        if '"sits"' not in text:
+            continue
+        data, lines = json.loads(text), []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if not layer.get("sits") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            chairs = set().union(*(seats.seat_cells(seats.rows_of(n), None) for n in (layer.get("firered"), layer.get("zone")) if n))
+            gone = set(unseated(cells, layer.get("spots", {}), zone, layer["sits"], chairs))
+            if gone:
+                lines += ["%s: %s has no seat and stands" % (name[:-5], i) for i in layer["sits"] if i in gone]
+                layer["sits"] = [i for i in layer["sits"] if i not in gone]
+        if lines:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out += lines
+    return out
+
+
 def _lay(key, place, table, zone_id, data, firered, field):
     """One place, or a part of one, on one zone: the Place, or ("not made" or "no way", why)."""
     name, file = key.split("@")[0], table.files[zone_id]
