@@ -3697,8 +3697,9 @@ impl Made {
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
             move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
         });
-        // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
-        // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
+        // A mesh lying flat in a set tipped out of the level rings the set's own z, the line its beam runs along, and then takes
+        // the set's turn (SOLAR BEAM's rings round the foe: level they showed edge on, about the set's upright they lay along the
+        // beam, BUG-5e1a7bf7; a reading from that one move, the only one with such a part).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
             let [x, _, z] = self.set_roll(s.handle, if follows { frame } else { born });
             x != 0. || z != 0.
@@ -3718,7 +3719,9 @@ impl Made {
             // (and the set's own roll, which its place above took too)
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
-            Some(born_card.map_or_else(|| lies.map_or(outer, |o| euler_yxz(|v| tilted(tilted(v, o), outer))), |born| euler_yxz(|v| tilted(born(v), outer))))
+            // (its spin is about its own upright, ahead of the quarter turn that stands it on the set's z)
+            let ringed = |o: [f32; 3]| euler_yxz(|v| tilted(tilted(tilted(v, o), [-std::f32::consts::FRAC_PI_2, 0., 0.]), outer));
+            Some(born_card.map_or_else(|| if tipped { ringed(lies.unwrap_or_default()) } else { outer }, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
             turn3
         };
@@ -6425,8 +6428,9 @@ mod tests {
         let level = made("").sprites(2., anchor)[0].clone();
         assert!(level.turn3.is_none_or(|[x, _, z]| x == 0. && z == 0.), "{:?}", level.turn3);
         let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
+        // (the mesh lies level in its file; a quarter turn stands it on the set's z, and the set's 135 takes it from there)
         let [x, _, z] = tipped.turn3.expect("the set's turn");
-        assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
+        assert!((x - 45f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
     }
 
     /// SOLAR BEAM's two rings after the hit (BUG-5e1a7bf7): spinning, each about its own upright, they lie one inside the other
@@ -6447,6 +6451,9 @@ mod tests {
             tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.])
         }).collect();
         assert!(faces.len() == 2 && (0..3).all(|i| (faces[0][i] - faces[1][i]).abs() < 1e-3), "the rings face {faces:?}");
+        // and round the beam, which runs along the set's own z: their axis is that line
+        let beam = tilted([0., 0., 1.], [135f32.to_radians(), 0., 0.]);
+        assert!((0..3).map(|i| faces[0][i] * beam[i]).sum::<f32>().abs() > 0.999, "the rings face {faces:?}, the beam runs {beam:?}");
     }
 
     /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
