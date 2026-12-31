@@ -618,8 +618,40 @@ pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: 
     }
 }
 
+/// The share of full light a dimmed place is drawn at, by its zone (not written yet).
+pub fn cave_level(_zone: &str) -> f32 {
+    CAVE_LEVEL
+}
+
 #[cfg(test)]
 mod place_tests {
+    /// BUG-5e1a7ca6: CERULEAN CAVE's three floors under their haze are as light as Let's Go's (second reader 12-31 18:10, the floor's
+    /// light at depths 10, 11.8, 14 and 16), reckoned by depth (D-2354); the other dim places keep theirs.
+    #[test]
+    fn cerulean_cave_s_floor_is_as_light_as_lets_gos() {
+        use super::{cave_level, place_level, CAVE_LEVEL};
+        let rows: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/haze.json")).expect("the haze rows");
+        // (ours at 0.3 of full, where no haze lies yet: depth 10)
+        const FLOOR_AT_CAVE_LEVEL: f32 = 0.055;
+        for zone in ["t004d0101", "t004d0102", "t004d0103"] {
+            let level = place_level(Some(cave_level(zone)), true, false, false);
+            let row = &rows["zones"][zone];
+            let figure = |k: &str| row[k].as_f64().expect("a figure") as f32;
+            let (near, far, density) = (figure("near"), figure("far"), figure("density"));
+            let linear = |i: usize| (row["colour"][i].as_f64().expect("a colour") as f32 + 0.055).powf(2.4) / 1.055_f32.powf(2.4);
+            let haze = 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+            for (depth, low, high) in [(10., 0.125, 0.131), (11.8, 0.141, 0.161), (14., 0.177, 0.189), (16., 0.204, 0.246)] {
+                let k = ((depth - near) / ((far - near) / density)).clamp(0., 1.);
+                let light = FLOOR_AT_CAVE_LEVEL / CAVE_LEVEL * level * (1. - k) + haze * k;
+                assert!((low * 0.9..=high * 1.1).contains(&light), "{zone} at {depth}: {light}");
+            }
+        }
+        for zone in ["r020d0101", "r011d0101", "tanoby_key", "navel_rock_1f", "dotted_hole_1f", "r004d0101"] {
+            assert_eq!(cave_level(zone), CAVE_LEVEL, "{zone}");
+        }
+        assert_eq!(place_level(Some(cave_level("t004d0101")), false, false, false), 1., "under the sky");
+    }
+
     #[test]
     fn a_cave_s_level_is_the_games_number() {
         use super::{place_level, CAVE_CLEAR, CAVE_LEVEL};
