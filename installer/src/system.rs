@@ -590,6 +590,50 @@ pub fn folder_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// The folders of the made world whose files are named by their content and only ever replaced, never written in place (make_zone.write): a
+/// work copy may hold the game's own file under its name, and replacing it leaves the game's as it was.
+pub const LINKED: [&str; 2] = ["pieces", "pictures"];
+
+/// `from` (the game's made world) as `to` (the importer's work copy): the files of the `LINKED` folders by a second name, not a second copy
+/// (every update copied them all, minutes, though an update changes a few), everything else copied. Where a name cannot be made (another
+/// drive, a drive without them) the file is copied.
+pub fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if !entry.file_type()?.is_dir() {
+            std::fs::copy(entry.path(), &dest)?;
+        } else if LINKED.iter().any(|name| entry.file_name() == *name) {
+            link_dir(&entry.path(), &dest)?;
+        } else {
+            copy_dir(&entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn link_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            link_dir(&entry.path(), &dest)?;
+            continue;
+        }
+        // (an earlier name there is taken away first: copying onto it would write into the file it names)
+        match std::fs::remove_file(&dest) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        if std::fs::hard_link(entry.path(), &dest).is_err() {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
     std::fs::create_dir_all(to)?;
     let mut bytes = 0;
@@ -636,6 +680,33 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_world_s_work_copy_names_the_content_files_and_copies_the_rest() {
+        let t = crate::testdir::TestDir::new("copy-world");
+        let (game, work) = (t.path().join("game"), t.path().join("work"));
+        for (name, text) in [("pieces/a.glb", "piece"), ("pictures/b.ktx2", "picture"), ("zones/c.json", "zone"), ("index.json", "index")] {
+            std::fs::create_dir_all(game.join(name).parent().unwrap()).unwrap();
+            std::fs::write(game.join(name), text).unwrap();
+        }
+        super::copy_world(&game, &work).unwrap();
+        super::copy_world(&game, &work).unwrap();
+        let read = |top: &std::path::Path, name: &str| std::fs::read_to_string(top.join(name)).unwrap();
+        for name in ["pieces/a.glb", "pictures/b.ktx2", "zones/c.json", "index.json"] {
+            assert_eq!(read(&game, name), read(&work, name), "{name}");
+        }
+        // what the importer writes in place in its copy leaves the game's own file as it was
+        for name in ["zones/c.json", "index.json"] {
+            std::fs::write(work.join(name), "made").unwrap();
+            assert_ne!(read(&game, name), "made", "{name}");
+        }
+        // a content file replaced, as the maker writes one, leaves the game's as it was
+        std::fs::write(work.join("part"), "new").unwrap();
+        std::fs::rename(work.join("part"), work.join("pieces/a.glb")).unwrap();
+        assert_eq!(read(&game, "pieces/a.glb"), "piece");
+        // and it is the game's own file under a second name, not a copy of it
+        std::fs::write(work.join("pictures/b.ktx2"), "same file").unwrap();
+        assert_eq!(read(&game, "pictures/b.ktx2"), "same file");
+    }
     use super::*;
 
     #[test]

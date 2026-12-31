@@ -2442,7 +2442,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             if let (true, Some(parts)) = (folder == "letsgo", letsgo_parts(scripts)) {
                 std::fs::create_dir_all(assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 for part in parts_to_read(&parts, made("letsgo_people")).into_iter().filter(|p| have.join(p).is_dir()) {
-                    system::copy_dir(&have.join(part), &assets.join(folder).join(part)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+                    let (from, to) = (have.join(part), assets.join(folder).join(part));
+                    let copied = if part == "world" { system::copy_world(&from, &to) } else { system::copy_dir(&from, &to).map(|_| ()) };
+                    copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
                 return Ok(());
             }
@@ -3076,7 +3078,7 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 mod tests {
     #[test]
     fn the_world_s_reading_is_kept_for_these_game_files_and_the_old_ones_go() {
-        let t = tempfile::tempdir().unwrap();
+        let t = crate::testdir::TestDir::new("world-reading");
         let env = |cmd: &std::process::Command, key: &str| cmd.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(std::ffi::OsString::from));
         let root = t.path().join(".setup-cache/world-reading");
         let mut cmd = std::process::Command::new("x");
