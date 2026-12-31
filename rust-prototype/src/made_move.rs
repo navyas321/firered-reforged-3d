@@ -452,6 +452,8 @@ pub struct Emitter {
     pub fall: [f32; 3],
     /// Let's Go: the share of its way to its emitter's middle a particle covers each frame (0: none).
     pub converge: f32,
+    /// Let's Go, a field magnet: [power, the point x, y, z, then 1 for each axis it pulls on] (power 0: none).
+    pub magnet: [f32; 7],
     /// The emitter's own program works the fall out, over the frames as a whole (`fall_whole`), not frame by frame.
     #[serde(default)]
     pub fall_whole: bool,
@@ -992,17 +994,34 @@ pub struct Anchor {
 pub struct Stood {
     look: Option<(u32, u8)>,
     at: HashMap<(u32, usize, u32), Anchor>,
+    /// Where the points of followed sets stood, frame by frame: a part born of such a set that its emitter does not carry stays
+    /// where the point was at its birth.
+    gone: HashMap<(usize, u32), Vec<(f32, Anchor)>>,
 }
 
 impl Stood {
     /// Holds every place record reached by `frame` that is not held yet. `look`: the move's look and its turn; a new one starts afresh.
     pub fn take(&mut self, look: (u32, u8), made: &Made, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) {
         if self.look != Some(look) {
-            (self.look, self.at) = (Some(look), HashMap::new());
+            (self.look, self.at, self.gone) = (Some(look), HashMap::new(), HashMap::new());
         }
         for s in made.steps.iter().filter(|s| s.at <= frame && s.what.ends_with("_place")) {
             self.at.entry((s.at.to_bits(), s.who, s.node)).or_insert_with(|| anchor(s.who, s.node));
         }
+        for f in made.steps.iter().filter(|f| f.what == "particle_follow" && f.on != 0 && f.at <= frame) {
+            let points = made.steps.iter().filter(|s| s.handle == f.handle && s.what == "particle_place").map(|s| (s.who, s.node));
+            for (who, node) in points.chain(f.whom.map(|w| ((w as usize).min(1), f.node))) {
+                let held = self.gone.entry((who, node)).or_default();
+                if held.last().is_none_or(|l| l.0 < frame) {
+                    held.push((frame, anchor(who, node)));
+                }
+            }
+        }
+    }
+
+    /// Where the point stood at `frame`, by what was held of it.
+    fn then(&self, frame: f32, who: usize, node: u32) -> Option<Anchor> {
+        self.gone.get(&(who, node))?.iter().rev().find(|h| h.0 <= frame).map(|h| h.1)
     }
 
     fn of(&self, s: &Step) -> Option<Anchor> {
@@ -2049,13 +2068,16 @@ impl Made {
         self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(slotted).or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
-    /// Whether this turn spins the user a whole turn or more about the upright and names no clip for it: the user then keeps its
-    /// idle. An attack's clip goes forward from the spot, and turned with the spin it swung the body round it (RAPID SPIN, BUG-5e1a7bea).
-    pub fn spins_its_user_unasked(&self, turn: u8) -> bool {
+    /// Whether this turn names no clip for its user and either spins it a whole turn or more about the upright, or asks it at its
+    /// first frame for its idle: the user then keeps its idle. An attack's clip goes forward from the spot: turned with a spin it
+    /// swung the body round it (RAPID SPIN, BUG-5e1a7bea), and DIG's Pokemon threw itself forward out of its own heap
+    /// (BUG-5e1a7c27).
+    pub fn keeps_its_user_idle(&self, turn: u8) -> bool {
         let (from, to) = self.span(turn);
         let own = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
         let named = self.steps.iter().filter(own).any(|s| s.what == "attack_motion" || s.what == "clip_slot" || s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
-        !named && self.steps.iter().filter(own).any(|s| s.what == "turn" && s.rot[1].abs() >= 360.)
+        let idles = |s: &Step| s.what == "motion" && s.motion == 0 && s.at <= from;
+        !named && self.steps.iter().filter(own).any(|s| idles(s) || s.what == "turn" && s.rot[1].abs() >= 360.)
     }
 
     /// A further clip the user is asked by an attack's number at another frame than its attack step's (PAYBACK's wind-up ahead of
@@ -2444,7 +2466,7 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.handle == handle && s.at <= frame) {
             let to = match s.what.strip_prefix(kind) {
                 Some("_place") => {
-                    let beside = stood.of(s).filter(|_| !follows).unwrap_or_else(|| anchor(s.who, s.node));
+                    let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
                     let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
                     beside.place(s.pos.map(|v| v * size))
@@ -2472,7 +2494,8 @@ impl Made {
                 }
                 Some("_follow") if kind == "particle" && s.on != 0 && self.only_follows(handle) => {
                     let Some(whom) = s.whom else { continue };
-                    let beside = anchor((whom as usize).min(1), s.node);
+                    let whom = (whom as usize).min(1);
+                    let beside = stood.then(frame, whom, s.node).unwrap_or_else(|| anchor(whom, s.node));
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
@@ -2749,8 +2772,8 @@ impl Made {
         }
     }
 
-    fn goes_with(&self, s: &Step, e: &Emitter, frame: f32) -> bool {
-        e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame)
+    fn goes_with(&self, _: &Step, e: &Emitter, _: f32) -> bool {
+        e.follows
     }
 
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
@@ -2921,6 +2944,25 @@ impl Made {
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
         }
+        if e.magnet[0] != 0. {
+            // Frame by frame: the way by the speed, then the speed by its drag, its fall and the pull toward the point.
+            let [power, x, y, z, on @ ..] = e.magnet;
+            let mut place: [f32; 3] = std::array::from_fn(|a| start[a] + (r(4 + a as u32) - 0.5) * e.position_random);
+            let mut speed: [f32; 3] = std::array::from_fn(|a| (out_of[a] * keeps + direction[a] * push_now) * kept + outward[a]);
+            let (drag, age) = (if e.drag > 0. { e.drag } else { 1. }, age.max(0.));
+            for step in 0..age.ceil() as u32 {
+                let share = (age - step as f32).min(1.);
+                for a in 0..3 {
+                    place[a] += speed[a] * share;
+                    speed[a] = speed[a] * drag + e.fall[a];
+                    if on[a] != 0. {
+                        speed[a] += ([x, y, z][a] - place[a] - speed[a]) * power;
+                    }
+                }
+            }
+            // (the pull is the whole of the flight: what else was laid on above is kept out)
+            own = place;
+        }
         if e.converge > 0. {
             let left = (1. - e.converge.min(1.)).powf(age.max(0.));
             own = own.map(|v| v * left);
@@ -2932,7 +2974,7 @@ impl Made {
                 std::array::from_fn(|i| start[i] + (out_of[i] * keeps + direction[i] * push_now) * kept * gone + velocity[i] * keeps * a)
             })
         });
-        let fall = if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
+        let fall = if e.magnet[0] != 0. { [0.; 3] } else if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
         // (the emitter's own scale spreads what stands about it, not the emitter itself)
         std::array::from_fn(|a| scale[a] * (moved[a] + at_keys(&e.scale_over, stands, a + 1, 1.) * (own[a] + fall[a] + drift[a])))
     }
@@ -3323,6 +3365,11 @@ impl Made {
             let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
+        // A flat mesh born turned holds that turn over its lay, its spin about the upright: WRAP's tubes, turned a quarter, stand
+        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs).
+        let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
+            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [0., -ny, 0.]), [x, 0., 0.]), [0., turn, 0.])
+        });
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
         // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
@@ -3330,7 +3377,7 @@ impl Made {
             x != 0. || z != 0.
         };
         let turn3 = if e.draw == "flat" && !tipped {
-            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
+            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])))).or_else(|| born_mesh.map(euler_yxz))
         } else if e.draw == "own" || tipped {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
@@ -4487,6 +4534,20 @@ mod tests {
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
     }
 
+    /// TOXIC's drops (BUG-ad706e76): a field magnet brings particles born high above its point down to it, where without it they hang.
+    #[test]
+    fn a_magnet_draws_a_particle_down_to_its_point() {
+        let far = |emitter: &str, frame: f32| {
+            let m = lone(emitter);
+            let (centre, pos) = (anchor(0, 2).pos, m.sprites(frame, anchor)[0].pos);
+            (0..3).map(|a| (pos[a] - centre[a]).powi(2)).sum::<f32>().sqrt()
+        };
+        let still = r#"{"count":1,"life":80,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"drag":0.98,"magnet":[0.0035,0,0,0,1,1,1]}"#;
+        assert!(far(still, 27.) < far(still, 0.) * 0.2, "{} {}", far(still, 27.), far(still, 0.));
+        let loose = r#"{"count":1,"life":80,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"drag":0.98}"#;
+        assert!((far(loose, 27.) - far(loose, 0.)).abs() < 1e-3, "without it nothing moves them");
+    }
+
     #[test]
     fn a_moves_model_animations_are_asked_for_as_the_battle_opens() {
         let made = |animated: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":100,"steps":[{{"at":0,"to":90,"do":"model","handle":1,"file":"a.gfbmdl"}},{{"at":30,"do":"model_state","handle":1,"state":"swing"}},{{"at":50,"do":"model_state","handle":1,"state":"a"}}]}},"files":{{}},"models":{{"a.gfbmdl":"models/a.glb"}},{animated}"states":{{"a.gfbmdl":["a","swing"]}}}}"#)).expect("a made-up move");
@@ -5082,16 +5143,16 @@ mod tests {
         let plain = made("");
         let follow = made(r#"{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
         // The emitter goes from the user (z 1, facing -z) to the target (z -2, facing +z): a particle that was born stays, 2 m out
-        // from the user; one that follows stands 2 m out the way the emitter now faces.
+        // from the user. A follow record carries the SET, not a born part whose emitter leaves it (`follows` unsaid: left).
         assert!((at(&plain, 20.)[2] + 1.).abs() < 1e-4 && at(&plain, 20.)[0].abs() < 1e-4);
-        assert!(at(&follow, 20.)[2].abs() < 1e-4, "{:?}", at(&follow, 20.));
+        assert!((at(&follow, 20.)[2] + 1.).abs() < 1e-4, "{:?}", at(&follow, 20.));
         let turned = made(r#"{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]},"#);
         assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
         let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
         // Born while the emitter is off to one side, a particle stays there; one that follows is back once the shake ends.
         assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && (at(&shaken, 9.)[0].abs() - 0.1).abs() < 1e-4, "{:?}", at(&shaken, 9.));
         let both = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
-        assert!(at(&both, 9.)[0].abs() < 1e-4, "{:?}", at(&both, 9.));
+        assert!((at(&both, 9.)[0].abs() - 0.1).abs() < 1e-4, "born off to one side it stays there, followed set or not: {:?}", at(&both, 9.));
     }
 
     #[test]
@@ -5231,6 +5292,49 @@ mod tests {
         let steps = r#"{"at":10,"to":10,"do":"particle_place","handle":2,"who":1,"node":5,"pos":[0,0,0]},{"at":10,"to":10,"do":"particle_follow","handle":2,"on":1,"who":1,"node":5}"#;
         let at = stands(steps, 20., &[10., 25.]);
         assert!((at[1][2] - at[0][2] - 0.2).abs() < 1e-4, "{at:?}");
+    }
+
+    /// The particles' places at `frame`, the player having held the points frame by frame on the way.
+    fn watched(m: &Made, frame: f32, moves: f32) -> Vec<[f32; 3]> {
+        let mut stood = Stood::default();
+        for f in 0..=frame as u32 {
+            stood.take((1, 0), m, f as f32, flinching(f as f32, moves));
+        }
+        m.sprites_stood(frame, &stood, flinching(frame, moves)).iter().map(|s| s.pos).collect()
+    }
+
+    /// Under a follow record the SET goes with its point; a part already born goes with the set only where its emitter carries it
+    /// (byte 0x753 = 0, `follows`). AGILITY's child lines hold 1: they stay where the body passed.
+    #[test]
+    fn a_followed_sets_part_stays_where_born_unless_its_emitter_carries_it() {
+        let made = |follows: bool| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{{"at":10,"to":80,"do":"particle","handle":2,"file":"f"}},
+                  {{"at":10,"to":10,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]}},
+                  {{"at":10,"to":10,"do":"particle_follow","handle":2,"on":1,"who":0,"node":15}}]}},
+                  "files":{{"f":[{{"count":1,"life":60,"size":[1,1,1],"follows":{follows}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let at = |follows: bool, frame: f32| watched(&made(follows), frame, 20.)[0];
+        assert_eq!(at(false, 25.), at(false, 15.), "left where born while the set goes with its point");
+        assert!((at(true, 25.)[2] - at(true, 15.)[2] - 0.2).abs() < 1e-4, "carried: {:?}", at(true, 25.));
+    }
+
+    /// Row 97's own steps (ew097.bseq): the lines' sets placed on the user's point 15 and given a follow record in their place
+    /// frame (40), the user darting in those frames: the carried main line rides, the child lines stay in the band where born.
+    #[test]
+    fn agilitys_child_lines_stay_where_the_body_passed() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":200,"steps":[{"at":40,"to":100,"do":"particle","handle":2,"file":"f"},
+          {"at":40,"to":40,"do":"particle_place","handle":2,"who":0,"node":15,"pos":[0,0,0]},
+          {"at":40,"to":40,"do":"particle_follow","handle":2,"on":1,"who":0,"node":15,"offset":[0,20,0]}]},
+          "files":{"f":[{"count":1,"life":60,"size":[1,1,1],"follows":true},{"count":1,"life":60,"size":[1,1,1],"follows":false}]}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let at = |frame: f32| watched(&m, frame, 45.);
+        let (born, darted) = (at(42.), at(52.));
+        assert_eq!(born.len(), 2, "{born:?}");
+        assert!((darted[0][2] - born[0][2] - 0.2).abs() < 1e-4, "the main line rides: {darted:?}");
+        assert_eq!(darted[1], born[1], "the child line stays where the body passed: {darted:?}");
     }
 
     /// A place record over frames (four of Let's Go's are long ones) travels to its point as it stood in its first frame, then stays.
@@ -5800,6 +5904,22 @@ mod tests {
         let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
         let [x, _, z] = tipped.turn3.expect("the set's turn");
         assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
+    }
+
+    /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
+    #[test]
+    fn a_flat_mesh_born_turned_holds_its_turn_over_its_lay() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+            {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}]},
+          "files":{"f":[{"count":1,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat","turn3":[[1.5708,0],[0,0],[0,0]],
+            "mesh":{"pos":[[50,0,0],[0,100,50],[-50,0,0],[0,100,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let [x, y, z] = made.sprites(2., anchor)[0].turn3.expect("its own turn over the lay");
+        let up = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+        assert!(up[1] > 0.999, "the mesh's axis points {up:?}");
     }
 
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
@@ -6674,8 +6794,13 @@ mod tests {
         // 0.94 m forward: turning, it swung round the spot and left its column of bands.
         let spins = |steps: &str| {
             let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":54,"steps":[STEPS]},"files":{}}"#;
-            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").spins_its_user_unasked(0)
+            Made::parse(&text.replace("STEPS", steps)).expect("the made-up move reads").keeps_its_user_idle(0)
         };
+        // DIG's charge (BUG-5e1a7c27): idle asked at the first frame and no clip named; a later return to idle is after an attack.
+        let asked = r#"{"at":0,"to":0,"do":"motion","who":0,"motion":0}"#;
+        assert!(spins(asked));
+        assert!(!spins(&format!(r#"{asked},{{"at":20,"to":20,"do":"attack_motion","who":0,"motion":31}}"#)));
+        assert!(!spins(r#"{"at":20,"to":20,"do":"motion","who":0,"motion":0}"#));
         let turn = r#"{"at":0,"to":35,"do":"turn","who":0,"rot":[0,-1440,0],"relative":1}"#;
         assert!(spins(turn));
         // A clip the file names for it is played, turning or not.

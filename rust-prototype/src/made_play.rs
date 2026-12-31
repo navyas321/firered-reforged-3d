@@ -521,6 +521,7 @@ mod moves_stage_tests {
         world.run_system_once(pose).expect("it runs");
         assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden), "its movement is not read yet");
         world.resource_mut::<Assets<AnimationClip>>().insert(&handle, AnimationClip::default()).expect("the clip");
+        world.spawn(ChildOf(root));
         world.run_system_once(pose).expect("it runs");
         assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Inherited));
     }
@@ -698,7 +699,9 @@ pub(super) fn pose(
         }
         let Some((graph, node, clip)) = &model.clip else { continue };
         // Never drawn without its movement: unposed, VINE WHIP's vine was a stiff stick (BUG-5e1a7b7e).
-        c.entity(root).try_insert(if clips.contains(clip) { Visibility::Inherited } else { Visibility::Hidden });
+        // Nor ahead of its nodes, which the scene brings after the pass that spawned it: this pass poses them as it shows them.
+        let posed = clips.contains(clip) && children.iter_descendants(root).next().is_some();
+        c.entity(root).try_insert(if posed { Visibility::Inherited } else { Visibility::Hidden });
         let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
@@ -1857,6 +1860,43 @@ mod tests {
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_POSITION) else { panic!("places") };
         let wide: Vec<f32> = at.chunks(2).map(|c| (c[0][0] - c[1][0]).abs()).collect();
         assert_eq!(wide, [1., 2., 4.]);
+    }
+
+    /// BUG-5e1a7b7e: the scene's nodes come after the pass that spawns the model, and the model showed one picture at its rest
+    /// pose (VINE WHIP's vine a stiff stick). It shows in the pass that first poses it, never ahead of it.
+    #[test]
+    fn a_models_first_picture_is_its_clips_pose_never_its_rest() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        let mut clips = Assets::<AnimationClip>::default();
+        let mut clip = AnimationClip::default();
+        clip.set_duration(1.5);
+        let clip = clips.add(clip);
+        world.insert_resource(clips);
+        world.init_resource::<Assets<super::Glow>>();
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        let graph = Assets::<AnimationGraph>::default().add(graph);
+        let model = world.spawn(super::MadeModel { handle: 0, file: "vine.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 0.25, looks: Default::default() }).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Hidden), "its nodes are not in yet");
+        let part = world.spawn((AnimationPlayer::default(), ChildOf(model))).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
+        assert_eq!(world.get::<AnimationPlayer>(part).expect("its player").animation(node).expect("posed as it shows").seek_time(), 0.25);
+    }
+
+    /// The guard of the test above: a model with no clip waits for nothing and is shown at once.
+    #[test]
+    fn a_model_with_no_clip_is_shown_at_once() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<AnimationClip>::default());
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }, Visibility::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
     }
 
     #[test]

@@ -1,0 +1,7 @@
+{
+  "id": "moves-borne-by-size",
+  "areas": ["moves"],
+  "changes": "A particle of a Brilliant Diamond effect born from another takes its size as the game's engine does, from the other's size",
+  "gains": "With Brilliant Diamond's files, the red lights of PERISH SONG are small again",
+  "at": "2.2.10"
+}

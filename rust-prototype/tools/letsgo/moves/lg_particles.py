@@ -77,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -128,7 +128,9 @@ def _motion(block):
         e['spin_across'] = across
     size = _three(block, 0x9c0)
     stands = {**STANDS, **({3: 'own'} if 'own' in ON else {})}
-    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0]):
+    # (a card hung along its height and flying has a way of its own whatever its shape: the hang is along it, BUG-5e1a7c53)
+    hung = _f(block, 0xd4) and any(_f(block, at) for at in (0x964, 0x968, 0x97c))
+    if block[0x8aa] in stands and (stands[block[0x8aa]] != 'stretched' or size[1] > size[0] or hung):
         # (A square card along its flight keeps facing the eye: which way its sheet turns then is not read, and it was seen right so.)
         e['draw'] = stands[block[0x8aa]]
     if stands_by_yaw(block):
@@ -842,6 +844,18 @@ def converged(e, field):
     return e
 
 
+def magnet(e, field):
+    """An emitter's `FMAG` field pulls its particles to a point (`magnet` [power, x, y, z, and 1 or 0 for each axis it works on]):
+    each frame `(point - place - speed) * power` is added to the speed (a reading: the effect tool's field magnet). Bytes 1 to 3
+    switch the axes, the power stands at byte 4 and the point at byte 8, all from the emitter's middle. TOXIC's drops gather over
+    the foe by it (BUG-ad706e76)."""
+    power = _f(field, 4)
+    axes = [int(bool(field[n])) for n in (1, 2, 3)]
+    if 'magnet' in ON and power and any(axes):
+        e['magnet'] = [round(power, 5), *[round(_f(field, at), 4) for at in (8, 12, 16)], *axes]
+    return e
+
+
 def cards_stand(e):
     """Only a mesh is drawn sliding: a card's slide is left out."""
     if 'mesh' not in e:
@@ -986,6 +1000,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     collided(made, part['tag'], data[part['data']:part['at'] + part['size']])
                 if part['tag'] == 'FCOV':
                     converged(made, data[part['data']:part['at'] + part['size']])
+                if part['tag'] == 'FMAG':
+                    magnet(made, data[part['data']:part['at'] + part['size']])
                 if spins and part['tag'] == 'FSPN':
                     spun(made, data[part['data']:part['at'] + part['size']])
             if first_speed and _f(block, 0x98c):

@@ -172,3 +172,10 @@ def test_swords_dances_dust_lengthens_by_its_speed():
     beam = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', 'ew063', 'ew063_beam.ptcl')
     tubu = next(e for e in lg_particles.read(open(beam, 'rb').read()) if e['name'] == 'tubu')
     assert (tubu['draw'], tubu['stretch']) == ('stretched', [1.0, 4.0])
+
+
+def test_a_field_magnet_is_read_with_its_point_and_axes():
+    """TOXIC's `FMAG` (BUG-ad706e76): the axes at bytes 1 to 3, the power at 4, the point from 8."""
+    field = bytes([0, 1, 1, 0]) + struct.pack('<4f', 0.0035, 0.0, 400.0, 20.0) + bytes(8)
+    assert lg_particles.magnet({}, field) == {'magnet': [0.0035, 0.0, 400.0, 20.0, 1, 1, 0]}
+    assert lg_particles.magnet({}, bytes(28)) == {}

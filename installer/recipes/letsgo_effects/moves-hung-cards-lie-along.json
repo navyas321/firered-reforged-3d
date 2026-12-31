@@ -1,0 +1,7 @@
+{
+  "id": "moves-hung-cards-lie-along",
+  "areas": "all",
+  "changes": "A square or wide particle card that hangs along its own height and flies lies along its flight, not facing the view",
+  "gains": "The bursts behind FIRE PUNCH and ICE PUNCH, and other moves' streaks, spread all round instead of fanning upward",
+  "at": "2.2.10"
+}
