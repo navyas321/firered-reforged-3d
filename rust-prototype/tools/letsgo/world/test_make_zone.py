@@ -7803,3 +7803,21 @@ def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
     assert make_zone.walked_over(zone, [down(2)], firs, cone) == [[2, 2, 150], [2, 3, 150]]
     assert make_zone.walked_over(zone, [down(0)], firs, cone) == []
     assert make_zone.walked_over(zone, [], firs, cone) == []
+
+
+def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp_path):
+    """Rocket Warehouse (27,4) and (24,3): FireRed's table has a stool west and east, both walked cells. The chair under the sitting man was
+    moved off his walked cell into the desk laid on the table, he sat in the air, and the other stood through the desk (BUG-5e1a7c51)."""
+    cells = ['######', '#....#', '#....#', '#.##.#', '#.##.#', '#....#', '######']
+    zone = dict(zone='z', kind='room', cells=cells, doors=[], spots=[dict(id='z:trainer:0', event='npc:6', cell=[4, 4], facing='west')])
+    os.makedirs(tmp_path / 'layers')
+    with open(tmp_path / 'layers' / 'z.json', 'w', encoding='utf-8') as f:
+        json.dump(dict(cells={'npc:6': [4, 4]}, sits=['npc:6'], seat_sitters=['npc:6']), f)
+    desk, west, east = [3.0, 0.0, 4.0], [1.5, 0.0, 3.5], [4.5, 0.0, 4.5]
+    room = [dict(model='desk', at=desk, turn=0), dict(model='chair', at=west, turn=0), dict(model='chair', at=east, turn=0)]
+    solid = {0: (1.76, 0.94), 1: (0.77, 0.91), 2: (0.77, 0.91)}
+    said = []
+    out, rows, _ = make_zone.seated(zone, room, solid, str(tmp_path), 'z', said.append)
+    assert out[0]['at'] == desk and out[2]['at'] == east, 'the man\'s chair stands under him'
+    x, z = out[1]['at'][0], out[1]['at'][2]
+    assert abs(x - desk[0]) >= (0.77 + 1.76) / 2 - 0.05 or abs(z - desk[2]) >= (0.91 + 0.94) / 2 - 0.05, ('a seat in the table', (x, z), rows)
