@@ -1160,9 +1160,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
                 plane(made, block)
                 kept_going(made, block)
-            elif goes_on and not block[ONCE] and made.get('count', 0) > 0 and 'born_of' not in made:
+            elif goes_on and not block[ONCE] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
                 made['loop'] = True
-                made['duration'] = made['every']
+                if 'every' in made:     # (one fired by the way it goes holds no count by the frame: its way bears on)
+                    made['duration'] = made['every']
                 if 'stand' in ON:
                     turned(stand(made, block), block)
             elif 'stand' in ON:
