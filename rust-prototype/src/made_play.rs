@@ -1891,7 +1891,7 @@ pub(super) fn draw(
     let grown: [f32; 2] = std::array::from_fn(|who| body_beside(heights[who], drawn_over[who]));
     held.placed.grow(grown);
     held.placed.take((look.serial, look.turn), m, frame, anchor);
-    held.placed.thrown_for(look.serial, look.turn);
+    held.placed.thrown_for(look.serial, look.turn.into());
     held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);

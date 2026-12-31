@@ -4349,7 +4349,7 @@ pub(super) fn hold_reveal(parts: Query<(&SceneRoot, Option<&bevy::scene::SceneIn
         late.extend(battlers.iter().filter(|ch| ch.battle_side().is_some() && !ch.is_trainer() && !ch.ready && !ch.failed).map(|_| "a battler's model".to_string()));
     }
     let room = late.is_empty() && drawn.is_some_and(|d| !d.room_up(&d.map));
-    *waited = if room || !late.is_empty() { *waited + time.map_or(0., |t| t.delta_secs()) } else { 0. };
+    *waited = if room || !late.is_empty() { *waited + time.as_ref().map_or(0., |t| t.delta_secs()) } else { 0. };
     let hold = !late.is_empty() || room && *waited < FIELD_HOLD_MAX;
     if hold && director.player.under_its_cover() {
         held.0 += time.as_ref().map_or(0., |t| t.delta_secs());
