@@ -105,6 +105,9 @@ pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Place
     [crate::ss_anne_scene::wake_effect(ship, turn, sea)].map(|mut p| {
         p.at = [ship[0] + (p.at[0] - ship[0]) * SHIP_SCALE, sea + (p.at[1] - sea) * SHIP_SCALE, ship[2] + (p.at[2] - ship[2]) * SHIP_SCALE];
         p.scale = [SHIP_SCALE; 3];
+        // (her own speed over the still sea, the way her bow points: what she throws stays there)
+        let speed = (boat_along(false, 1).unwrap_or_default() - boat_along(false, 2).unwrap_or_default()) * 60.;
+        p.going = [-turn.cos() * speed, 0., turn.sin() * speed];
         p
     })
 }
@@ -346,6 +349,16 @@ mod tests {
                     assert!((half.at[a] - ship[a] - (full.at[a] - ship[a]) * SHIP_SCALE).abs() < 1e-3, "{a}: {:?} {:?}", half.at, full.at);
                 }
             }
+        }
+    }
+
+    /// BUG-5e1a7c7d: her wake is left on the sea: its placement says her own speed over it, the way her bow points.
+    #[test]
+    fn the_wake_goes_at_the_boat_s_own_speed() {
+        for (east, turn) in [(false, 0f32), (true, std::f32::consts::PI)] {
+            let speed = (boat_along(east, 41).unwrap() - boat_along(east, 40).unwrap()) * 60.;
+            let going = wake([3., 0., 0.], turn, 0.)[0].going;
+            assert!((going[0] - speed).abs() < 0.01 && going[1] == 0. && going[2].abs() < 0.01, "east {east}: {going:?} against {speed}");
         }
     }
 }

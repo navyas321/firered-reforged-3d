@@ -1248,6 +1248,11 @@ pub fn on_deck(folder: &Path, zone: &str) -> bool {
     json["kind"].as_str() == Some("room") && json["arena"].as_str() == Some("btl_N_deck")
 }
 
+/// Whether the zone's file says the sky is over it: every place out of doors, and a harbour's room, which is lit as a room.
+pub fn says_sky(folder: &Path, zone: &str) -> bool {
+    kept_json(&folder.join("zones").join(format!("{zone}.json"))).is_ok_and(|json| json["sky"] == true)
+}
+
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
     let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
