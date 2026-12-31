@@ -2836,9 +2836,10 @@ pub(super) struct MipJob {
 /// While a texture's job runs its image has no pixels: nothing may `get_mut` a file texture in that time (the render world would be
 /// given an empty texture, drawn black until the chain is given back). The clamp loop below skips images with a job for that reason.
 const MIP_JOBS: usize = 2;
-/// How many textures have a mip chain waiting or being built (the place is not as it will be drawn while any does: `scenery_loaded`).
+/// How many textures have a mip chain waiting or being built, and which (the place is not as it will be drawn while one a node of
+/// its own binds does: `scenery_loaded`).
 #[derive(Resource, Default)]
-pub(super) struct MipWork(pub usize);
+pub(super) struct MipWork(pub usize, pub std::collections::HashSet<AssetId<Image>>);
 const MIP_APPLY_BYTES: usize = 8 << 20;
 
 /// The filtering a texture with its mip chain is drawn with: linear within and between levels, 8x anisotropic; the wrap is the texture's own.
@@ -3062,6 +3063,8 @@ pub(super) fn images(
     }
     if let Some(mut work) = work {
         work.0 = queued.len() + jobs.len();
+        work.1.clear();
+        work.1.extend(queued.iter().copied().chain(jobs.iter().map(|j| j.id)));
     }
     let anew = std::mem::replace(&mut *last, anew);
     if !anew.is_empty() {

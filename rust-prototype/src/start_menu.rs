@@ -478,6 +478,7 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && !team.just_closed
         && !battle.active
         && !returning
+        && !s.game.screen_held
         && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
 }
@@ -1143,6 +1144,37 @@ pub(super) fn status_word(status: u32) -> Option<&'static str> {
 /// 1240 -> "1,240".
 #[cfg(test)]
 mod tests {
+    /// Under a warp's black the start menu does not open; from the light's start it does (BUG-5e1a7c68).
+    #[test]
+    fn the_start_menu_waits_for_the_light_after_a_warp() {
+        use super::*;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut sim = super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let (p, field, team) = (Preferences::load(Default::default()), field_screen::Field::new(0), team_screen::Team::default());
+        let battle = battle_screen::Screen::new(false);
+        sim.game.screen_held = true;
+        assert!(!can_open(&p, &sim, &battle, false, &field, &session, &team), "in the black");
+        sim.game.screen_held = false;
+        assert!(can_open(&p, &sim, &battle, false, &field, &session, &team), "as the light begins");
+    }
+
     /// P04, BUG-096401d7: a field move used from the party card (opened through START) leaves every menu; the menu is handed back only when no move runs.
     #[test]
     fn a_field_move_from_the_party_card_does_not_bring_the_start_menu_back() {

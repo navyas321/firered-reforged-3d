@@ -53,7 +53,7 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
 - In a move's close view the camera no longer pushes into the Pokémon using it.
-- LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell and stays in view.
+- LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell.
 - When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
 - A big or small Pokémon fills as much of a move's close view as in Let's Go.
 - What glows in a move, like HYDRO PUMP's ball, fades out softly.
@@ -63,3 +63,5 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - After a battle, nobody starts talking until the field has lit up again.
 - After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
 - Turn the camera round in a room and the near side opens up, so walls no longer hide you.
+- While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
+- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
