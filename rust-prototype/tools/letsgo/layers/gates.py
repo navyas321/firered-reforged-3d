@@ -463,11 +463,13 @@ def lets_go(zone, puzzle, tiles, named):
     return sorted(out, key=lambda g: (g["cells"][0][1], g["cells"][0][0])), [n for n in named if (n[0], n[1]) not in tiles]
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=()):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watched=(), said=None, kept=(), hidden=None):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     `kept`: [(FireRed cell, zone cell)] of doors and stairs: a gate lies over one only if the cell is its own in FireRed.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on.
-    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on}}; a piece of the zone's on them is the gate's."""
+    `said`: {a FireRed cell of a door: its row {"cells": the zone cells it stands on}}; a piece of the zone's on them is the gate's.
+    `hidden` (walks.hidden_ways): {cell: what is true once a script shows the way}: the gate stands shut over the whole doorway till then."""
+    when = {**(when or {}), **(hidden or {})}
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
     changed = {c for c, bits in tiles.items() if c in to and any(bit in (0, 1) and bool(bit) != (c not in walked) for bit in bits)}
     ground = {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c in ".~"}
@@ -519,13 +521,14 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False, watch
                         to[n[0], n[1]] = (n[2], n[3])
         else:
             gate["make"] = made(tilesets)
-        if not row and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))):      # a beam shuts the whole way it stands in
+        if not row and gate.get("spot") not in worn and (gate.get("make") in ("shutter", "electric_beam") or "door" in str(gate.get("model"))
+                or any(c in (hidden or {}) for c in piece)):      # a beam shuts the whole way it stands in, and so does what stands before a hidden stair
             gate["cells"] = [list(c) for c in across(cells, ground)]
         if len(piece) > 1 and not row:
             posts(tiles, named, piece, to, ground, walked)
         opens = []
         for c in sorted(piece):
-            if (when or {}).get(c) and when[c] not in opens:
+            if when.get(c) and when[c] not in opens:
                 opens.append(when[c])
         if opens:
             gate["opens"] = opens

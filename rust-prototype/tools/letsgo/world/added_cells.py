@@ -79,6 +79,13 @@ BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's so
 SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
 
 
+def ground_tile(tilesets, metatile):
+    """The ground a tile table names for this tile whatever its behaviour ('greystone', 'path', 'plank', 'sand', 'rock', 'pale'), else None."""
+    tables = (('greystone', GREY_STONE), ('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK), ('pale', PALE_GROUND),
+              ('sand', MOUNTAIN_SAND))
+    return next((kind for kind, table in tables if any(metatile in table.get(t, ()) for t in tilesets or ())), None)
+
+
 def _ground(place, zone, x, z):
     """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
     at = z * zone['width'] + x
@@ -231,6 +238,29 @@ def _climbs(zone, cells):
     return FLIGHT_CLIMB, FLIGHT_STEP
 
 
+def _over_any(place, width, level, raised, named):
+    """{level: height} for the levels no flight or ledge names that are walked into from another level's cell of elevation 0 or 15: there is
+    no step there, so they lie as high as that ground. FireRed gives a walker behind a tall thing an elevation of its own for the drawing's
+    sake (Memorial Pillar's tip), which lay at 0 as a square pit (BUG-5e1a7bc1)."""
+    elevation = lambda c: place['cells'][c[1] * width + c[0]] >> 12
+    shut = lambda c: BLOCKED_SIDE.get(place['behaviors'][c[1] * width + c[0]])
+    got, moved = {}, True
+    while moved:
+        moved = False
+        for c, n in sorted(level.items()):
+            if n in named or n in got:
+                continue
+            for a in _around(c):
+                d = c[0] - a[0], c[1] - a[1]
+                other = level.get(a)
+                if other not in (None, n) and elevation(a) in (0, 15) and shut(a) != d and shut(c) != (-d[0], -d[1]):
+                    height = got.get(other, raised.get(other, 0) if other in named else None)
+                    if height is not None:
+                        got[n], moved = height, True
+                        break
+    return got
+
+
 def _walked_heights(place, zone, walked, ledges, stairs):
     """{walked cell: height in hundredths, 0 the lowest land}."""
     level = _levels(place, zone['width'], walked - set(ledges) - stairs)
@@ -244,6 +274,7 @@ def _walked_heights(place, zone, walked, ledges, stairs):
         if low is not None and high is not None and low != high:
             asked.append((low, high, LEDGE_CLIMB, LEDGE_STEP))
     raised = _raised(asked)
+    raised.update(_over_any(place, zone['width'], level, raised, {n for low, high, _, _ in asked for n in (low, high)}))
     out = {c: raised.get(n, 0) for c, n in level.items()}
     for x, z0, z1 in _flights(stairs):
         low, high = out.get((x, z1 + 1)), out.get((x, z0 - 1))

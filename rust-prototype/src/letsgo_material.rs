@@ -3129,6 +3129,10 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
+/// Behind a move's own ground there is black, never the sky: EARTHQUAKE's cracks are black in Let's Go and showed bright blue (BUG-5e1a7c13).
+pub(super) fn behind_a_move_ground(move_ground: bool, otherwise: Color) -> Color {
+    if move_ground { Color::BLACK } else { otherwise }
+}
 /// Whether the map's own black stands round the picture: a room or a cave on the field (and through a battle's opening, whose rings and smear are the
 /// field's picture: `scene_up` is only true once they have covered it), and in a battle too when the battle stands on the map's world (the far stage
 /// draws its own set).
@@ -3141,6 +3145,13 @@ mod outside_tests {
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// BUG-5e1a7c13: the sky showed through every crack of EARTHQUAKE's floor.
+    #[test]
+    fn a_move_s_own_ground_has_black_behind_it() {
+        use super::*;
+        assert_eq!((behind_a_move_ground(true, crate::FIELD_SKY), behind_a_move_ground(false, crate::FIELD_SKY)), (Color::BLACK, crate::FIELD_SKY));
     }
 
     /// BUG-b441a76a: at the throw the eye looks past the cave arena's wall, into black.
@@ -3284,10 +3295,11 @@ pub(super) fn sky(
     scenery: Res<super::models::Scenery>,
     mut clear: ResMut<ClearColor>,
     stage: Option<Res<super::battle_stage::StageState>>,
-    look: Res<super::daynight_scene::DayLook>,
+    (look, move_ground): (Res<super::daynight_scene::DayLook>, Option<Res<super::battle_stage::MoveStage>>),
     zones: Option<Res<super::zone_scene::ZoneScenes>>,
     mut seen: Local<(String, bool)>,
 ) {
+    let move_ground = move_ground.is_some_and(|m| m.0);
     // What is outside the map, decided here only, every frame: no sky in a room (RC-14, every indoor map, built or not) nor in
     // a cave (SF-10): black, and the dome is hidden.
     let cave = p.letsgo_scenery && scenery.caves.contains(s.game.map.as_str());
@@ -3306,6 +3318,7 @@ pub(super) fn sky(
         let dark = cave || open_arena_under_a_roof(indoor, !map.heights.is_empty(), up);
         let want = outside_at(black_round(indoor, up, super::battle_stage::world_battle()), dark, look.sky());
         let want = past_the_wall(up, super::battle_stage::world_battle(), stage.as_deref().and_then(|s| s.behind_the_wall()), want);
+        let want = behind_a_move_ground(move_ground, want);
         if clear.0 != want {
             clear.0 = want;
         }
@@ -3321,7 +3334,7 @@ pub(super) fn sky(
         return;
     }
     // (A battle on the world keeps the world's sky; the far stage has its own.)
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !cave && !move_ground && (!battle.active || super::battle_stage::world_battle()) && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
