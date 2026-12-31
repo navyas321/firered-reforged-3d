@@ -4501,8 +4501,14 @@ mod tests {
             assert_eq!((g.position, g.door_hidden, g.door_sounds.clone(), g.motion.is_none()), (door, true, Vec::new(), true), "{inside}: frames wait for the light");
             g.screen_held = false;
             for f in 0..=80u32 {
-                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
-                let amount = g.door_exit.as_ref().map(|x| x.exiting.door.open_amount());
+                g.tick(&w, Input { direction: (f <= 60).then_some(SOUTH), run: false, interact: false });
+                if f == 60 {
+                    // BUG-24511ded: the field is his when the step out of the doorway has ended; the door closes behind him.
+                    let mut next = g.clone();
+                    next.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                    assert!(next.motion.is_some(), "{inside}: his input moves him on frame 61");
+                }
+                let amount = g.door_exit.as_ref().or(g.door_closing.as_ref()).map(|x| x.exiting.door.open_amount());
                 // He is shown at 45 and the 14th count after it, frame 59, makes the closing door task, which runs in that frame: after frame f it has run
                 // f - 58 frames (five to a step, Door::step), twenty in all, so it is shut after frame 78.
                 let open_until_59 = |f: u32| if f < 59 { 1.0 } else { (3 - ((f - 58) / 5).min(3)) as f32 / 3.0 };
@@ -4516,7 +4522,7 @@ mod tests {
                     }
                     45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "{inside}: frame {f}: open, he is shown and walks"),
                     46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "{inside}: frame {f}: the step south is under way"),
-                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some(), amount), (south, true, true, Some(open_until_59(f))), "{inside}: frame {f}: out, the door closing, then shut"),
+                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_none(), amount), (south, true, true, Some(open_until_59(f))), "{inside}: frame {f}: out and free, the door closing behind him"),
                     _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "{inside}: frame {f}: the field is his"),
                 }
                 if f != 25 {
