@@ -2832,8 +2832,8 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
             zone.setdefault('mouth_darks', []).append(round(at_z + size * far, 4))      # how far in the eye sees: our dark's back
             zone.setdefault('mouth_bodies', []).append([round(at_x + size * covers[0], 4), round(at_x + size * covers[2], 4), round(at_z + size * covers[1], 4),
                                                         round(at_z + size * arch, 4), size, x, z])      # the rock rises round it (made_ground)
-            dark = pieces.doorway(black=True)
-            if dark:      # inside it Let's Go's dark from the arch in, black: floor, walls and roof, where lawn and the rock's foot showed
+            dark = pieces.doorway(dim=MOUTH_LIT)
+            if dark:      # inside it Let's Go's dark from the arch in, at a cave mouth's shade: floor, walls and roof, where lawn and the rock's foot showed
                 rows.append(dict(model=dark[0], at=[round(x + 0.5 + middle * size + east, 4), round(height + (dark[2] * high / DARK_TALL + 0.02) * size, 4), round(z + 0.5 + south + (far + near) / 2 * size, 4)],
                                  turn=0, scale=[round(wide * size, 4), round(high / DARK_TALL * size, 4), round((near - far) / DARK_DEEP * size, 4)], way=door['id']))
                 files |= {dark[0], *dark[1]}
@@ -5961,7 +5961,7 @@ def mound_door(zone, door, pieces, posts=True):
     x, z = door['cells'][0]
     height = zone['heights'][z][x] / UNITS if zone.get('heights') else 0.0
     rows, files, posted = [], set(), set()
-    dark = pieces.doorway(black=True)
+    dark = pieces.doorway(dim=MOUTH_LIT)
     if dark:
         rows.append(dict(model=dark[0], at=[x + 0.5, round(height + dark[2] * SLAB_TALL / DARK_TALL + 0.02, 4), z - 0.5], turn=0,
                          scale=[1.0, round(SLAB_TALL / DARK_TALL, 4), round(1 / DARK_DEEP, 4)], way=door['id']))
