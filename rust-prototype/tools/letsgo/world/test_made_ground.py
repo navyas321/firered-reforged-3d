@@ -1100,7 +1100,8 @@ def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
         for side in turn:
             for line in side:
                 ends = [_u_at(points, *line[0]), _u_at(points, *line[-1])]
-                assert len(ends[0]) == 1 and len(ends[1]) == 1, (line, ends)
+                # (rule U, D-2317: where a round meets itself the line reads two places a whole count of pictures apart, one picture)
+                assert all(len({round(u % 1, 3) % 1 for u in end}) == 1 for end in ends), (line, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
@@ -1165,7 +1166,9 @@ def test_a_cave_s_rim_is_laid_where_z_is_past_x():
     crest = [c for c in corners if abs(c[9] - 1.0) < 1e-6]
     assert [c for c in crest if abs(c[0] / made_ground.UNITS - 1) < 1e-3 and abs(c[2] / made_ground.UNITS - 8.5) < 1e-3]
     assert all(c[10] > -0.04 for c in crest)
-    assert all(abs(c[8] - (c[0] - c[2]) / made_ground.UNITS * 0.5) < 2 for c in corners)
+    # (rule U, D-2317: the place is the wall's own length walked, no longer x less z; this wall looks south, so it grows eastward)
+    straight = [c for c in crest if abs(c[2] / made_ground.UNITS - 8.5) < 1e-3 and -1e-3 < c[0] / made_ground.UNITS < 2.001]
+    assert len(straight) > 2 and all(abs((c[8] - straight[0][8]) - (c[0] - straight[0][0]) / made_ground.UNITS * 0.5) < 1e-4 for c in straight)
 
 
 def test_a_cave_s_band_wears_its_row_s_material():
