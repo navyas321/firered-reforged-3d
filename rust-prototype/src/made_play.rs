@@ -702,6 +702,11 @@ const WARM_MODEL_PICTURES: u32 = 90;
 /// A warmed model's pipelines are asked in its first picture and seen as building from the next.
 const WARM_PICTURES_TO_JUDGE: u32 = 4;
 
+/// The file at `path` was asked for and could not be read: that marks the file's own load failed, not its scene's.
+fn unreadable(server: &AssetServer, path: &str) -> bool {
+    server.get_path_ids(path.to_string()).into_iter().any(|id| server.load_state(id).is_failed())
+}
+
 /// Whether a look waits for the model `file`: one that is held and neither in hand nor failed. A file nobody holds is never
 /// warmed, so a wait for it would never end.
 fn still_coming(held: &HeldModels, file: &str, failed: bool) -> bool {
@@ -714,7 +719,7 @@ pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mu
     let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
         made.files_drawn().1.iter().any(|file| {
             let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
-            still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()))
+            still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()) || unreadable(&server, &format!("letsgo_effects/{file}")))
         })
     });
     if director.player.parts_coming != coming {
@@ -1160,6 +1165,24 @@ mod moves_stage_tests {
 
     /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
     /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn a_file_that_cannot_be_read_is_known_by_its_own_load() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        let server = app.world().resource::<AssetServer>().clone();
+        assert!(!unreadable(&server, "not-there.glb"), "nobody asked");
+        let _scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset("not-there.glb"));
+        for _ in 0..2000 {
+            app.update();
+            if unreadable(&server, "not-there.glb") {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("never known");
+    }
+
     #[test]
     fn a_file_nobody_holds_holds_no_look() {
         let mut held = HeldModels::default();
