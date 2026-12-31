@@ -26,3 +26,26 @@ fn the_frame_a_border_comes_near_reads_none_of_the_next_views_files() {
     });
     assert!(held, "Route 1 lies two cells north and its model is never asked");
 }
+
+/// BUG-24511ded: the head of a door's or a gate's file (its motions) was read on the frame RED crossed: those pieces are not made ahead,
+/// and nothing read their heads on the way.
+#[test]
+fn a_moving_piece_s_head_is_read_on_the_way_and_not_on_the_crossing_s_frame() {
+    let dir = firered_native_prototype::TestPath::new(format!("zone-heads-{}", firered_native_prototype::test_run_id()));
+    for sub in ["models", "pieces"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    let json = br#"{"animations": [{"name": "start"}]}"#;
+    let mut glb = b"glTF".to_vec();
+    for word in [2, 20 + json.len() as u32, json.len() as u32, 0x4E4F534A] {
+        glb.extend(word.to_le_bytes());
+    }
+    glb.extend(json);
+    let door = dir.join("pieces/gate.glb");
+    std::fs::write(&door, glb).unwrap();
+    std::fs::write(dir.join("models/next.json"), r#"{"pieces": [{"model": "pieces/gate.glb", "at": [1, 0, 1]}]}"#).unwrap();
+    let gate = Vec3::from(firered_native_prototype::world_zone::placed([1., 0., 1.]));
+    let made = can_wait(&dir, "next", Default::default(), &[gate]);
+    assert!(made.is_empty(), "the gate's piece is the crossing's own");
+    assert!(firered_native_prototype::world_zone::head_kept(&door), "its head is read on the way");
+}
