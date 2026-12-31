@@ -73,6 +73,9 @@ pub struct Step {
     /// Set in play, on a child emitter's set: the frame its parent's particle bore it, from which its own movement keys count.
     #[serde(skip)]
     born_by: Option<f32>,
+    /// Set in play: what the chances of this set's particles are mixed with at this use (`Stood::thrown_for`).
+    #[serde(skip)]
+    toss: u32,
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
@@ -1057,6 +1060,8 @@ pub struct Stood {
     gone: HashMap<(usize, u32), Vec<(f32, Anchor)>>,
     /// The user's and the target's drawn height over the height Let's Go's battle draws them at (BUG-5e1a7ba6); none said: 1.
     beside: Option<[f32; 2]>,
+    /// What this use's chances are mixed with (`thrown_for`).
+    toss: u32,
 }
 
 impl Stood {
@@ -1067,7 +1072,9 @@ impl Stood {
 
     /// The throw of the use in hand: every chance its particles take is new at another use and the same through one (D-2327).
     /// None said (tests, a standing scene): the one throw.
-    pub fn thrown_for(&mut self, _serial: u32, _turn: u32) {}
+    pub fn thrown_for(&mut self, serial: u32, turn: u32) {
+        self.toss = serial.wrapping_mul(0x0100_0193).wrapping_add(turn).wrapping_mul(0x9E37_79B9);
+    }
 
     pub fn grow(&mut self, grown: [f32; 2]) {
         self.beside = Some(grown);
@@ -2921,7 +2928,7 @@ impl Made {
         let mut out = Vec::new();
         for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], toss: stood.toss, ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -3407,7 +3414,7 @@ impl Made {
         let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
         first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
         for (index, born) in first {
-            let gr = |d: u32| roll(s.handle, grand.shares.unwrap_or(g.emitter as u32), index, d);
+            let gr = |d: u32| roll(s.handle ^ s.toss, grand.shares.unwrap_or(g.emitter as u32), index, d);
             let life = grand.life_at(born - (s.at - s.ahead)) * (1. - grand.life_random * gr(0));
             let (start, end) = (born + life * g.at + parent.delay, born + life);
             let until = if g.at < 1. { end } else { f32::INFINITY };
@@ -3455,7 +3462,7 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn bear(&self, frame: f32, s: &Step, n: usize, e: &Emitter, of: &BornOf, parent: &Emitter, held: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         for (index, born) in held {
-            let pr = |d: u32| roll(s.handle, parent.shares.unwrap_or(of.emitter as u32), index, d);
+            let pr = |d: u32| roll(s.handle ^ s.toss, parent.shares.unwrap_or(of.emitter as u32), index, d);
             let life = parent.life_at(born - (s.at - s.ahead)) * (1. - parent.life_random * pr(0));
             let hit = self.lands(s, parent, &pr, born, frame, life);
             if of.hit && hit.is_none() {
@@ -3527,7 +3534,7 @@ impl Made {
         // Over the guard's count the emitter is thinned over all its ages: cut at the count, the oldest alone were kept, and no
         // particle was seen young.
         let since = |f: f32| f - (s.at - s.ahead);
-        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle, e.shares.unwrap_or(n as u32), *index, 0)) * e.stays()).count();
+        let living = fired.iter().filter(|(index, born)| e.endless || frame - born < e.life_at(since(*born)) * (1. - e.life_random * roll(s.handle ^ s.toss, e.shares.unwrap_or(n as u32), *index, 0)) * e.stays()).count();
         // The emitter's own colours and alphas, as they are now: every living particle takes them.
         let own_colour: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour, since(frame), i + 1, 1.));
         let own_colour_2: [f32; 3] = std::array::from_fn(|i| at_keys(&e.own_colour_2, since(frame), i + 1, 1.));
@@ -3548,9 +3555,9 @@ impl Made {
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
-                _ if d == 2 && e.parts > 0 => part_turn(e, s.handle, turner, index),
+                _ if d == 2 && e.parts > 0 => part_turn(e, s.handle ^ s.toss, turner, index),
                 _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
-                _ => roll(s.handle, turner(d), index, d),
+                _ => roll(s.handle ^ s.toss, turner(d), index, d),
             };
             let life = e.life_at(since(born)) * (1. - e.life_random * r(0));
             let age = frame - born;

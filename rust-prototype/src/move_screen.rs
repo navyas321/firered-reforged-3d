@@ -418,8 +418,8 @@ const VEIL_FIRST: f32 = -100.;
 const VEIL_LAST: f32 = 100.;
 
 /// The bias of a tint's sheet by its kind.
-fn veil_bias(_on_backdrop: bool) -> f32 {
-    VEIL_FIRST
+fn veil_bias(on_backdrop: bool) -> f32 {
+    if on_backdrop { VEIL_FIRST } else { VEIL_LAST }
 }
 
 /// The two meshes of a darkening, one colour: the quad in front of the view (or behind it, where no ground shows) and the one laid
@@ -450,6 +450,10 @@ fn stand_veils(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Asse
 #[derive(Component)]
 pub(super) struct WarmVeil;
 
+/// `WarmVeil`'s second sheet, at the whole view's bias: the bias is part of a sheet's pipeline.
+#[derive(Component)]
+pub(super) struct WarmLastVeil;
+
 fn stand_warm(c: &mut Commands, battle: bool, standing: Option<(Entity, &mut Visibility)>, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let want = if battle { Visibility::Visible } else { Visibility::Hidden };
     match standing {
@@ -469,7 +473,19 @@ fn stand_warm(c: &mut Commands, battle: bool, standing: Option<(Entity, &mut Vis
 }
 
 /// `stand_warm` as the game runs it.
-pub(super) fn keep_warm(mut c: Commands, screen: Res<battle_screen::Screen>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>) {
+pub(super) fn keep_warm(mut c: Commands, screen: Res<battle_screen::Screen>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut warm: Query<(Entity, &mut Visibility), With<WarmVeil>>, mut last: Query<&mut Visibility, (With<WarmLastVeil>, Without<WarmVeil>)>) {
+    let want = if screen.active { Visibility::Visible } else { Visibility::Hidden };
+    match last.iter_mut().next() {
+        Some(mut shown) => {
+            shown.set_if_neq(want);
+        }
+        None if screen.active => {
+            let mesh = meshes.add(veil_mesh(draped(&Transform::default(), &|_, _| 0.)));
+            let material = materials.add(StandardMaterial { depth_bias: VEIL_LAST, ..sheet() });
+            c.spawn((veil(WarmLastVeil), bevy::camera::visibility::NoFrustumCulling, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), want));
+        }
+        None => {}
+    }
     let mut standing = warm.iter_mut().next();
     stand_warm(&mut c, screen.active, standing.as_mut().map(|(e, v)| (*e, &mut **v)), &mut meshes, &mut materials);
 }
@@ -589,6 +605,7 @@ pub(super) fn update(
                             write_veil(&mut meshes, &mesh.0, if falls { fall_mesh(size, half_view) } else { Rectangle::new(1., 1.).into() });
                         }
                         if let Some(mat) = materials.get_mut(&m.0) {
+                            mat.depth_bias = veil_bias(on_backdrop);
                             let strength = if falls { (w[3] * FALL_TOP).min(1.) } else { w[3] };
                             mat.base_color = Color::srgba(w[0], w[1], w[2], strength);
                         }
