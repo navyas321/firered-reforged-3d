@@ -304,7 +304,7 @@ fn eye_over(shaken: Vec3, sheet: Option<f32>, near: f32) -> Vec3 {
 fn shaken_over_a_sheet(mesh_y: Option<f32>, solid: bool, frame: f32) -> (Vec3, Vec3, f32, f32) {
     let sheet = mesh_y.map_or(String::new(), |y| format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"pos":[0,{y},0],"rate":100}},{{"at":0,"to":40,"do":"particle","handle":1,"file":"w","draw_type":1}},"#));
     let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":40,"steps":[{sheet}{{"at":0,"to":22,"do":"camera_shake","srate":0,"erate":30,"dec":3,"axis":1}}]}},
-        "files":{{"w":[{{"count":1,"life":100,"size":[1,1,1],"draw":"own","solid":{solid},"mesh":{{"pos":[[-1000,0,-1000],[1000,0,-1000],[1000,0,1000],[-1000,0,1000]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}},"picture":{{"file":"mist.png","across":1,"down":1,"frames":1}}}}]}}}}"#);
+        "files":{{"w":[{{"count":1,"life":100,"size":[1,1,1],"draw":"own","blend":"over","solid":{solid},"mesh":{{"pos":[[-1000,0,-1000],[1000,0,-1000],[1000,0,1000],[-1000,0,1000]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}},"picture":{{"file":"mist.png","across":1,"down":1,"frames":1}}}}]}}}}"#);
     let m = made_move::Made::parse(&text).expect("the made-up move reads");
     let (eye, look, near) = (Vec3::new(2., 0.6, 8.), Vec3::new(0.5, 0.35, 0.), super::battle_stage::BATTLE_NEAR);
     let shake = Vec3::Y * m.shake(frame);
