@@ -8564,3 +8564,45 @@ def test_a_worn_patch_is_one_ragged_mark_two_cells_wide_with_a_soft_edge_and_no_
     zone = dict(zone='tanoby_key', kind='cave', cells=['.....'] * 4, worn_patches=[[1, 1]])
     rows, _, _ = make_zone.mounds(zone, 'none', Pieces(), print)
     assert [(r['model'], r['at']) for r in rows] == [('worn_patch', [2.5, 0.0, 2.25])]
+
+
+def test_a_pale_cave_s_band_is_fire_red_s_darker_band_in_the_first_dress(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: Ruby Path B4F's floor is pale with one darker band; the band wore the kind's own dark floor."""
+    zone = real_cave(['.....'] * 3, ['     '] * 3, ['eeeee', 'eccce', 'eeeee'], {'e': 'pale', 'c': 'cave'})
+    drawn = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(), band=None: drawn.append((dict(wear), donor)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    wear = {role: role for role in ('cave', 'pale', 'apart_pale', 'apart_pale_floor', 'wall', 'lid')}
+    make_zone.ground_of_place(str(tmp_path), zone, dict(ground=[(('floor',), wear)]))
+    [(worn, donor)] = [(w, d) for w, d in drawn if 'cave' in w]
+    assert donor['materials'][worn['cave'][0]]['name'] == 'stone_pale', worn
+    assert {w.get('pale') for w, _ in drawn} - {None} == {'apart_pale_floor'}
+    drawn.clear()      # a pale patch in a cave floor: as it was
+    patch = real_cave(['.....'] * 3, ['     '] * 3, ['ccccc', 'cceec', 'ccccc'], {'e': 'pale', 'c': 'cave'})
+    make_zone.ground_of_place(str(tmp_path), patch, dict(ground=[(('floor',), wear)]))
+    worn = {role: w for part_, _ in drawn for role, w in part_.items()}
+    assert worn['cave'] == 'cave' and worn['pale'] == 'apart_pale', worn
+
+
+def test_the_pale_floor_s_band_is_a_copy_of_the_floor_s_material_with_the_band_as_its_first_ground(tmp_path, monkeypatch):
+    """BUG-5e1a7c22: the apart pale stone fades into its material's first ground: there, the darker band, not the donor's own stone."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=5, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, x / 100, z / 100, 0.1, 0.79) for x, z in ((100, 100), (200, 100), (100, 200)))
+    maps = [('GrassTex01', 0), ('GroundTex01', 1), ('GroundTex02', 2), ('BlendTex', 3)]
+    model = dict(textures=['stone', 'sand', 'sand2', 'holes'], materials=[dict(name='greenblend01_com', shader='FieldGroundShader01', maps=maps, switches={}, values={'UV_tex02': 2}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='greenblend01_com', shader='FieldGroundShader01', switches={}, values={'UV_tex02': 2}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(('GrassTex01', 'GroundTex01', 'GroundTex02', 'BlendTex'), ('stone', 'sand', 'sand2', 'holes'))])]
+    tex = folder(tmp_path / 'tex', stone=(90, 90, 90, 255), sand=(180, 170, 130, 255), sand2=(160, 150, 120, 255), holes=(255, 255, 255, 128))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(zone='road001', origin=[0, 0], source=dict(pack='made/up'))))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    entry = {'from': 'road001', 'floor': 'greenblend01_com', 'rock': {'from': 'road001', 'material': 'none', 'top': 1.0, 'foot': 0}}
+    roles = {role: (donor, w) for donor, wear in make_zone.ground_wear('romfs', str(tmp_path), str(tmp_path), entry, {}) for role, w in wear.items()}
+    donor, (number, _, _) = roles['apart_pale_floor']
+    said = {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}
+    assert said['GrassTex01'] == 'band_ground' and said['GroundTex01'] == said['GroundTex02'] == 'pale_ground', said
+    assert os.path.isfile(os.path.join(tex, 'band_ground.png'))
+    donor, (number, _, _) = roles['apart_pale']      # the patch's own material keeps the donor's stone under it
+    assert {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}['GrassTex01'] == 'stone'
