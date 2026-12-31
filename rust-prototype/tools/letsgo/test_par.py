@@ -157,3 +157,54 @@ def test_a_full_pc_never_stands_still_one_unit_of_this_importer_always_runs(tmp_
     assert gate.may_start(0, []), 'the first unit of this importer'
     assert not gate.may_start(1, []), 'and no second one'
 
+
+def test_the_gate_s_three_figures_come_out_as_given():
+    """BUG-5e1a7c6a: Setup's log held seconds only, so nobody could say how many places waited or how low the memory fell."""
+    import par
+    gb = 1 << 30
+    figures = par.GateFigures()
+    figures.refused(3, 10.0)
+    figures.refused(3, 11.0)
+    figures.started(3, 17.0)
+    figures.started(4, 17.0)
+    figures.refused(5, 20.0)
+    figures.started(5, 22.0)
+    for free in (8 * gb, 0, gb + gb // 2, 3 * gb):
+        figures.free(free)
+    figures.own = 2 * gb
+    assert figures.said(0) == ('; 2 units waited at the gate, longest 7 s; lowest physical memory free 1.5 GB (the gate\'s floor 0.0 GB); '
+                               'most one unit held 2.0 GB')
+    assert 'lowest physical memory free not read' in par.GateFigures().said(0)
+
+
+def test_a_unit_s_own_peak_is_not_carried_over_from_the_unit_ahead_of_it(monkeypatch):
+    """BUG-5e1a7c6a: a worker's peak counter is its life's, so a small place after a large one was said to hold the large one's memory."""
+    import par
+    gb = 1 << 30
+    reads = []
+
+    class Memory:
+        def __init__(self, pid):
+            pass
+
+        def read(self):
+            return reads[0] if len(reads) == 1 else reads.pop(0)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(par, 'ProcessMemory', Memory)
+    monkeypatch.setattr(par, 'SAMPLE_EVERY', 60)
+    reads[:] = [(gb, 4 * gb), (gb + gb // 2, 4 * gb)]      # the unit ahead held 4 GB; this one stays under it
+    assert par._measured(len, [1, 2]) == (2, 4 * gb, gb + gb // 2)
+    reads[:] = [(gb, 4 * gb), (2 * gb, 5 * gb)]      # this unit raises the counter: the new figure is its own
+    assert par._measured(len, [1]) == (1, 5 * gb, 5 * gb)
+
+
+def test_a_gated_pass_says_its_figures_in_its_timing_line(capsys):
+    """BUG-5e1a7c6a: Setup keeps a line with ' timing: ' in its log."""
+    import par
+    assert par.run_ordered(len, [[1], [2, 3], []], n=2, memory=True) == [1, 2, 0]
+    [line] = [l for l in capsys.readouterr().out.splitlines() if ' timing: ' in l]
+    assert 'units waited at the gate, longest ' in line and 'lowest physical memory free ' in line and 'most one unit held ' in line
+

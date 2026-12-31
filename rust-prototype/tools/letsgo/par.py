@@ -18,6 +18,7 @@ import multiprocessing
 import os
 import queue
 import sys
+import threading
 import time
 
 
@@ -522,9 +523,61 @@ def pool(n, initializer=None, initargs=(), pids=None, fresh=False):
                                                   initargs=(initializer, initargs, pids), **extra)
 
 
+SAMPLE_EVERY = 0.05      # seconds between the looks at a worker's memory while its unit runs
+
+
 def _measured(func, unit):
-    """func(unit) in a worker, with the most the worker process has held by its end (for MemoryGate)."""
-    return func(unit), peak_memory()
+    """func(unit) in a worker, with the most the worker process has held by its end (for MemoryGate), and the most it held WHILE this unit ran.
+    The second is the unit's own: a worker's peak counter is its whole life's and Windows has no way to set it anew. Where the counter rose during
+    the unit, the unit set the new figure and it is exact; where it did not, the unit stayed under an earlier unit's peak, and the most seen at the
+    looks taken while it ran stands (a rise and fall between two looks is missed)."""
+    memory = ProcessMemory(os.getpid())
+    try:
+        now, before = memory.read()
+        seen, done = [now], threading.Event()
+
+        def look():
+            while not done.wait(SAMPLE_EVERY):
+                seen.append(memory.read()[0])
+
+        looking = threading.Thread(target=look, daemon=True)
+        looking.start()
+        try:
+            got = func(unit)
+        finally:
+            done.set()
+            looking.join()
+        now, after = memory.read()
+        return got, after, after if after > before else max(seen + [now])
+    finally:
+        memory.close()
+
+
+class GateFigures:
+    """What a gated pass of units says of its memory (BUG-5e1a7c6a): how many units waited at the gate and the longest wait, the lowest physical
+    memory seen free beside the gate's floor, and the most one unit held by its own measure."""
+
+    def __init__(self):
+        self.since, self.waited, self.longest, self.lowest, self.own = {}, set(), 0.0, None, 0
+
+    def refused(self, unit, now):
+        """Unit `unit` was asked for at `now` seconds and the memory did not hold it."""
+        self.waited.add(unit)
+        self.since.setdefault(unit, now)
+
+    def started(self, unit, now):
+        if unit in self.since:
+            self.longest = max(self.longest, now - self.since.pop(unit))
+
+    def free(self, bytes_free):
+        """The physical memory free at a look (0: it could not be read)."""
+        if bytes_free:
+            self.lowest = bytes_free if self.lowest is None else min(self.lowest, bytes_free)
+
+    def said(self, floor):
+        low = 'not read' if self.lowest is None else _gb(self.lowest)
+        return ('; %d units waited at the gate, longest %.0f s; lowest physical memory free %s (the gate\'s floor %s); most one unit held %s'
+                % (len(self.waited), self.longest, low, _gb(floor), _gb(self.own)))
 
 
 def memory_line(peak_line, unit, peak):
@@ -683,6 +736,7 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
     gate, procs, futures, nxt, seen = MemoryGate(gate), {}, {}, 0, {}
     # D-1466: what held the pool back, for its `timing:` line: each unit's seconds from handed out to back, and the seconds a unit waited.
     began, out_at, ran, held_worker, held_memory = time.monotonic(), {}, 0.0, 0.0, 0.0
+    figures = GateFigures()
     try:
         with pool(n, initializer, initargs, pids, fresh) as ex:
             try:
@@ -703,12 +757,16 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                             started(nxt, units[nxt])
                         futures[ex.submit(_measured, func, units[nxt])] = nxt
                         out_at[nxt] = time.monotonic()
+                        figures.started(nxt, out_at[nxt])
                         seen.update(ex._processes)
                         nxt += 1
                     # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
                     waits_for = None if nxt >= len(units) else 'worker' if len(futures) >= n else 'memory'
                     since = time.monotonic()
-                    done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
+                    if waits_for == 'memory':
+                        figures.refused(nxt, since)
+                    figures.free(free_memory())
+                    done, _ = concurrent.futures.wait(futures, timeout=1.0,      # a look at the memory each second, to the last unit
                                                       return_when=concurrent.futures.FIRST_COMPLETED)
                     if waits_for == 'worker':
                         held_worker += time.monotonic() - since
@@ -717,7 +775,8 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
                     for fut in done:
                         i = futures.pop(fut)
                         ran += time.monotonic() - out_at.pop(i)
-                        results[i], peak = fut.result()
+                        results[i], peak, own = fut.result()
+                        figures.own = max(figures.own, own)
                         gate.measure(peak, unit=None if unit_key is None else unit_key(units[i]))
                         if peak_line:
                             memory_line(peak_line, units[i], peak)
@@ -736,9 +795,9 @@ def _run_gated(func, units, n, started, finished, initializer, initargs, results
     finally:
         gate.release()
         wall, share = time.monotonic() - began, gate.current_share()
-        print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s'
+        print('%s timing: %d units, %.1f at once on average, held %.0f s for a free worker, %.1f s by the memory gate; largest unit %.1f GB%s%s'
               % (name, len(units), ran / wall if wall else 0, held_worker, held_memory, max(gate.measured, gate.floor) / (1 << 30),
-                 '' if share is None else ', share %.1f GB' % (share / (1 << 30))), flush=True)
+                 '' if share is None else ', share %.1f GB' % (share / (1 << 30)), figures.said(keep_free())), flush=True)
         for m in procs.values():
             m.close()
         pids.close()
