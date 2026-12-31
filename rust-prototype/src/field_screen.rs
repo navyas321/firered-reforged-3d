@@ -2854,6 +2854,24 @@ fn battle_outcome(battle: &firered_native_prototype::battle::Battle) -> u16 {
     }
 }
 
+/// Whether the map's OnResume takes the static Pokemon out as the battle gives the screen back (`outcome`: `battle_outcome`).
+fn static_gone(outcome: u16, _map_source: &str) -> bool {
+    outcome != 2
+}
+
+/// The legendaries stay standing after a win or a flight, until their script's own fade takes them (EventScript_RemoveStaticMon,
+/// EventScript_MonFlewAway): their maps' TryRemove asks `GetBattleOutcome` for CAUGHT. Route 12's and 16's SNORLAX do not ask.
+#[test]
+fn a_static_pokemon_leaves_on_the_way_back_only_as_its_map_says() {
+    for map in ["MtEmber_Summit", "PowerPlant", "SeafoamIslands_B4F", "CeruleanCave_B1F", "NavelRock_Summit", "NavelRock_Base", "BirthIsland_Exterior"] {
+        assert!(static_gone(7, map), "{map}: caught");
+        assert!(!static_gone(1, map) && !static_gone(4, map) && !static_gone(2, map), "{map}: its script's fade takes it, or it stays");
+    }
+    for map in ["Route12", "Route16"] {
+        assert!(static_gone(1, map) && static_gone(4, map) && static_gone(7, map) && !static_gone(2, map), "{map}");
+    }
+}
+
 fn party_heal_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State) {
     let healed = std::mem::take(&mut battle.party_healed);
     for (i, p) in state.party.iter_mut().enumerate() {
