@@ -64,3 +64,20 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
 - The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
 - Sparks and dust that Let's Go throws out as a spray now leave as a spray, not along one line: PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.
+- With Brilliant Diamond's files, GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP play their own effects again.
+- A move's own model (VINE WHIP's vine and others) no longer flashes in its rest pose before it starts to move.
+- With Let's Go's files, AGILITY's thin lines stay where the Pokémon passed.
+- WATERFALL's splash that the user leaves behind is born as high as the user has risen.
+- JUMP KICK's foot is the length Let's Go draws it.
+- The bursts of FIRE PUNCH and ICE PUNCH fly out all round, no longer as an upward fan.
+- WRAP's swirls run level round the foe.
+- With Brilliant Diamond's files, FLAME WHEEL's fire is no longer striped.
+- PERISH SONG darkens both Pokémon, and its red lights are small.
+- A Pokémon using DIG sinks where it stands.
+- With Let's Go's files, TOXIC's drops come down on the foe.
+- After a Pokémon faints in tall grass, the view no longer passes through the blades as it moves over.
+- SUPERPOWER draws thin jagged bolts and keeps its user's colour, and many moves' sparks and chips flicker.
+- FIRE SPIN's bands are white-hot where they turn edge on, and no longer hang thin wires above them.
+- DIG's heap of earth is evenly round.
+- With Brilliant Diamond's files, EARTH POWER's slabs stand round evenly, lean in and stop turning.
+- With Let's Go's files, the S.S. Anne no longer leaves behind a hard white net; the water sheets at her waterline fade upward from the sea.
