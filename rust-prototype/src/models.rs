@@ -2667,6 +2667,12 @@ fn seating(pokemon: bool, sits: bool) -> Seating {
         (false, false) => Seating::Beside,
     }
 }
+/// How far a sitter is shifted from where he is drawn onto the middle of his seat. One whose layer already draws him off his cell's middle
+/// (Let's Go's own sitter's place) is on it: shifted twice, the Fan Club's man sat so far forward that his shoes came through the sofa's
+/// front rail (BUG-5e1a7c80).
+fn onto_seat(off: [f32; 2], middle: Option<(f32, f32)>) -> (f32, f32) {
+    if off != [0.; 2] { (0., 0.) } else { middle.unwrap_or((0., 0.)) }
+}
 /// A person sits while he stands: lowered onto a built seat (`seat`), or where his layer says he sits (`laid`).
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
@@ -3860,7 +3866,8 @@ pub(super) fn update(
                                     // (his back to the chair's back; a seat without one: as FireRed has him)
                                     seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
                                     // (and over its seat, not beside it in the cell)
-                                    let (east, south) = seat.and_then(|s| s.middle).unwrap_or((0., 0.));
+                                    let off = s.world.laid.as_deref().map_or([0.; 2], |l| l.off(&s.game.map, id));
+                                    let (east, south) = onto_seat(off, seat.and_then(|s| s.middle));
                                     transform.translation.x += east;
                                     transform.translation.z += south;
                                 }
@@ -5575,6 +5582,9 @@ mod seated_tests {
     #[test]
     fn a_sitter_s_hips_are_over_the_middle_of_his_seat() {
         // the made-up chair's seat runs from z 4.7 to 5.4: its middle is 0.05 north of the point
+        assert_eq!(onto_seat([0., 0.35], Some((0., 0.27))), (0., 0.), "one drawn on Let's Go's place is not shifted again");
+        assert_eq!(onto_seat([0.; 2], Some((0., 0.27))), (0., 0.27));
+        assert_eq!(onto_seat([0.; 2], None), (0., 0.));
         let (east, south) = seat_middle(&chair(), 3., 5., 0., 0.45).unwrap();
         assert!(east.abs() < 1e-5 && (south - 0.05).abs() < 1e-5, "{east} {south}");
         // a point at the cell's east side: he moves back over the seat
