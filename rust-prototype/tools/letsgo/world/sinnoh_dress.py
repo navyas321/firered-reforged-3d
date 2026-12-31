@@ -548,8 +548,29 @@ def own_ground(world, name, zone):
     import unseen
     lain = [{(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
              for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} for row in rows]
+    # walked cells only: at a round turn the ground runs on into the rock's cell (BUG-5e1a7c34)
+    walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c != '#'}
+    lain = [under & walked for under in lain]
     out = [kind for kind, cells in held.items() if cells and cells <= set().union(*(under for under in lain if under <= cells))]
     return tuple(out)
+
+
+def run_in(world, name, zone, cells):
+    """The rock's cells a ground apart's own piece runs into (the ground at a round turn): they are kept with it, or the set drew its floor there."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed or not cells:
+        return set()
+    with open(listed, encoding='utf-8') as f:
+        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR and not state(p)]
+    import unseen
+    rock = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#'}
+    out = set()
+    for row in rows:
+        under = {(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
+                 for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)}
+        if under - rock and under - rock <= set(cells):
+            out |= under & rock
+    return out
 
 
 def apart_cells(zone, floored=(), things=()):
@@ -785,6 +806,7 @@ def make(world, name, scene, log=print):
     facade, shell = None, False
     floored, things = floored_by(world, name), stood_by(world, name, zone)
     cells = apart_cells(zone, floored, things)      # one set for the floor the set lays, the piece that stays and the picture on it
+    cells |= run_in(world, name, zone, cells)
     covered = covered_cells(world, name, cells)
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)
