@@ -5,7 +5,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::camera::visibility::RenderLayers;
-use firered_native_prototype::world_zone::{Heard, appearing, drawing, gate_pieces, leaves, removable, Side, When};
+use firered_native_prototype::world_zone::{Heard, drawing, gate_pieces, leaves, removable, Side, When};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -490,7 +490,6 @@ pub(super) struct ZoneRead {
     healers: Vec<[f32; 3]>,
     heals: Vec<firered_native_prototype::world_zone::Heal>,
     taken: Vec<([f32; 3], Cell)>,
-    later: Vec<(String, [f32; 3], Vec<firered_native_prototype::world_zone::When>)>,
     sky: bool,
     barred: Vec<(String, Vec3, Vec<Cell>)>,
 }
@@ -527,16 +526,12 @@ fn read_zone(folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&s
         error!("zone {zone}: its removable things: {e}");
         Vec::new()
     });
-    let later = appearing(folder, zone, offset).unwrap_or_else(|e| {
-        error!("zone {zone}: the pieces that appear: {e}");
-        Vec::new()
-    });
     let sky = firered_native_prototype::world_zone::light(folder, zone).as_deref() == Some("default");
     let barred = gate_pieces(folder, zone, offset).unwrap_or_else(|e| {
         error!("zone {zone}: its gates: {e}");
         Vec::new()
     }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
-    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, later, sky, barred })
+    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred })
 }
 
 /// The read of a zone: the one done on the walk up, else done now.
@@ -566,7 +561,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         let from = std::time::Instant::now();
         match take_read(reads_ahead, folder, &zone, offset, m.layout_showing()) {
             None => {}
-            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, later, sky, barred }) => {
+            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred }) => {
                 // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
                 let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
@@ -583,8 +578,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
-                    let appears = later.iter().find(|(name, stand, _)| *name == p.file && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
-                        .map(|(_, _, when)| ZoneAppears(when.clone()));
+                    let appears = (!p.shown_when.is_empty()).then(|| ZoneAppears(p.shown_when.clone()));
                     // One made ahead of the border (`make_zones_ahead`) has its scene already and is dressed below as a new one.
                     let mut made = standing.get_mut(&key).and_then(Vec::pop);
                     let waited = made.is_some_and(|e| ahead.contains(&e));
@@ -1143,7 +1137,9 @@ pub(super) const AHEAD_TAG: u64 = u64::MAX;
 
 /// Which of a zone's drawn things this is, wherever the zone lies from the player's place (`Stood`).
 pub(super) fn stood_key(zone: &str, p: &firered_native_prototype::world_zone::Placed, offset: Cell) -> String {
-    format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
+    // (what a piece waits for is part of what it is, its cells aside: they move with the offset)
+    let waits: Vec<_> = p.shown_when.iter().map(|w| (&w.ice, w.flag, w.set, w.var, &w.op, w.value)).collect();
+    format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?} {waits:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale)
 }
 
 /// Which of `wanted` (key and node count, nearest first) get made in this frame: those not made yet, as many of them as stay within
@@ -1309,7 +1305,7 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
             let model = format!("models/{zone}.glb");
             let shaped = form.as_ref().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file());
             // (what else `spawn` reads of a zone, so that the crossing frame finds it parsed)
-            let _ = (removable(&folder, &zone, offset), appearing(&folder, &zone, offset), firered_native_prototype::world_zone::light(&folder, &zone));
+            let _ = (removable(&folder, &zone, offset), firered_native_prototype::world_zone::light(&folder, &zone));
             for mut p in can_wait(&folder, &zone, offset, &gates) {
                 if let Some(shaped) = shaped.as_ref().filter(|_| p.file == model) {
                     p.file = shaped.clone();
@@ -1993,6 +1989,29 @@ mod tests {
         assert_eq!(shown(&mut app), [false]);
         app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
         assert_eq!(shown(&mut app), [true]);
+    }
+
+    /// BUG-5e1a7c4d (Rocket Warehouse): a floor arrow the switch turns is two rows of one model on one cell, one for each side of
+    /// the flag. Each row goes by its own condition: exactly one shows, turned as its row says.
+    #[test]
+    fn two_rows_of_one_model_on_one_cell_each_go_by_their_own_condition() {
+        use crate::{persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "shown": [
+                {"model": "pieces/arrow.glb", "at": [3.5, 0, 4.5], "turn": 180, "shown_when": [{"flag": 1823, "set": false}]},
+                {"model": "pieces/arrow.glb", "at": [3.5, 0, 4.5], "turn": 0, "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing);
+        let turns = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility, &Transform), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, v, _)| r.0.path().is_some_and(|p| p.to_string().contains("arrow")) && **v != Visibility::Hidden)
+                .map(|(_, _, t)| (t.rotation * Vec3::Z).z.round()).collect::<Vec<_>>()
+        };
+        assert_eq!(turns(&mut app), [-1.], "ahead of the flag: the one turned about");
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        assert_eq!(turns(&mut app), [1.], "once it is set: the one that is not");
     }
 
     /// BUG-5e1a7bc1 (Mt. Ember's shut cave way): the shut ground's pieces carry the gate's cells and the open ground's the gate's flag.

@@ -8,6 +8,10 @@ use bevy::camera::primitives::Aabb;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
+/// The little dust at the rolling truck's back wheels.
+#[derive(Component)]
+pub(super) struct Dust(f32);
+
 #[derive(Component)]
 pub(super) struct DockPart {
     id: u16,
@@ -58,27 +62,26 @@ pub(super) fn update(
     session: Res<crate::persistence::Session>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut parts: Query<(Entity, &DockPart, &mut Transform)>,
-    mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), Without<DockPart>>,
+    mut parts: Query<(Entity, &DockPart, &mut Transform), Without<Dust>>,
+    mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), (Without<DockPart>, Without<Dust>)>,
     stands: Query<&GlobalTransform>,
     boxes: Query<&Aabb>,
     (zones, server): (Option<Res<crate::zone_scene::ZoneScenes>>, Res<AssetServer>),
     drawn: Drawn,
-    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
+    mut dust: Query<(Entity, &Dust, &mut Transform), (Without<DockPart>, Without<Name>, Without<Switch>)>,
+    mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>, Without<Dust>)>,
 ) {
     let table = firered_native_prototype::people_models::table();
     // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
     let mut wanted: Vec<(u16, &'static [Part], Vec3, f32)> = Vec::new();
     if field.actors.map == s.game.map && s.game.map == firered_native_prototype::mew_truck::DOCK {
-        for a in field.actors.actors.iter().filter(|a| a.present && a.visible) {
-            let shapes: &'static [Part] = match table.kind(&a.object.graphics) {
+        for (id, kind, at, facing) in firered_native_prototype::mew_truck::drawn(&field.actors) {
+            let shapes: &'static [Part] = match kind {
                 "MEW_TRUCK" => &TRUCK,
                 "MEW_SWITCH" => &STATUE,
-                "MEW_GATE" => &GATE,
-                _ => continue,
+                _ => &GATE,
             };
-            let Some((at, facing)) = field.actors.displayed(a.object.local_id) else { continue };
-            wanted.push((a.object.local_id, shapes, Vec3::new(at[0], 0.0, at[1]), (facing.0 as f32).atan2(facing.1 as f32)));
+            wanted.push((id, shapes, Vec3::new(at[0], 0.0, at[1]), (facing.0 as f32).atan2(facing.1 as f32)));
         }
     }
     // Without map scenes (a still, a fixture) the people are not loaded from the own table; the same rows stand by their conditions.
@@ -96,6 +99,26 @@ pub(super) fn update(
             let facing = match p.facing.as_str() { "south" => 0.0, "north" => std::f32::consts::PI, "east" => std::f32::consts::FRAC_PI_2, _ => -std::f32::consts::FRAC_PI_2 };
             wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
         }
+    }
+    // Dust at the wheels while it rolls: a puff by each, swelling and gone as the truck comes to rest.
+    let roll = firered_native_prototype::mew_truck::rolling(&field.actors).filter(|_| field.actors.map == s.game.map);
+    let tail = wanted.iter().find(|w| w.1 == TRUCK.as_slice()).map(|w| (w.2, Quat::from_rotation_y(w.3)));
+    match (roll, tail) {
+        (Some(t), Some((at, turn))) => {
+            let puff = (std::f32::consts::PI * t).sin();
+            let place = |side: f32| Transform::from_translation(at + turn * Vec3::new(side, 0.08 + 0.10 * puff, -0.35 - 0.20 * t)).with_scale(Vec3::splat(0.08 + 0.24 * puff));
+            if dust.is_empty() {
+                let ball = meshes.add(Sphere::new(0.5));
+                let pale = materials.add(StandardMaterial { base_color: Color::srgba(0.78, 0.73, 0.64, 0.55), alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
+                for side in [-0.45, 0.5, 1.45] {
+                    c.spawn((Dust(side), NotShadowCaster, Mesh3d(ball.clone()), MeshMaterial3d(pale.clone()), place(side)));
+                }
+            }
+            for (_, d, mut transform) in &mut dust {
+                *transform = place(d.0);
+            }
+        }
+        _ => dust.iter().for_each(|(e, _, _)| c.entity(e).despawn()),
     }
     // The statue's front and its switch look at the player, who stands behind the way its object faces.
     for w in wanted.iter_mut().filter(|w| w.1 == STATUE.as_slice()) {
