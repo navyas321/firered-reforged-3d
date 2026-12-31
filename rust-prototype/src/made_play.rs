@@ -588,6 +588,25 @@ mod moves_stage_tests {
         assert_eq!(warm.iter(app.world()).count(), 0, "taken away again");
     }
 
+    /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
+    /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn jump_kick_s_foot_is_among_the_models_warmed() {
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
+            "files":{},"models":{"ew026_foot_u.gfbmdl":"models/ew026_foot_u.glb"}}"#).expect("a made-up move");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>().init_resource::<HeldModels>().add_systems(Update, warm_models);
+        // (as `move_look::hold_look_files` fills it from the moves of those in the battle)
+        for file in made.files_drawn().1 {
+            app.world_mut().resource_mut::<HeldModels>().0.insert(file.to_string(), made.looks(file));
+        }
+        app.update();
+        app.update();
+        let mut warm = app.world_mut().query_filtered::<&MadeModel, With<WarmModel>>();
+        assert!(warm.iter(app.world()).any(|m| m.file == "models/ew026_foot_u.glb"), "the foot is warmed");
+    }
+
     #[test]
     fn a_model_before_the_lens_stands_ahead_of_the_camera() {
         let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(3., 2., 0.), Vec3::Y);
