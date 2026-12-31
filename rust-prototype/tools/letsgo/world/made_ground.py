@@ -1820,6 +1820,17 @@ def cut_wall(profile, high):
     return dict(profile, high=high, rows=[foot] + above)
 
 
+def on_its_foot(profile):
+    """A cut profile whose foot stands on its side's own line. The cut is made where the donor's row lies back from the line, and drawn
+    back by that the rock's foot stood behind the floor's edge with nothing between the two (BUG-5e1a7c44): the lean that is left is
+    counted from the cut foot, up to the crest's own."""
+    rows = profile['rows']
+    foot, full = rows[0]['back'], rows[-1]['back']
+    if abs(full - foot) < 0.05:
+        return profile
+    return dict(profile, rows=[dict(r, back=(r['back'] - foot) * full / (full - foot)) for r in rows])
+
+
 def line_at(line, y):
     """(x, z) of an upward line at the height `y`."""
     for a, b in zip(line, line[1:]):
@@ -1856,7 +1867,7 @@ def course_mesh(courses, wear):
             whole = courses_wear[role]['whole']
             n = int(high / whole['high'] + 1e-6)
             rest = high - n * whole['high']
-            return ([cut_wall(whole, round(rest, 4))] if rest > 0.05 else []) + [whole] * n or [whole]
+            return ([on_its_foot(cut_wall(whole, round(rest, 4)))] if rest > 0.05 else []) + [whole] * n or [whole]
         if role.startswith('bank'):
             wall = courses_wear[role]['wall']
             return [cut_wall(wall, round(high, 4)) if EDGE < high < wall['high'] - EDGE else wall]

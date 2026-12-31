@@ -2243,3 +2243,18 @@ def test_one_flat_has_one_corner_where_a_walked_edge_meets_a_leaning_one():
     faces = made_ground.faces(zone, made_ground.rock_field(zone)[0])
     across = [q for quads in faces.values() for q in quads if all(abs(x - 1.0) < 1e-6 for x, _, _ in q) and max(y for _, y, _ in q) - min(y for _, y, _ in q) > 1]
     assert not across, across
+
+
+def test_a_cave_side_lower_than_a_course_stands_on_the_floor_s_edge():
+    """BUG-5e1a7c44: the lowest course is cut by the ground. The donor's row at the cut lies back from its foot's line, and drawn back by
+    that the rock's foot stood behind the floor's edge, with nothing between the two (ICEFALL CAVE, black slots)."""
+    rows = [dict(up=u, back=b, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u, b in ((0.0, 0.0), (0.31, 0.37), (1.0, 0.5))]
+    wear = {'course_cave': (None, {'whole': dict(high=1.0, rows=rows, material=0, rate=1.0, donor='d')}, 1.0)}
+    for rise in (0.69, 1.69):      # alone, and under a whole course
+        side = ([(9.0, 0.31, 23.0), (8.5, 0.31 + rise, 23.0)], [(9.0, 0.31, 22.0), (8.5, 0.31 + rise, 22.0)])
+        beside = ([(9.0, 0.31, 24.0), (8.5, 0.31 + rise, 24.0)], side[0])      # a wall's sides share their lines
+        mesh = made_ground.course_mesh({'course_cave': [side, beside]}, wear)
+        corners = [struct.unpack_from('<12f', mesh['data'], at) for at in range(0, len(mesh['data']), 52)]
+        points = {tuple(round(c / made_ground.UNITS, 3) for c in p[:3]) for p in corners}
+        for x, y in ((9.0, 0.31), (8.5, round(0.31 + rise, 3))):
+            assert {(x, y, 22.0), (x, y, 23.0)} <= points, (rise, sorted(points))
