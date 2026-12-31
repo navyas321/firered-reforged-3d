@@ -234,6 +234,8 @@ pub(super) struct StageState {
     drawn_hold: Vec<(f32, f32)>,
     /// The place the camera chose in place of a view a body spoils.
     kept: Held,
+    /// The view a move told from home is seen from, chosen at its look's first picture (`told_view`).
+    told: Option<(u32, (Vec3, Vec3))>,
     /// The bodies drawn this frame, in the world, each with the battler it is: what a move's own shot is asked about.
     pub(super) bodies: Vec<(Option<usize>, Stand)>,
     /// The arena's faces, for a view that takes the place of a move's own.
@@ -1679,6 +1681,19 @@ pub(super) fn kept_held(held: &mut Held, dt: f32, eye: Vec3, look: Vec3, drawn: 
     }
 }
 
+/// One view for one move's look, from its first picture to its last: chosen at the first and held. Asked anew each picture of a
+/// body that turns, the choice went to and fro (BUG-5e1a7c54: RAPID SPIN, six jumps in 22 pictures).
+fn told_view(held: &mut Option<(u32, (Vec3, Vec3))>, serial: Option<u32>, choose: impl FnOnce() -> (Vec3, Vec3)) -> (Vec3, Vec3) {
+    match (serial, *held) {
+        (Some(now), Some((was, view))) if was == now => view,
+        _ => {
+            let view = choose();
+            *held = serial.map(|serial| (serial, view));
+            view
+        }
+    }
+}
+
 /// `kept_out` for a view as it stands: what it shows whole now is what the moved one must show, else the subject nearest the point
 /// looked at.
 fn to_keep(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
@@ -2745,7 +2760,8 @@ pub(super) fn camera(
             }
         }
         let keep = to_keep(eye, look, &mons);
-        let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
+        let serial = director.player.look.as_ref().map(|l| l.serial);
+        let (eye, look) = if state.outdoor.is_some() { (eye, look) } else { told_view(&mut state.told, serial, || kept_out(eye, look, &drawn, &keep, kept_cards.as_ref())) };
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: BATTLE_NEAR, far: 600., ..default() });
         return;
@@ -4694,6 +4710,24 @@ mod tests {
         assert_eq!(body_of(&bones(0.), Vec3::ZERO, None), (0.1 + SKIN, 0.8 + SKIN));
     }
 
+    /// BUG-5e1a7c54: a body that turns reaches the eye on one picture and not on the next; the move's view stays where it was put.
+    #[test]
+    fn a_move_told_from_home_keeps_one_view_while_its_body_turns() {
+        use super::{kept_out, told_view, Drawn};
+        let (eye, look, subject) = (Vec3::new(0., 1.5, 4.), Vec3::new(0., 0.8, 0.), (Vec3::ZERO, 1.6));
+        // (the user at the eye: a leg out on the odd pictures, in on the even)
+        let turning = |picture: usize| [Drawn { feet: Vec3::new(0., 0., 3.), reach: if picture % 2 == 0 { 0.4 } else { 1.2 }, top: 1.7, stands_by: false }];
+        let asked_each_time: Vec<_> = (0..4).map(|n| kept_out(eye, look, &turning(n), &[subject], None)).collect();
+        assert_ne!(asked_each_time[0], asked_each_time[1], "the body must be one that spoils on some pictures only");
+        let mut held = None;
+        let first = told_view(&mut held, Some(7), || kept_out(eye, look, &turning(1), &[subject], None));
+        for picture in 0..22 {
+            assert_eq!(told_view(&mut held, Some(7), || kept_out(eye, look, &turning(picture), &[subject], None)), first, "picture {picture}");
+        }
+        // The next look chooses its own.
+        assert_eq!(told_view(&mut held, Some(8), || kept_out(eye, look, &turning(0), &[subject], None)), (eye, look));
+    }
+
     /// Three Island's Bikers: the camera stood behind two of the onlookers, their backs across the picture.
     #[test]
     fn no_battle_view_looks_through_somebody_who_stands_by() {
@@ -5010,6 +5044,32 @@ mod tests {
         let tops = HashMap::from([(Cell(1, 0), 2.), (Cell(0, 0), 1.), (Cell(9, 0), 5.), (Cell(-4, 0), 1.2)]);
         // (9,0 is a neighbour's tree past the east edge, against the edge's floor; -4,0 is low ground of the west neighbour)
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
+    }
+
+    /// BUG-5e1a7c47: a cell with only a ceiling light over it is free to a battle's stage; a wall's is not.
+    #[test]
+    fn a_cell_under_a_ceiling_light_is_free_to_a_battle_s_stage() {
+        use firered_native_prototype::Cell;
+        let mut map = firered_native_prototype::Map::empty("gym", vec!["...".into()], Cell(0, 0));
+        map.heights = vec![0., 0., 0.];
+        let level = |x: f32, y: f32| [[[x - 0.5, y, -0.5], [x - 0.5, y, 0.5], [x + 0.5, y, 0.5]], [[x - 0.5, y, -0.5], [x + 0.5, y, 0.5], [x + 0.5, y, -0.5]]];
+        let mut faces = level(1., 0.).to_vec();
+        faces.extend(level(1., 4.6)); // the light
+        faces.extend(level(2., 0.));
+        faces.push([[1.5, 0., 0.5], [2.5, 0., 0.5], [2.5, 4.6, 0.5]]); // the wall's front
+        faces.extend(level(2., 4.6));
+        let mut tops = HashMap::from([(Cell(1, 0), 4.6), (Cell(2, 0), 4.6)]);
+        firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(2, 0)]));
+        // two made cells of the standing world with only a hung thing over the floor: Saffron Gym (32,22), Viridian Gym (13,16)
+        for (from, to) in [(52., 54.), (1.96, 3.3)] {
+            let mut faces = level(1., 0.).to_vec();
+            faces.extend(level(1., from));
+            faces.extend(level(1., to));
+            let mut tops = HashMap::from([(Cell(1, 0), to)]);
+            firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+            assert!(tall_cells(&map, &tops).is_empty(), "hung from {from} to {to}");
+        }
     }
 
     /// A battle out of doors, wild or a trainer's (the place alone is asked), takes the arena with nothing set; the switch stands it on

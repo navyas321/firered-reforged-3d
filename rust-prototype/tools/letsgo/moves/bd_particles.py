@@ -288,6 +288,14 @@ def scale_said(scale):
     return (1.0, 1.0) if scale['x'] == 0 and scale['y'] == 0 else (scale['x'], scale['y'])
 
 
+def part_picture(image, sx, sy, across, down, turn, wrap):
+    """`component_picture`, a picture its texture clamps holding its edge above 1 first (as `laid_apart`'s further ones do): a
+    repeat cut its second cloud straight across RAPID SPIN's band (BUG-5e1a7bea). Unturned single pictures only."""
+    if across * down == 1 and not round(turn / (math.pi / 2)) % 4:
+        image, sx, sy = held_at_edge(image, sx, sy, wrap)
+    return component_picture(image, sx, sy, across, down, turn)
+
+
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
     modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
@@ -1722,6 +1730,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     furthers = {}    # and a second one so held
     worn = {}                                           # a game object's first material: its numbers and its picture's name
     dissolves = {}                                      # a dissolving part's further pictures (`dissolve_pictures`)
+    wraps = {}                                          # a first picture's texture wraps (across, down), by its name
     flow_only = set()                                   # game objects left out: nothing of ours can colour them
     apart_laid = {}                                     # a joined picture whose further ones are steered each by itself
     from . import lg_particles                          # (it imports this module)
@@ -1783,6 +1792,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             suffix, image = picture_of(picture_held(held), floats)
             scale, offset, wrap = placing(bound, held)
             moved = scale != (1, 1) or offset != (0, 0)
+            own_wrap = wrap
             if moved:
                 image = placed(image, scale, offset, wrap)
                 suffix += '-st%g,%g,%g,%g,%d%d' % (*scale, *offset, *wrap)
@@ -1809,6 +1819,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                         apart_laid[t['m_GameObject']['m_PathID']] = image, layers, own
                 image = combined(image, layers)
             picture = held.m_Name + suffix + more
+            wraps[picture] = own_wrap
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
         elif images is not None and not bound and combiner_of(floats) == 'dissolve_tex01_col_multi' and 'dissolve' in lg_particles.ON:
@@ -1861,7 +1872,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
                         worn_as += ',own'
                         images.setdefault(worn_as, laid_apart(*own, sx, sy, across, down, turn))
                     else:
-                        images.setdefault(worn_as, component_picture(images[picture], sx, sy, across, down, turn))
+                        images.setdefault(worn_as, part_picture(images[picture], sx, sy, across, down, turn, wraps.get(picture, (0, 0))))
                     picture = worn_as
             else:
                 made['unapplied'] = True

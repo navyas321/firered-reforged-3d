@@ -1,4 +1,5 @@
 """The particle reader's trails."""
+import math
 import os
 import pytest
 import struct
@@ -157,6 +158,50 @@ def test_a_square_or_wide_card_that_flies_is_drawn_long_along_its_flight_too():
     still = along_its_flight(1, size=(10.0, 10.0), push=0.0)
     assert 'draw' not in still and 'stretch' not in still
     assert 'draw' not in along_its_flight(0, size=(10.0, 10.0))
+
+
+def _players(tilt, v):
+    """`v` turned as the player turns it: about z, then x, then y."""
+    a, b, c = tilt
+    x, y, z = v
+    x, y = x * math.cos(c) - y * math.sin(c), x * math.sin(c) + y * math.cos(c)
+    y, z = y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)
+    x, z = x * math.cos(b) + z * math.sin(b), z * math.cos(b) - x * math.sin(b)
+    return [x, y, z]
+
+
+def _emitter_turned(x, y, z):
+    block = bytearray(0x900)
+    struct.pack_into('<3f', block, lg_particles.TURN, x, y, z)
+    return lg_particles.turned({'direction': [0.0, 1.0, 0.0]}, bytes(block))
+
+
+def test_an_emitter_turned_about_x_and_then_z_is_written_in_the_players_order():
+    """The stat fall's ring (BUG-5e1a7ba6): a quarter back about x, then half round about z, runs its line down."""
+    e = _emitter_turned(-1.5708, 0.0, 3.1416)
+    assert e['tilt'] == [1.5708, 3.1416, 0.0]
+    assert _players(e['tilt'], [0, 0, 1]) == pytest.approx([0, -1, 0], abs=1e-4)
+    assert e['direction'] == [0.0, 0.0, -1.0]
+    # SCRATCH's hit: the slash leans in the picture's plane and the shock lies square across it.
+    shock = _emitter_turned(1.5708, 1.5708, 0.5236)
+    assert _players(shock['tilt'], [0, 1, 0]) == pytest.approx([0.866, 0.5, 0], abs=1e-3)
+    slash = _emitter_turned(1.5708, 0.0, 0.5236)
+    assert _players(slash['tilt'], [0, 0, 1]) == pytest.approx([0.5, -0.866, 0], abs=1e-3)
+
+
+def test_an_emitter_turned_about_one_axis_keeps_its_row():
+    for turn in ((-1.5708, 0.0, 0.0), (0.0, 3.1416, 0.0), (0.3, 0.2, 0.0)):
+        assert _emitter_turned(*turn)['tilt'] == pytest.approx(list(turn), abs=1e-6)
+
+
+def test_the_stat_falls_rings_are_born_from_their_emitter_down():
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('the Let\'s Go files are not named (FIRERED_LETSGO_ROMFS)')
+    for folder, name, up in (('es009', 'es009_down.ptcl', -1.0), ('es008', 'es008_up.ptcl', 1.0)):
+        path = os.path.join(romfs, 'bin', 'battle', 'waza', 'particle', folder, name)
+        ring = next(e for e in lg_particles.read(open(path, 'rb').read()) if e['name'] == 'ring')
+        assert _players(ring['tilt'], [0, 0, 1]) == pytest.approx([0, up, 0], abs=1e-4)
 
 
 def test_swords_dances_dust_lengthens_by_its_speed():

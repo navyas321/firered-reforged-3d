@@ -623,3 +623,14 @@ def test_earth_powers_slabs_stand_evenly_and_stop_turning(tmp_path):
     rows = {e['name']: e for emitters in held['files'].values() for e in emitters}
     assert (rows['gloundpillar']['parts'], rows['gloundpillar_Copy1']['parts']) == (8, 16)
     assert rows['gloundpillar']['spin_across_keys'][0][-1] == [0.25, 0.0]
+
+
+def test_a_clamped_part_picture_holds_its_edge_and_is_not_repeated():
+    from PIL import Image
+    from moves import bd_particles
+    picture = Image.new('RGBA', (4, 1), (255, 255, 255, 255))
+    picture.putpixel((3, 0), (255, 255, 255, 0))
+    clamped = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (1, 0))
+    assert [clamped.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 0, 0]
+    repeated = bd_particles.part_picture(picture, 1.5, 1.0, 1, 1, 0.0, (0, 0))
+    assert [repeated.getpixel((x, 0))[3] for x in range(6)] == [255, 255, 255, 0, 255, 255]

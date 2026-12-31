@@ -475,3 +475,13 @@ def test_a_walk_reached_over_any_cells_alone_takes_the_ground_it_is_walked_from(
     got = added_cells.table(fm, zone(['...', '...', '...', 'vvv', '...']))
     assert got['heights'][0][0] > got['heights'][4][0]      # the ledge holds: the north stands over the south
     assert got['heights'][1] == [got['heights'][0][0]] * 3      # the pillar's tip is no pit
+
+
+def test_a_line_of_corner_tiles_is_written_as_a_slanting_wall():
+    """BUG-5e1a7bc1: two cut corner tiles on one diagonal (a second tileset's beside the first's) are one slanting line; a single one is
+    a mass's corner and stays square."""
+    tiles = ['......', '..XX.X', '.XX.X.', '......']
+    fm = place(['......'] * 4, {}, {(1, 2): 0x68, (2, 1): 0x68, (5, 1): 0x6A, (3, 3): 0x68, (4, 2): 0x35E, (2, 2): 0x71})
+    rows = ['......', '..#..#', '.##.#.', '...#..']
+    got = added_cells.applied(fm, dict(zone(rows), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in rows]))
+    assert sorted(got['cuts']) == [[1, 2, 1], [2, 1, 1], [3, 3, 1], [4, 2, 1]], got.get('cuts')

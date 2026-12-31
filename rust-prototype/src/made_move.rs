@@ -1017,6 +1017,8 @@ pub struct Model {
     /// The move's own light on it: the ways the main and the second light travel in the world (all nothing: that one is off).
     /// `None`: the scene's light, as on every model.
     pub light: Option<[[f32; 3]; 2]>,
+    /// Its place is the lens's own, as a screen particle's is (x right, y up, z ahead of the camera).
+    pub lens: bool,
 }
 
 /// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
@@ -1035,9 +1037,20 @@ pub struct Stood {
     /// Where the points of followed sets stood, frame by frame: a part born of such a set that its emitter does not carry stays
     /// where the point was at its birth.
     gone: HashMap<(usize, u32), Vec<(f32, Anchor)>>,
+    /// The user's and the target's drawn height over the height Let's Go's battle draws them at (BUG-5e1a7ba6); none said: 1.
+    beside: Option<[f32; 2]>,
 }
 
 impl Stood {
+    pub fn beside(mut self, grown: [f32; 2]) -> Stood {
+        self.beside = Some(grown);
+        self
+    }
+
+    pub fn grow(&mut self, grown: [f32; 2]) {
+        self.beside = Some(grown);
+    }
+
     /// Holds every place record reached by `frame` that is not held yet. `look`: the move's look and its turn; a new one starts afresh.
     pub fn take(&mut self, look: (u32, u8), made: &Made, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) {
         if self.look != Some(look) {
@@ -1084,6 +1097,11 @@ pub const SIZE: u32 = 0x200;
 /// Asked with `SIZE`: the Pokemon's battle size where the catalog holds one (`Catalog::battle_size`), for what a move sizes by the
 /// body; the camera takes the drawn height.
 pub const BATTLE: u32 = 0x400;
+
+/// The points on the ground under a Pokemon (`made_play::on_ground`).
+fn on_ground_node(node: u32) -> bool {
+    node == 0 || node == 16
+}
 
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
@@ -1203,6 +1221,9 @@ pub struct Camera {
     /// The Pokemon the view before and the view now look at (`camera_look_at`); a new view looks where it says.
     pub aim_from: Option<usize>,
     pub aim_to: Option<usize>,
+    /// The metres the user stood up to when the view before and the view now were placed (`hop`): a view placed by its ground point
+    /// is that much higher.
+    pub lift: [f32; 2],
 }
 
 impl Camera {
@@ -1940,18 +1961,18 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2] };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A pan or an orbit turns whatever view stands, and holds until the next camera step.
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2] };
                 continue;
             }
             if s.what == "camera_look_at" {
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)) };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2] };
                 continue;
             }
             let to = match s.what.as_str() {
@@ -1971,9 +1992,23 @@ impl Made {
                 },
                 _ => continue,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None };
+            let high = match to {
+                Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
+                _ => 0.,
+            };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high] };
         }
         now
+    }
+
+    /// The metres the user stands raised at `frame` by a `move_to` of its own height (never under the ground: a body that sinks takes
+    /// no view with it). In a move that floats the user a view is counted from the ground, as told, unless it aims `under` its point:
+    /// from the ground that looks into the floor, so it is told from the raised body (a reading: WITHDRAW, BUG-5e1a7c58).
+    fn hop(&self, frame: f32, under: bool) -> f32 {
+        if !under && self.steps.iter().any(|s| s.what == "float" && s.who == 0) {
+            return 0.;
+        }
+        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[0][1].max(0.)
     }
 
     /// The screen's feedback at `frame`; None while it is off (or the move has none). A setting glides from what stood before it
@@ -2247,8 +2282,9 @@ impl Made {
                     let dest = if s.what == "move_to" { anchor(s.toward.min(1), s.node).place(s.offset) } else { anchor(who, 0).place(s.pos) };
                     let home = anchor(who, 0).pos;
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
-                    // Along the ground, unless it is let off it.
-                    let up = if aloft[who] { (dest[1] - home[1]) * part } else { 0. };
+                    // Along the ground, unless it is let off it; a `move_to` over the ground point that says a height jumps there
+                    // (a reading of Let's Go's film of WITHDRAW, whose user jumps with no `float`).
+                    let up = if aloft[who] { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
                     let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
                     // An axis it does not go along keeps where the body has got to (another step may be moving it there).
                     let mut next = mixed(out.offset[who], to);
@@ -2447,7 +2483,11 @@ impl Made {
                     (clip, began) = (index, p.at);
                 }
             }
-            let (mut pos, mut yaw) = self.placed("model", s.handle, frame, stood, &anchor);
+            // LEECH LIFE's fangs (BUG-5e1a7c57): a model nothing places, followed by particles drawn on the screen, is on it too.
+            let lens = !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "model_place" | "model_spot" | "model_follow"))
+                && self.steps.iter().any(|p| p.what == "particle_follow_model" && p.model == s.handle as i32 && self.steps.iter().any(|q| q.what == "particle" && q.handle == p.handle && q.draw_type == 1));
+            let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+            let (mut pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
             // A shaken model goes from side to side of its place, as a shaken particle does.
             for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
                 pos = Anchor { pos, yaw }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
@@ -2484,10 +2524,11 @@ impl Made {
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
+                lens,
                 pos,
                 rot: [tip + x, yaw + y, z],
                 scale: {
-                    let size = self.sized_by("model_place", s.handle, frame, &anchor);
+                    let size = self.sized_by("model_place", s.handle, frame, stood, &anchor);
                     self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]).map(|v| v * size * fit)
                 },
                 clip,
@@ -2512,7 +2553,7 @@ impl Made {
                 Some("_place") => {
                     let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
                     yaw = beside.yaw;
-                    let size = if s.by_size != 0 { effect_size(anchor, s.who) } else { 1. };
+                    let size = self.measure(s, stood, anchor);
                     beside.place(s.pos.map(|v| v * size))
                 }
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
@@ -2643,7 +2684,7 @@ impl Made {
         let mut out = Vec::new();
         for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
-            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
+            let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -2738,9 +2779,19 @@ impl Made {
     }
 
     /// What a handle's scale is times at `frame`: the size of the body its latest place stands on, where that place says so.
-    fn sized_by(&self, place: &str, handle: u32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+    fn sized_by(&self, place: &str, handle: u32, frame: f32, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
         let latest = self.steps.iter().rev().find(|p| p.what == place && p.handle == handle && p.at <= frame);
-        latest.filter(|p| p.by_size != 0).map_or(1., |p| effect_size(anchor, p.who))
+        latest.map_or(1., |p| self.measure(p, stood, anchor))
+    }
+
+    /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
+    /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
+    fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
+        if p.by_size != 0 {
+            effect_size(anchor, p.who)
+        } else {
+            stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
+        }
     }
 
     /// Whether nothing but a follow record says where the particle handle stands.
@@ -4472,6 +4523,20 @@ mod tests {
         assert_eq!(born_number(70_003, 2), 3);
     }
 
+    /// The stat fall's ring as the maker writes it: its emitter turned over, each part born under the last.
+    #[test]
+    fn a_line_whose_emitter_is_turned_over_bears_each_part_under_the_last() {
+        let emitter = r#"{"count":2,"every":6,"duration":30,"life":60,"size":[1,1,1],"shape":"line_z","line":[100,-1],"line_parts":10,"tilt":[1.5708,3.1416,0]}"#;
+        let node = anchor(0, 2).pos[1];
+        let born = lone(emitter).sprites(31., anchor);
+        let mut down: Vec<f32> = born.iter().map(|s| node - s.pos[1]).collect();
+        down.sort_by(f32::total_cmp);
+        assert_eq!(down.len(), 10);
+        for (k, y) in down.iter().enumerate() {
+            assert!((y - k as f32 / 9.).abs() < 1e-3, "{k}: {down:?}");
+        }
+    }
+
     /// HARDEN's stars are 1.84 times as large at birth and shrink at once: the first picture of one, up to a whole step of the
     /// game's after it was born, shows it as it was born.
     #[test]
@@ -5501,6 +5566,19 @@ mod tests {
         }
     }
 
+    /// LEECH LIFE: the fangs' model has a place of no Pokemon's, and the flash that follows it is drawn on the screen.
+    #[test]
+    fn a_model_a_screen_particle_follows_is_before_the_lens() {
+        let of = |steps: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":30,"to":60,"do":"model","handle":9,"file":"tooth"}},{{"at":30,"to":30,"do":"model_move","handle":9,"pos":[0,0,10.6]}}{steps}]}},"files":{{}},"models":{{"tooth":"models/tooth.glb"}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").models(40., anchor).remove(0)
+        };
+        let followed = of(r#",{"at":57,"to":80,"do":"particle","handle":1,"file":"f","draw_type":1},{"at":57,"to":57,"do":"particle_follow_model","handle":1,"model":9,"on_pos":1,"offset":[0,0,0]}"#);
+        assert!(followed.lens);
+        assert!((0..3).all(|i| (followed.pos[i] - [0., 0., 0.106][i]).abs() < 1e-5), "{:?}", followed.pos);
+        assert!(!of("").lens, "with no screen particle on it, it stands in the world");
+    }
+
     #[test]
     fn an_effect_model_stands_where_its_steps_place_it_grows_turns_and_goes() {
         let m = Made::parse(
@@ -6116,6 +6194,45 @@ mod tests {
         assert_eq!(at(15.)[1], 0., "on the ground");
         assert!(at(45.)[1] > 0., "in the air: {:?}", at(45.));
         assert_eq!(at(55.)[1], 0.);
+    }
+
+    /// WITHDRAW's own steps (BUG-5e1a7c58): the user is floated 150 cm up and the view placed there by its ground point aims 100 cm
+    /// under that point: from the ground it looked into the floor and lost the shell. It is counted from where the body stands at the
+    /// cut and does not come down with it. A view that aims over the point (SURF's) and a body that sinks move none.
+    #[test]
+    fn a_view_that_aims_under_a_raised_user_s_point_is_counted_from_where_it_is_raised() {
+        let of = |up: f32, look: f32| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":135,"steps":[
+                    {{"at":22,"to":22,"do":"float","who":0,"on":1}},
+                    {{"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,{up},0]}},
+                    {{"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,{look},0],"by_size":1}},
+                    {{"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]}}]}},"files":{{}}}}"#
+            );
+            Made::parse(&text).expect("the made-up move reads")
+        };
+        let lift = |up: f32, look: f32, at: f32| of(up, look).camera(at).lift[1];
+        assert!((lift(150., -100., 50.) - 1.5).abs() < 0.05, "{}", lift(150., -100., 50.));
+        assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
+        assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
+        assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
+    }
+
+    /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
+    #[test]
+    fn a_move_to_that_says_a_height_jumps_there_and_the_view_goes_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[120,100,500],"look":[0,80,0],"by_size":1},
+                {"at":10,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
+                {"at":20,"to":40,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
+                {"at":21,"to":31,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,-150,0]},
+                {"at":50,"to":50,"do":"move_back","who":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!((m.stage(20., anchor).offset[0][1] - 1.5).abs() < 1e-4, "{:?}", m.stage(20., anchor).offset[0]);
+        let at = m.camera(35.);
+        assert!(at.lift[0] == 0. && (at.lift[1] - 1.5).abs() < 0.05, "{:?}", at.lift);
     }
 
     /// The radial blur is there between its switches, from the point the step names (counted from the top here); the arena hidden
@@ -7820,6 +7937,61 @@ mod by_size_tests {
             r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{steps}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}}]}}}}"#
         );
         Made::parse(&text).expect("the made-up move reads")
+    }
+
+    /// BUG-5e1a7ba6: the stat fall's set on SNORLAX, drawn 1.35 times Let's Go's, and on RATTATA, 0.93 times.
+    #[test]
+    fn a_set_hung_on_a_body_keeps_its_share_of_a_tall_body_and_of_a_small_one() {
+        let m = made(r#"{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,0.9,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":15,"pos":[0,20,0]}"#);
+        for (grown, point) in [(1.35, 0.90), (0.93, 0.19)] {
+            let body = move |_: usize, node: u32| Anchor { pos: [0., if node == 15 { point } else { 0. }, 0.], yaw: 0. };
+            let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), body).remove(0);
+            let (one, two) = (of(1.), of(grown));
+            assert!((two.size[0] / one.size[0] - grown).abs() < 1e-3, "{:?} {:?}", one.size, two.size);
+            assert!((two.pos[1] - (point + 0.2 * grown)).abs() < 1e-3, "{:?}", two.pos);
+        }
+    }
+
+    #[test]
+    fn a_set_sized_by_its_body_takes_no_second_measure() {
+        let m = made(r#"{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,0],"by_size":1}"#);
+        let body = |_: usize, n: u32| Anchor { pos: [0., if n & 0x200 != 0 { 0.81 } else { 0. }, 0.], yaw: 0. };
+        let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), body).remove(0).size[0];
+        assert!((of(1.35) - of(1.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_brilliant_diamond_set_keeps_its_own_metres() {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}]}}"#;
+        let m = Made::parse(text).expect("reads");
+        let of = |b: f32| m.sprites_stood(10., &Stood::default().beside([1., b]), anchor).remove(0).size[0];
+        assert!((of(1.35) - of(1.)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_model_hung_on_a_body_keeps_its_share_of_the_body() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"model","handle":3,"file":"m"},{"at":0,"to":0,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,60,0]}]},"files":{},"models":{"m":"models/m.glb"}}"#).expect("reads");
+        let at = |b: f32| m.models_stood(10., &Stood::default().beside([1., b]), anchor).remove(0);
+        let (one, two) = (at(1.), at(1.35));
+        assert!((two.scale[0] / one.scale[0] - 1.35).abs() < 1e-3, "{:?}", two.scale);
+        assert!((two.pos[1] - (1. + 0.6 * 1.35)).abs() < 1e-3, "{:?}", two.pos);
+    }
+
+    #[test]
+    fn the_stat_falls_cone_clears_a_wide_body_and_keeps_to_a_small_one() {
+        let dir = std::env::temp_dir().join(format!("made-fall-size-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        let fall = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,1.0,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":15,"pos":[0,20,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[80,80,80],"shape":"points","radius":[1,1,1],"points":[[0,-60,0,0,0,0]]}]}}"#;
+        std::fs::write(dir.join("letsgo_effects/made/es009.json"), fall).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let born = |grown: f32, point: f32| {
+            let body = move |_: usize, node: u32| Anchor { pos: [0., if node == 15 { point } else { 0. }, 0.], yaw: 0. };
+            made_for(&found, "STAT_DOWN_DEF").expect("the fall").sprites_stood(10., &Stood::default().beside([grown, 1.]), body).remove(0)
+        };
+        let (tall, small) = (born(1.35, 0.90), born(0.93, 0.19));
+        assert!((tall.size[0] / small.size[0] - 1.35 / 0.93).abs() < 1e-3, "{:?} {:?}", tall.size, small.size);
+        assert!((tall.pos[1] - (0.90 - 0.4 * 1.35)).abs() < 0.02 && (small.pos[1] - (0.19 - 0.4 * 0.93)).abs() < 0.02, "{} {}", tall.pos[1], small.pos[1]);
     }
 
     #[test]
