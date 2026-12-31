@@ -323,6 +323,10 @@ def emitter(name, block):
         if unit > 0:
             e['per_unit'] = round(1 / unit, 6)
             del e['count'], e['every']
+        # The least and the most of its way counted in one frame (0x828, 0x82c; no most: no bound). A reading (D-2332): it fits
+        # TAKE DOWN's hoops, WATER GUN's tail and EMBER.
+        if _f(block, 0x82c) > 0:
+            e['way'] = [round(_f(block, 0x828), 3), round(_f(block, 0x82c), 3)]
     for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
         keys = _keys(block, where, wide)
         if keys:
