@@ -3004,6 +3004,7 @@ def tree_blocks(timber):
 
 
 MOUTH = 2.0 / 1.5      # a fir beside a way's dark is this much larger: two cells wide on its two-by-two block (the others are 1.5)
+STUB = 0.125      # cells of trunk a wood's fir shows under its lowest bough, the rest of its foot under the ground (BUG-5e1a7c00)
 
 
 def way_walked(zone):
@@ -3599,8 +3600,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     behind = [(min(a for a, _ in mouth[i:i + 2]) - 1, max(a for a, _ in mouth[i:i + 2]), int(mouth[i][1])) for i in range(0, len(mouth), 3)]
     left = list(mouth)
 
-    def fir(at_x, ground, at_z, grow):
-        out.append(dict(model=dress['wall'], at=[at_x, round(ground + dress.get('wall_lift', 0) * grow, 4), at_z], turn=0,
+    def fir(at_x, ground, at_z, grow, sunk=True):      # sunk: a wood's fir stands with its boughs to the ground, as FireRed draws its tree
+        down = max(0.0, dress.get('wall_bare', 0) * dress['wall_scale'] * grow - STUB) if sunk else 0.0
+        out.append(dict(model=dress['wall'], at=[at_x, round(ground + dress.get('wall_lift', 0) * grow - down, 4), at_z], turn=0,
                         scale=[round(dress['wall_scale'] * grow, 4)] * 3, dress=True))
 
     # where FireRed draws blocks of trees beside one another or row on row the crowns meet (BUG-5e1a7c00): a block that touches another
@@ -3621,7 +3623,7 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     for group, at_x, at_z in lone:      # one tree for one picture of FireRed's, the size a block's is
         south = max(b for _, b in group)
         near = any(max(abs(a - u), abs(b - v)) <= 2 for a, b in group for u, v in dark)
-        fir(at_x, min(height(a, b) for a, b in group if b == south), at_z, MOUTH if near else 1)
+        fir(at_x, min(height(a, b) for a, b in group if b == south), at_z, MOUTH if near else 1, sunk=False)
     fulls = set()      # the cells of the blocks whose fir is the full one: their rim wears the feet (design 3)
     for x, z in blocks:      # the firs at a way's mouth fill their two cells (BUG-5e1a7bc4)
         near = any(max(abs(x + i - a), abs(z + k - b)) <= 2 for i in (0, 1) for k in range(3 if (x, z) in feet else 2) for a, b in dark)
@@ -3657,7 +3659,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
             deep = deep or around is not None and c == '#' and (x, z) not in around
             if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (x, z) not in fours and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
-                out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
+                down = max(0.0, dress.get('wall_bare', 0) * size - STUB) if (x, z) in timber else 0.0      # a wood's single tree, as its firs
+                out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0) - down, 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
                 # a room's low block wears the wall cut's skirting and top, as low as the block, a hair outside the faces one can see
                 cut = edges.get('r', {})
@@ -5326,6 +5329,8 @@ def kind_dress(romfs, world, work, kind):
         extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
         if seen:
             extra['wall_seen'] = round(wide / 2, 4)
+        if not forest:
+            extra['wall_bare'] = crown_from(tree, entry['tree']['crown'])
         if 'views' in table:      # what the camera pass reads (hides)
             extra.update(wall_profile=seen or tree_profile(tree, (mx, mz)), pitch=table['views']['open'][0])
         if forest and tree.get('whole'):      # a fir of the forest: a second, big size
@@ -6266,6 +6271,20 @@ def footprint(model):
     """The widest of a model's ground extents, in cells."""
     points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
     return max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) if points else 0.0
+
+
+def crown_from(model, crown):
+    """How far over a tree's lowest point its crown begins (the lowest corner of `crown`'s faces), in cells at scale 1."""
+    low, begins = math.inf, math.inf
+    for group in model.get('groups', ()) if isinstance(model, dict) else ():
+        mesh = model['meshes'][group['mesh']]
+        _, cols = gf2glb.decoded(mesh)
+        for poly in mesh['polys']:
+            heights = [placed(model['bones'], group['bone'], cols[0][v][:3])[1] / UNITS for v in poly['faces']]
+            low = min(low, *heights)
+            if model['materials'][poly['material']]['name'] == crown:
+                begins = min(begins, *heights)
+    return round(begins - low, 4) if begins < math.inf else 0.0
 
 
 # What stands for a gate the layers name no model for (their `make`): a Let's Go gate piece; a shutter is the hideout's or Silph's own card door.
