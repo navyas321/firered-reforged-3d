@@ -932,6 +932,15 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
     if from_home { vec![to] } else { vec![from, to] }
 }
 
+/// The stage's bodies where the move has carried them: the user's and the target's (`sides`) by the move's `offset`, the others on
+/// their spots.
+fn carried_off(bodies: &[(Option<usize>, Stand)], sides: [usize; 2], offset: [[f32; 3]; 2]) -> Vec<(Option<usize>, Stand)> {
+    bodies.iter().map(|&(battler, stand)| {
+        let by = battler.and_then(|b| sides.iter().position(|&s| s == b)).map_or(Vec3::ZERO, |who| Vec3::from(offset[who]));
+        (battler, Stand { feet: stand.feet + by, ..stand })
+    }).collect()
+}
+
 /// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
 /// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
 #[allow(clippy::too_many_arguments)]
@@ -1372,6 +1381,17 @@ mod moves_stage_tests {
         assert_eq!(take(&[between]), Taken::Turned(8.));
         let every: Vec<Stand> = battle_sight::turns().map(|d| Stand { feet: battle_sight::turned(&[view], about, d)[0].eye * Vec3::new(0.5, 0., 0.5), ..between }).collect();
         assert_eq!(take(&every), Taken::Home, "another body still refuses it");
+    }
+
+    /// BUG-5e1a7c38: WATERFALL carries its user under the foe, and GYARADOS was still counted on its battle spot: the file's shot was
+    /// refused and the eye glided home.
+    #[test]
+    fn a_body_the_move_has_carried_off_is_counted_where_it_is() {
+        let stand = |x: f32, z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
+        let (user, foe, watcher) = (stand(0., 2.5, 3.3, 1.2), stand(0., -2., 0.9, 0.4), stand(6., 6., 1.7, 0.3));
+        let bodies = [(Some(1), user), (Some(0), foe), (None, watcher)];
+        let got = carried_off(&bodies, [1, 0], [[0., -2., -4.5], [0., 5., 0.]]);
+        assert_eq!(got.iter().map(|(n, s)| (*n, s.feet)).collect::<Vec<_>>(), [(Some(1), Vec3::new(0., -2., -2.)), (Some(0), Vec3::new(0., 5., -2.)), (None, watcher.feet)]);
     }
 }
 
@@ -1919,6 +1939,7 @@ pub(super) fn draw(
         _ => 42_f32.to_radians(),
     };
     let grown = if m.lets_go() { grown } else { [1.; 2] };
+    let moved_by = stage.offset;
     let pose = |shot: Option<Shot>| shot_pose_beside(shot, &still, (eye, eye + forward * AHEAD_M, lens), grown);
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
@@ -1928,15 +1949,17 @@ pub(super) fn draw(
         let mut turn = None;
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
-            let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
+            // (a body the move has carried off counts where it is, never at its empty spot: BUG-5e1a7c38)
+            let here = carried_off(&stage.bodies, sides, moved_by);
+            let of = |b: usize| here.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
                 let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
                 let about = own.feet + Vec3::Y * own.height / 2.;
                 let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
                 let other = |s: Option<Shot>| s.and_then(|s| m.cuts().into_iter().find(|(c, _)| *c == s).and_then(|(_, o)| o));
                 let taken = cut.hold((sides, at.from, at.to), || {
-                    let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
-                    let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
+                    let others: Vec<Stand> = here.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
+                    let bodies: Vec<Stand> = here.iter().map(|(_, s)| *s).collect();
                     let pair = other(at.to).map(|o| judged(at.from.is_none(), view(lifted(pose(other(at.from).or(Some(o))), at.lift[0])), view(lifted(pose(Some(o)), at.lift[1]))));
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));

@@ -2106,8 +2106,7 @@ impl Made {
     /// globe: from the ground it was at the eye's height, and out of the picture.
     fn carried(&self, frame: f32) -> f32 {
         let off = self.steps.iter().filter(|s| s.what == "float" && s.who == 1 && s.at <= frame).last().is_some_and(|s| s.on != 0);
-        // Two bodies on one ground line (WATERFALL) keep their view and their models on the ground (design/seismic-toss-design-1231.md B4).
-        if !off || self.one_ground_line().is_some() {
+        if !off {
             return 0.;
         }
         self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
@@ -6959,9 +6958,10 @@ mod tests {
         assert!((high(120.) - high(140.) - 3.5).abs() < 0.05, "{} {}", high(120.), high(140.));
     }
 
-    /// WATERFALL says the same words as SEISMIC TOSS, but its two bodies stand on one ground line: its view stays on the ground.
+    /// WATERFALL says the same words as SEISMIC TOSS, and its eye rises with the foe it lifts, though its two bodies stand on one
+    /// ground line (BUG-5e1a7c38, D-2341): on the ground, the eye saw the foe at the picture's top.
     #[test]
-    fn a_move_of_one_ground_line_keeps_its_view_on_the_ground() {
+    fn a_move_of_one_ground_line_lifts_its_view_with_the_foe() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
                 {"at":2,"to":2,"do":"background","visible":0},
@@ -6972,7 +6972,7 @@ mod tests {
                 {"at":25,"to":40,"do":"camera_to","who":1,"node":4,"pos":[0,300,300],"look":[0,0,0]}]},"files":{}}"#,
         )
         .expect("the made-up move reads");
-        assert_eq!(m.camera(30.).lift, [0., 0.]);
+        assert!((m.camera(30.).lift[1] - 5.).abs() < 0.05, "{:?}", m.camera(30.).lift);
     }
 
     /// Diamond's enableElem on a set's place: EARTH POWER's rocks take the foe's place across and along, not its height.
