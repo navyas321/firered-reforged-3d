@@ -104,11 +104,11 @@ fn sheet_place(uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) 
 // jump ask for the picture's smallest level.
 fn read_laid(t: texture_2d<f32>, s: sampler, uv: vec2<f32>, lie: vec4<f32>, wrap: vec2<f32>, cell: vec4<f32>) -> vec4<f32> {
     let at = uv * lie.xy + lie.zw;
-    var read = cell;
+    var of_cell = cell;
     if (p.places.w > 0.5) {
-        read = vec4<f32>(0.0, 0.0, 1.0, 1.0);
+        of_cell = vec4<f32>(0.0, 0.0, 1.0, 1.0);
     }
-    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, read), dpdx(at) * read.zw, dpdy(at) * read.zw);
+    return textureSampleGrad(t, s, sheet_place(uv, lie, wrap, of_cell), dpdx(at) * of_cell.zw, dpdy(at) * of_cell.zw);
 }
 
 // A card's own place, held inside the card: at its edge a pixel whose centre lies outside the triangle reads a place past 0 to 1,
