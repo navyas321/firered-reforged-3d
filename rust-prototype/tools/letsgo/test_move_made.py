@@ -2338,6 +2338,33 @@ def test_one_track_of_a_pair_plays_the_whole_move():
     assert move['steps'] == [x for x in steps if x['variant'] in (110, 112)]
 
 
+def test_a_move_with_a_one_target_track_plays_that_track_alone():
+    """SURF gives its cut to the foe on three numbered tracks (10 at the foe, 13 between the two, 112 the battle's view raised);
+    Let's Go's frames show 10, and ours played all three, the last standing (design surf-foam-shot-design-1230.md, rule T)."""
+    ten = [camera(185, 185, 10, [350, 200, 500], [0, 60, 0]), _place(185, 10, 5, [0, 0, 400], 'particle_place', 15),
+           _place(185, 10, 0, [0, 180, 0], 'particle_turn', 15), _place(185, 10, 0, [0, 0, 450], 'particle_place', 20)]
+    others = [camera(185, 185, 13, [600, 250, 900], [0, 60, 100], 'camera_spot'), camera(185, 185, 112, [0, 50, 0], [0, 0, 0], 'camera_pos'),
+              _place(185, 13, 0, [150, 150, 150], 'particle_scale', 15), _place(185, 13, 0, [0, 180, 0], 'particle_turn', 15),
+              _place(92, 13, 0, [1, 1, 1], 'particle', 12, 171)]
+    bare = {'at': 0, 'to': 0, 'do': 'camera_to', 'handle': 0, 'pos': [50, 60, 1200], 'look': [80, 35, 1000]}
+    sides = [_place(185, 20, 5, [0, 1, 0], 'particle_place', 30), _place(185, 21, 5, [0, 2, 0], 'particle_place', 30)]
+    move = {'steps': [bare] + ten + others + sides}
+    made.far_cameras(move)
+    assert move['steps'] == [bare] + ten + sides
+
+
+def test_a_far_standing_place_goes_with_the_one_target_track():
+    """ROCK SLIDE's build: 10, 13 and 113 at one frame and no 112."""
+    steps = [camera(47, 47, 10, [150, 100, 450], [0, 60, 0]), camera(47, 47, 13, [20, 200, 450], [0, 60, 0], 'camera_spot'),
+             camera(47, 47, 113, [0, 350, 700], [0, 60, 0], 'camera_spot')]
+    move = {'steps': list(steps)}
+    made.far_cameras(move)
+    assert move['steps'] == steps[:1]
+    pair = {'steps': [camera(47, 47, 112, [1, 1, 1], [0, 0, 0]), camera(47, 47, 113, [2, 2, 2], [0, 0, 0])]}
+    made.far_cameras(pair)
+    assert [s['variant'] for s in pair['steps']] == [112], 'with no one-target track the pair is picked as before'
+
+
 def test_the_sky_shot_holds_the_ball_and_not_the_one_who_shoots():
     """SOLAR BEAM's sky shot (frame 92): the game shows open sky with the ball of light in it and no one who shoots."""
     steps = [camera(92, 145, 110, [200, 20, 450], [0, 280, 50]), camera(92, 145, 111, [300, -100, 450], [-30, 120, 50]),
