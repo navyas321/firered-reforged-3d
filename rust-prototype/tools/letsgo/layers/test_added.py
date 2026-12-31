@@ -704,3 +704,47 @@ def test_the_dress_s_wall_over_floor_is_fire_red_s_own(tileset, secondary, said)
     """BUG-5e1a7c6d: the figure the walls are held to is read from FireRed's own tiles."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'world', 'dress.json'), encoding='utf-8') as f:
         assert json.load(f)['wall_over_floor'][said] == pytest.approx(_fire_red_wall_over_floor(tileset, secondary), abs=0.02)
+
+
+def test_the_band_of_a_pale_floor_is_fire_red_s_own_ratio_of_the_pale():
+    """BUG-5e1a7c22: Ruby Path B4F's band (tile 0x281) over its pale floor (0x2FC), a channel each, is made_ice.BAND."""
+    import made_ice
+    band, pale = _fire_red_mean('mt_ember', 0x281), _fire_red_mean('mt_ember', 0x2FC)
+    assert made_ice.BAND == pytest.approx([a / b for a, b in zip(band, pale)], abs=0.01)
+    place = real('mt_ember_ruby_path_b4f')
+    assert {c & 0x3FF for c in place['cells']} >= {0x281, 0x2FC}
+
+
+def _fire_red_mean(secondary, metatile):
+    """The mean colour of FireRed's metatile `metatile` of the tileset `secondary`, drawn from the tileset's own files."""
+    import numpy as np
+    import struct
+    from PIL import Image
+    root = os.environ.get('FIRERED_POKEFIRERED') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'reference', 'pokefirered')
+    if not os.path.isdir(os.path.join(root, 'data/tilesets/secondary', secondary)):
+        pytest.skip("FireRed's tiles are not linked here")
+
+    def palette(path):
+        with open(path) as f:
+            lines = f.read().split('\n')
+        return [tuple(int(v) for v in lines[3 + i].split()) for i in range(int(lines[2]))]
+    primary, own = (os.path.join(root, 'data/tilesets', where) for where in ('primary/general', 'secondary/' + secondary))
+    palettes = [palette(os.path.join(primary, 'palettes/%02d.pal' % i)) for i in range(7)] + [palette(os.path.join(own, 'palettes/%02d.pal' % i)) for i in range(7, 13)]
+    sheets = []
+    for folder_ in (primary, own):
+        a = np.asarray(Image.open(os.path.join(folder_, 'tiles.png')))
+        sheets.append([a[y:y + 8, x:x + 8] for y in range(0, a.shape[0], 8) for x in range(0, a.shape[1], 8)])
+    folder_, at = (primary, metatile) if metatile < 640 else (own, metatile - 640)
+    with open(os.path.join(folder_, 'metatiles.bin'), 'rb') as f:
+        data = f.read()
+    out = np.zeros((16, 16, 3))
+    for k, entry in enumerate(struct.unpack_from('<8H', data, at * 16)):
+        tile, p = entry & 0x3ff, entry >> 12
+        sheet, tile = (sheets[0], tile) if tile < 640 else (sheets[1], tile - 640)
+        if tile >= len(sheet) or p >= len(palettes):
+            continue
+        a = sheet[tile][::-1 if entry >> 11 & 1 else 1, ::-1 if entry >> 10 & 1 else 1]
+        y0, x0 = k % 4 // 2 * 8, k % 2 * 8
+        colours = np.array(palettes[p], float)[a]
+        out[y0:y0 + 8, x0:x0 + 8] = np.where(((k >= 4) & (a == 0))[..., None], out[y0:y0 + 8, x0:x0 + 8], colours)
+    return [float(v) for v in out.reshape(-1, 3).mean(axis=0)]

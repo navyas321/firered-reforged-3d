@@ -5562,6 +5562,13 @@ def ground_wear(romfs, world, work, entry, table):
             ground[0]['textures'], ground[0]['materials'] = textures, materials      # in place: the roles above keep this donor
             ground = ground[0], told, ground[2]
             roles['apart_pale'] = number, made_land.apart_rows(said), repeat
+            # where the pale stone is the floor (made_ground.pale_floor) its band fades into FireRed's darker band: that one as its first ground
+            made_ice.saved(dict(band_ground=made_ice.pale_picture(made_ice.BAND)), texdir)
+            textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
+                                                                      '_band', ('GrassTex01', 'GrassTex02'))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials
+            ground = ground[0], told, ground[2]
+            roles['apart_pale_floor'] = number, made_land.apart_rows(said), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)
@@ -5897,6 +5904,19 @@ def snowed(world, zone, chosen):
 APART_ANY_SHARE = ('pale',)
 
 
+def banded(world, zone, chosen):
+    """(`chosen`, the folder of the made picture or None). FireRed's pale cave (made_ground.pale_floor): the rest of its floor wears the made
+    pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
+    if not made_ground.pale_floor(zone):
+        return chosen, None
+    model, settings, pictures = made_ice.pale_material(made_ice.BAND)
+    folder = made_ice.saved(pictures)
+    out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
+    if 'apart_pale_floor' in out:
+        out['apart_pale'] = out['apart_pale_floor']
+    return out, folder
+
+
 def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none. `cut`: the cells (x0, x1, z0, z1) it is
     cut to; `beyond_`: boxes of cells it keeps nothing over."""
@@ -5906,6 +5926,7 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
     chosen, pictured_in = snowed(world, zone, chosen)
+    chosen, banded_in = banded(world, zone, chosen)
     half = made_ground.surface(zone, tops) if shapes else {}
     apart = set()
     if zone.get('kind') == 'cave':      # a kind of floor laid apart: fewer half cells than the plain floor (G1)
@@ -5959,8 +5980,9 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
             piece['dress'] = mark
             placed_.append(piece)
             files |= theirs
-    if pictured_in:
-        shutil.rmtree(pictured_in, ignore_errors=True)
+    for folder in (pictured_in, banded_in):
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     return placed_, files
 
 

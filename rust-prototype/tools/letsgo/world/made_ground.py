@@ -863,6 +863,15 @@ def flight_end(zone, stairs, x, z, step, plain):
     return kind if kind in BARE + ('path', 'plank') else plain
 
 
+def pale_floor(zone):
+    """Whether a cave's walked floor is mostly FireRed's pale ground: what is left of its plain floor is the darker band FireRed draws across
+    it, not the dress's own floor (BUG-5e1a7c22: Ruby Path B4F's band was brown earth). Both dresses (make_zone, sinnoh_dress.floor_of)."""
+    if zone.get('kind') != 'cave' or not zone.get('floor'):
+        return False
+    kinds = [zone.get('floor_kinds', {}).get(c) for row in zone['floor'] for c in row if c != ' ']
+    return 0 < kinds.count('cave') < kinds.count('pale')
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
