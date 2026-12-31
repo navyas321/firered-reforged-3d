@@ -709,3 +709,16 @@ def test_a_stop_in_the_second_dress_leaves_the_place_in_its_first_whole(tmp_path
         sinnoh_dress.make(str(tmp_path), 'icefall_cave_1f', lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)],
                           MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))), [].append)
     assert (tmp_path / 'models' / 'icefall_cave_1f.glb').read_bytes() == b'first'
+
+
+def test_a_sand_floored_cave_s_second_dress_walls_are_measured_against_its_sand(tmp_path):
+    """BUG-5e1a7c6d: they were measured against the set's floor, which lies only round the sand a player sees."""
+    from test_make_zone import sand_glb
+    zone = dict(zone='tanoby_key', kind='cave', tileset='digletts_cave', floor=['sss', 'ssc'], floor_kinds={'s': 'sand', 'c': 'cave'})
+    (tmp_path / 'models').mkdir()
+    wall = sand_glb(tmp_path, 'wall', 'CliffTex01', 'cliff001', 90, 'wall')
+    sand = sand_glb(tmp_path, 'sand', 'GroundTex01', 'sand01_com', 220, sinnoh_dress.make_zone.FLOOR)
+    (tmp_path / 'models' / 'tanoby_key.json').write_text(json.dumps(dict(pieces=[wall, sand])), encoding='utf-8')
+    set_floor = lambda p: Image.new('RGBA', (8, 8), (100, 100, 100, 255))      # 90 stood at 0.9 of it: left
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'tanoby_key', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, set_floor)
+    assert list(out) == [json.dumps(wall, sort_keys=True)]

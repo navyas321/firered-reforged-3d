@@ -5909,6 +5909,106 @@ def snowed(world, zone, chosen):
 APART_ANY_SHARE = ('pale',)
 
 
+LIGHT = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
+
+
+def sand_floored(zone):
+    """Whether the floor a player sees in a cave is mostly its sand (Tanoby Key: 38 of 52 walked cells), Let's Go's own sand piece, not the
+    dress's floor, which lies only round it."""
+    if zone.get('kind') != 'cave' or not zone.get('floor'):
+        return False
+    kinds = [zone.get('floor_kinds', {}).get(c) for row in zone['floor'] for c in row if c != ' ']
+    return 2 * kinds.count('sand') > len(kinds)
+
+
+def want_over_sand(zone):
+    """FireRed's own wall over its sand floor of the zone's tileset (dress.json `wall_over_sand`), where its floor is sand; else None."""
+    if not sand_floored(zone):
+        return None
+    with open(DRESS, encoding='utf-8') as f:
+        return json.load(f).get('wall_over_sand', {}).get(zone.get('tileset'))
+
+
+def sand_light(world, rows):
+    """The light of the sand picture (GroundTex01 named sand*) of the floor rows among `rows`, or None where none wears sand."""
+    for row in rows:
+        if row.get('dress') != FLOOR:
+            continue
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+        for m in j.get('materials', []):
+            for w in m.get('extras', {}).get('lg_world', {}).get('maps', ()):
+                if w['slot'] == 'GroundTex01' and w.get('texture', -1) >= 0:
+                    texture = j['textures'][w['texture']]
+                    image = j['images'][texture.get('source', next(iter(texture.get('extensions', {}).values()), {}).get('source'))]
+                    if image.get('name', '').startswith('sand'):
+                        with open(os.path.normpath(os.path.join(world, 'pieces', image['uri'])), 'rb') as f:
+                            return LIGHT(mips.rgba(f.read()).astype(float))
+    return None
+
+
+def lifted_walls(world, rows, floor, want):
+    """{a wall row, as written: the row with its wall picture (CliffTex01) lifted} for the rows whose picture stands over a tenth under `want`
+    of the floor's light `floor`. No pixel goes past 255."""
+    light = LIGHT
+    out = {}
+    for row in rows:
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        j, rest = json.loads(data[20:20 + length]), data[20 + length:]
+        slots = [w for m in j.get('materials', []) for w in m.get('extras', {}).get('lg_world', {}).get('maps', ())
+                 if w['slot'] == 'CliffTex01' and w.get('texture', -1) >= 0]
+        changed = {}      # texture -> the lifted picture's image
+        for w in slots:
+            texture = j['textures'][w['texture']]
+            if w['texture'] in changed:
+                continue
+            source = texture.get('source', next(iter(texture.get('extensions', {}).values()), {}).get('source'))
+            with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][source]['uri'])), 'rb') as f:
+                pixels = mips.rgba(f.read()).astype(float)
+            now = light(pixels) / floor
+            if now >= want - 0.1:
+                continue
+            gain = min(want * floor / light(pixels), 255 / pixels[..., :3].max())
+            pixels[..., :3] *= gain
+            folder = tempfile.mkdtemp()
+            try:
+                Image.fromarray(np.round(pixels).clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(folder, 'lit_wall.png'))
+                uri = Pictures(world, folder).uri('lit_wall', j['samplers'][texture['sampler']])
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            changed[w['texture']] = len(j['images'])
+            j['images'].append(dict(uri='../' + uri, mimeType=j['images'][source]['mimeType'], name='lit_wall'))
+        if not changed:
+            continue
+        for number, image in changed.items():
+            texture = j['textures'][number]
+            if 'source' in texture:
+                texture['source'] = image
+            for extension in texture.get('extensions', {}).values():
+                extension['source'] = image
+        head = json.dumps(j, separators=(',', ':')).encode()
+        head += b' ' * (-len(head) % 4)
+        data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+        model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, model), data)
+        out[json.dumps(row, sort_keys=True)] = dict(row, model=model)
+    return out
+
+
+def sand_lit(world, zone, rows):
+    """`rows` with the walls of a sand-floored cave lifted to FireRed's own ratio over that sand (BUG-5e1a7c6d: Tanoby Key's first dress)."""
+    want, floor = want_over_sand(zone), None
+    if want:
+        floor = sand_light(world, rows)
+    if not floor:
+        return rows
+    changed = lifted_walls(world, [r for r in rows if r.get('dress') == 'wall' and 'shown_when' not in r], floor, want)
+    return [changed.get(json.dumps(r, sort_keys=True), r) for r in rows]
+
+
 def banded(world, zone, chosen):
     """(`chosen`, the folder of the made picture or None). FireRed's pale cave (made_ground.pale_floor): the rest of its floor wears the made
     pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
@@ -7916,7 +8016,8 @@ class Maker:
                                                              {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR} | here['counters'],
                                                              here['posts'], stairwells(zone))
                         lamps, their_lamps = tower_lamps(world, zone, tiles)
-                        return base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls | their_lamps
+                        stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed)
+                        return sand_lit(world, laid, stood), theirs | their_walls | their_lamps
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         of_form = [r for r in of_form if 'shown_when' not in r]      # (the open state's pieces are in the place's `shown`)

@@ -8606,3 +8606,33 @@ def test_the_pale_floor_s_band_is_a_copy_of_the_floor_s_material_with_the_band_a
     assert os.path.isfile(os.path.join(tex, 'band_ground.png'))
     donor, (number, _, _) = roles['apart_pale']      # the patch's own material keeps the donor's stone under it
     assert {slot: donor[0]['textures'][at] for slot, at in donor[0]['materials'][number]['maps']}['GrassTex01'] == 'stone'
+
+
+def sand_glb(tmp_path, name, slot, picture_name, grey, dress):
+    """A piece row whose one material names a flat picture of `grey` called `picture_name` in its `slot`."""
+    (tmp_path / 'pictures').mkdir(exist_ok=True)
+    (tmp_path / 'pieces').mkdir(exist_ok=True)
+    folder_ = tmp_path / name
+    folder_.mkdir()
+    Image.new('RGBA', (8, 8), (grey, grey, grey, 255)).save(folder_ / 'w.png')
+    uri = make_zone.Pictures(str(tmp_path), str(folder_)).uri('w', {})
+    head = json.dumps(dict(textures=[dict(source=0, sampler=0)], samplers=[{}], images=[dict(uri='../' + uri, mimeType='image/ktx2', name=picture_name)],
+                           materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot=slot, texture=0)])))])).encode()
+    head += b' ' * (-len(head) % 4)
+    (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(head)) + struct.pack('<I4s', len(head), b'JSON') + head)
+    return dict(model='pieces/%s.glb' % name, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress=dress)
+
+
+def test_a_sand_floored_cave_s_walls_stand_at_fire_red_s_ratio_of_its_sand(tmp_path):
+    """BUG-5e1a7c6d: Tanoby Key's walls stood at half the light of the sand a player sees (0.38 in the first dress)."""
+    zone = dict(zone='tanoby_key', kind='cave', tileset='digletts_cave', floor=['sss', 'ssc'], floor_kinds={'s': 'sand', 'c': 'cave'})
+    wall = sand_glb(tmp_path, 'wall', 'CliffTex01', 'cliff001', 40, 'wall')
+    sand = sand_glb(tmp_path, 'sand', 'GroundTex01', 'sand01_com', 200, make_zone.FLOOR)
+    out = make_zone.sand_lit(str(tmp_path), zone, [wall, sand])
+    assert out[1] == sand and out[0]['model'] != wall['model']
+    j = json.loads((tmp_path / out[0]['model']).read_bytes()[20:][:struct.unpack_from('<I', (tmp_path / out[0]['model']).read_bytes(), 12)[0]])
+    with open(tmp_path / 'pieces' / j['images'][j['textures'][0]['source']]['uri'], 'rb') as f:
+        got = float(make_zone.mips.rgba(f.read())[..., 0].mean())
+    assert abs(got / 200 - 0.794) < 0.02, got
+    assert make_zone.sand_lit(str(tmp_path), dict(zone, floor=['ccc', 'ccs']), [wall, sand]) == [wall, sand], 'a floor that is no sand'
+    assert make_zone.sand_lit(str(tmp_path), dict(zone, tileset='mt_ember'), [wall, sand]) == [wall, sand], 'no figure of its own'

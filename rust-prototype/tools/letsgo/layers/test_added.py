@@ -807,3 +807,15 @@ def _fire_red_mean(secondary, metatile):
         colours = np.array(palettes[p], float)[a]
         out[y0:y0 + 8, x0:x0 + 8] = np.where(((k >= 4) & (a == 0))[..., None], out[y0:y0 + 8, x0:x0 + 8], colours)
     return [float(v) for v in out.reshape(-1, 3).mean(axis=0)]
+
+
+def test_tanoby_key_s_wall_over_its_sand_floor_is_fire_red_s_own():
+    """BUG-5e1a7c6d: its walls over its sand (tile 0x2FC), the figure dress.json holds (wall_over_sand)."""
+    place = real('tanoby_key')
+    width = len(place['tiles'][0])
+    walls = [c & 0x3FF for c in place['cells'] if c >> 10 & 3 and (c & 0x3FF) >= 640]
+    often = [m for m in walls if walls.count(m) >= 5]
+    assert width and often
+    light = lambda m: sum(a * b for a, b in zip(_fire_red_mean('digletts_cave', m), (0.2126, 0.7152, 0.0722)))
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'world', 'dress.json'), encoding='utf-8') as f:
+        assert json.load(f)['wall_over_sand']['digletts_cave'] == pytest.approx(sum(map(light, often)) / len(often) / light(0x2FC), abs=0.015)
