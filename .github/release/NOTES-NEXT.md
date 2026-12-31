@@ -42,7 +42,7 @@ The truck by the S.S. ANNE rolls as you push it, house doors open in both ways o
 - Boulders, smashable rocks and small trees no longer turn round like people when you use them.
 - When you walk freely, A works on whatever is ahead of you.
 - The cook in Celadon's restaurant answers from behind the counter.
-- Turn the camera in a room and its corners stay closed.
+- Turn the camera in a room and its corners stay closed, and no loose plate of wall stands out at them.
 - Chairs face whoever sits in them, and doorways no longer cut your cap.
 - Stairs that showed as a black block are whole.
 - Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
