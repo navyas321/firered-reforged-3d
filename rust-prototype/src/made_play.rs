@@ -3657,8 +3657,12 @@ mod onlooker_view_tests {
             {"at":46,"to":70,"do":"camera_to","who":1,"node":5,"pos":[150,80,280],"look":[0,50,50],"by_size":1}]},"files":{}}"#).expect("reads");
         for user in [0, 1] {
             let views = camera_views(layout, &made, user, [0.7, 0.7]);
-            assert_eq!(views.len(), 4, "the quarters of the way there");
+            assert_eq!(views.len(), 4 * battle_sight::turns().count(), "the quarters of the way there, each as it stands and turned");
             let (eye, look, lens) = views[3];
+            // (the camera's give-way turns the shot about the one it is placed by: the foe)
+            let about = layout.battler(user ^ 1) + Vec3::Y * 0.35;
+            let turned = battle_sight::turned(&[View { eye, look, lens }], about, 40.)[0];
+            assert!(views.iter().any(|v| v.0.distance(turned.eye) < 1e-3 && v.1.distance(turned.look) < 1e-3), "user {user}: the view turned 40 degrees is not asked");
             let (target, other) = (layout.battler(user ^ 1), layout.battler(user));
             assert!(look.distance(target) < look.distance(other), "user {user}: {look} is not at the one shot");
             assert!(eye.distance(target) > 0.5 && (lens - GAME_LENS_DEGREES).abs() < 1e-3, "{eye} {lens}");
