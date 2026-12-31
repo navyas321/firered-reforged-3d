@@ -604,7 +604,8 @@ pub const CAVE_LEVEL: f32 = 0.3;
 /// and the floor behind him darker, as Let's Go's caves are (BUG-5e1a7c86, D-2352).
 pub const CAVE_CLEAR: f32 = 0.45;
 
-/// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's),
+/// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's,
+/// `cave_level`, which the reader of the zone file lays over it),
 /// and `closed_over` is whether it lies under a roof or under the ground (a cave zone under the open sky is not dimmed). `hazed`:
 /// the zone's black haze is on the camera now.
 pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: bool) -> f32 {
@@ -614,13 +615,17 @@ pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: 
     } else if hazed {
         CAVE_CLEAR
     } else {
-        CAVE_LEVEL
+        said.unwrap_or(CAVE_LEVEL).max(CAVE_LEVEL)
     }
 }
 
-/// The share of full light a dimmed place is drawn at, by its zone (not written yet).
-pub fn cave_level(_zone: &str) -> f32 {
-    CAVE_LEVEL
+/// CERULEAN CAVE's own, measured on Let's Go's stills (BUG-5e1a7ca6): under its blue haze 0.3 left its floor half as light as theirs.
+const CERULEAN_LEVEL: f32 = 0.75;
+
+/// The share of full light a dimmed place is drawn at, by its zone: each cave's as measured on Let's Go's own pictures, MT. MOON's
+/// for one not measured.
+pub fn cave_level(zone: &str) -> f32 {
+    if zone.starts_with("t004d01") { CERULEAN_LEVEL } else { CAVE_LEVEL }
 }
 
 #[cfg(test)]

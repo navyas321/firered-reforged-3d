@@ -943,7 +943,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     sun.0 = said.map(Vec3::from);
     // (under a roof of rock too: a cave or a Tanoby chamber kept the open day's split, strong sun and little even light)
     sun.1 = zone.is_some() && (map.indoor && !map.on_the_sea() || map.closed_over());
-    sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
+    sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone).map(|said| if said < 1. { firered_native_prototype::daynight::cave_level(zone) } else { said }));
     *read = zone;
 }
 
