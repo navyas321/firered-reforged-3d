@@ -383,6 +383,25 @@ def test_a_lets_go_trail_fired_by_the_way_not_marked_once_goes_on_along_the_whol
     assert 'loop' not in of(1) and of(1)['duration'] == 6
 
 
+def test_a_move_s_part_that_never_dies_is_read_so():
+    """BUG-5e1a7c38: WATERFALL's rock and water hold 1 at 0x8a8 and went at their life of 100 in a set that runs 135 frames."""
+    def of(endless, once=1):
+        part = block(bytes_=[(lg_particles.ENDLESS, endless), (lg_particles.ONCE, once)], floats=[(0x800, 1.0)], ints=[(0x8b8, 100)])
+        return lg_particles.read(vfxb(part, block()), goes_on=True)[0]
+    assert of(1)['endless'] is True and of(1)['life'] == 100 and 'endless' not in of(0)
+    # (born once: one that fires again and never dies would pile up)
+    assert of(1, once=0)['endless'] is True and 'loop' not in of(1, once=0) and of(0, once=0)['loop'] is True
+
+
+def test_waterfall_s_rock_and_water_never_die_in_let_s_go_s_file():
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew127', 'ew127_waterfall.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        got = {e['name']: e.get('endless') for e in lg_particles.read(f.read(), goes_on=True)}
+    assert got == {'wall': True, 'base_Color': True, 'shibuki': True, 'highlight': True, 'tubu': None}
+
+
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
     # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
     assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]

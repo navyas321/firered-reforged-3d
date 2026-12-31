@@ -143,7 +143,7 @@ not give, or the reader does not know in that game, is left out.
 | `more_bursts` | Brilliant Diamond: `[[frame, count], ...]` after the first |
 | `loop` | Brilliant Diamond: it starts over |
 | `plane` | Let's Go's world effects: an `own` card's plane, turned about z, then x, then y, radians, the file's own (a world emitter's `direction` and `tilt` are turned as a move's) |
-| `endless` | Let's Go's world effects (byte 0x8a8, a reading): the particle never dies; what runs over its life starts over each `life` frames |
+| `endless` | Let's Go's world effects and moves (byte 0x8a8, a reading): the particle is born once and never dies of its age (a move's ends with its step); what runs over its life starts over each `life` frames |
 | `prewarm` | Brilliant Diamond: a looping system starts as if it had played a loop |
 | `most` | Brilliant Diamond: the system's own limit of particles alive (none said: 200) |
 | `life`, `life_random` | frames a particle lives, and the share a particle may live shorter |

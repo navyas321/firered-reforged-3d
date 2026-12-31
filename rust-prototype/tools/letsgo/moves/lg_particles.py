@@ -1175,7 +1175,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
                 plane(made, block)
                 kept_going(made, block)
-            elif goes_on and not block[ONCE] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
+            elif goes_on and not block[ONCE] and not block[ENDLESS] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
                 made['loop'] = True
                 if 'every' in made:     # (one fired by the way it goes holds no count by the frame: its way bears on)
                     made['duration'] = made['every']
@@ -1183,6 +1183,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
+            # BUG-5e1a7c38: a move's part that holds the never-dies byte does not die of its age, and is born once, as in the world:
+            # WATERFALL's rock and water went at their 100 frames in a set that runs 135, and showed the bare black scene.
+            if goes_on and block[ENDLESS]:
+                made['endless'] = True
             if not world and 'stand' in ON:
                 plane(made, block)
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]

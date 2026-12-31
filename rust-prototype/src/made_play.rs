@@ -936,6 +936,53 @@ mod moves_stage_tests {
         }
     }
 
+    /// BUG-5e1a7c38, point 2 (design/waterfall-black-design-1231.md section 2): WATERFALL's rock reaches past the picture's left edge in
+    /// Let's Go; ours showed black there. 127's own rock and camera steps through the player, the foe 0.7 m (drawn 1.125 times Let's
+    /// Go's): every corner line and edge middle of the picture meets the drawn rock's box.
+    #[test]
+    fn waterfall_s_rock_reaches_past_the_picture() {
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":221,"steps":[{"at": 25, "to": 25, "do": "camera_to", "who": 1, "node": 0, "pos": [200.0, -400.0, 400.0], "look": [0.0, -600.0, 0.0], "fov": 45.0, "rate": 100, "ease": 0},{"at": 25, "to": 25, "do": "camera_twist", "twist": 20.0},{"at": 25, "to": 160, "do": "particle", "handle": 13, "file": "ew127_waterfall.ptcl"},{"at": 25, "to": 25, "do": "particle_place", "handle": 13, "who": 1, "node": 0, "pos": [0.0, -100.0, 10.0], "rate": 100, "ease": 0},{"at": 25, "to": 25, "do": "particle_scale", "handle": 13, "scale": [1.5, 1.2, 1.2], "relative": 0, "ease": 0},{"at": 26, "to": 101, "do": "camera_to", "who": 1, "node": 5, "pos": [100.0, -150.0, 250.0], "look": [0.0, 0.0, 0.0], "fov": 50.0, "rate": 100, "ease": 7},{"at": 105, "to": 146, "do": "camera_shake", "srate": 4.0, "erate": 0.0, "dec": 6.0, "axis": 1, "who": 1},{"at": 154, "to": 154, "do": "camera_reset", "ease": 0}]},"files":{"ew127_waterfall.ptcl":[{"name": "wall", "delay": 0, "duration": 1, "count": 1.0, "every": 100, "life": 100, "life_random": 0.0, "size": [15.0, 15.0, 5.0], "size_random": [0.0, 0.0, 0.0], "speed": 0.0, "push": 0.0, "direction": [0.0, 1.0, 0.0], "radius": [1.0, 1.0, 1.0], "position_random": 0.0, "follows": true, "draw": "own", "blend": "over", "bright": 1.6, "shape": "point", "slide": [[3.0, 8.0, 0.0, 0.0], [2.0, 1.0, 0.0, 0.0]], "fade_out": 1, "alpha": [[0.0, 1.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.0, 1.0, 1.0]], "colour": [[0.0, 0.5794, 0.8175, 1.0]], "mesh": {"pos": [[44.0961, -100.0, -1.0698], [44.0961, 100.0, -1.0698], [41.5735, -100.0, -5.2785], [41.5735, 100.0, -5.2785], [38.6505, -100.0, -9.2196], [38.6505, 100.0, -9.2196], [35.3553, -100.0, -12.8553], [35.3553, 100.0, -12.8553], [31.7197, -100.0, -16.1505], [31.7197, 100.0, -16.1505], [27.7785, -100.0, -19.0735], [27.7785, 100.0, -19.0735], [23.5698, -100.0, -21.596], [23.5698, 100.0, -21.596], [19.1342, -100.0, -23.694], [19.1342, 100.0, -23.694], [14.5142, -100.0, -25.347], [14.5142, 100.0, -25.347], [9.7545, -100.0, -26.5392], [9.7545, 100.0, -26.5392], [4.9009, -100.0, -27.2592], [4.9009, 100.0, -27.2592], [0.0, -100.0, -27.5], [0.0, 100.0, -27.5], [-4.9008, -100.0, -27.2592], [-4.9008, 100.0, -27.2592], [-9.7545, -100.0, -26.5393], [-9.7545, 100.0, -26.5393], [-14.5142, -100.0, -25.347], [-14.5142, 100.0, -25.347], [-19.1342, -100.0, -23.694], [-19.1342, 100.0, -23.694], [-23.5698, -100.0, -21.5961], [-23.5698, 100.0, -21.5961], [-27.7785, -100.0, -19.0735], [-27.7785, 100.0, -19.0735], [-31.7196, -100.0, -16.1505], [-31.7196, 100.0, -16.1505], [-35.3553, -100.0, -12.8553], [-35.3553, 100.0, -12.8553], [-38.6505, -100.0, -9.2197], [-38.6505, 100.0, -9.2197], [-41.5735, -100.0, -5.2785], [-41.5735, 100.0, -5.2785], [-44.0961, -100.0, -1.0698], [-44.0961, 100.0, -1.0698]], "uv": [[-0.01, 0.9997], [-0.01, 0.0], [0.0358, 0.9997], [0.0358, 0.0], [0.0817, 0.9997], [0.0817, 0.0], [0.1276, 0.9997], [0.1276, 0.0], [0.1734, 0.9997], [0.1734, 0.0], [0.2193, 0.9997], [0.2193, 0.0], [0.2652, 0.9997], [0.2652, 0.0], [0.3111, 0.9997], [0.3111, 0.0], [0.3569, 0.9997], [0.3569, 0.0], [0.4028, 0.9997], [0.4028, 0.0], [0.4487, 0.9997], [0.4487, 0.0], [0.4946, 0.9997], [0.4946, 0.0], [0.5404, 0.9997], [0.5404, 0.0], [0.5863, 0.9997], [0.5863, 0.0], [0.6322, 0.9997], [0.6322, 0.0], [0.678, 0.9997], [0.678, 0.0], [0.7239, 0.9997], [0.7239, 0.0], [0.7698, 0.9997], [0.7698, 0.0], [0.8156, 0.9997], [0.8156, 0.0], [0.8615, 0.9997], [0.8615, 0.0], [0.9074, 0.9997], [0.9074, 0.0], [0.9533, 0.9997], [0.9533, 0.0], [0.9991, 0.9997], [0.9991, 0.0]], "tris": [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6, 5, 7, 6, 6, 7, 8, 7, 9, 8, 8, 9, 10, 9, 11, 10, 10, 11, 12, 11, 13, 12, 12, 13, 14, 13, 15, 14, 14, 15, 16, 15, 17, 16, 16, 17, 18, 17, 19, 18, 18, 19, 20, 19, 21, 20, 20, 21, 22, 21, 23, 22, 22, 23, 24, 23, 25, 24, 24, 25, 26, 25, 27, 26, 26, 27, 28, 27, 29, 28, 28, 29, 30, 29, 31, 30, 30, 31, 32, 31, 33, 32, 32, 33, 34, 33, 35, 34, 34, 35, 36, 35, 37, 36, 36, 37, 38, 37, 39, 38, 38, 39, 40, 39, 41, 40, 40, 41, 42, 41, 43, 42, 42, 43, 44, 43, 45, 44], "colour": [[0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0]]}, "path": [[0, 0.0, 0.0, 50.0]], "picture": {"file": "made/pictures/fxpt_3_rock601_u-o.png", "across": 1, "down": 1, "frames": 2, "tiles": true, "second": {"file": "made/pictures/fxpt_cmn_lt001_m.png", "across": 1, "down": 1, "frames": 2, "linear": true}, "wrap": [["repeat", "repeat"], ["clamp", "clamp"]], "linear": true}, "slide_at": [[-1.0, -3.5], [-1.1, 0.0]], "light": {"file": "made/pictures/light-54a11a1a.png", "across": 1, "down": 1, "frames": 1, "linear": true}, "endless": true}]}}"#).expect("127's rock and camera read");
+        let anchor = |who: usize, node: u32| {
+            let (z, tall, yaw) = if who == 0 { (0., 1., std::f32::consts::PI) } else { (-4., 0.7, 0.) };
+            let pos = if node & made_move::SIZE != 0 { [0., tall, 0.] } else if node & 0xff == 5 { [0., tall * 0.5, z] } else { [0., 0., z] };
+            Anchor { pos, yaw }
+        };
+        let home: CameraView = (Vec3::new(3., 2., 3.), Vec3::new(0., 0.5, -2.), 0.6);
+        let mut kept = CameraKept::default();
+        for i in 0..=200_u32 {
+            let frame = i as f32 / 2.;
+            let at = m.camera(frame);
+            if !m.holds_camera(frame) {
+                kept.saw(1, home);
+                continue;
+            }
+            let pose = |shot| shot_pose_beside(shot, anchor, home, [1., 1.125]);
+            let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+            let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+            if ![30., 38., 60., 86., 100.].contains(&frame) {
+                continue;
+            }
+            let mut camera = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+            camera.rotate_local_z(m.roll(frame).to_radians());
+            let rock = m.sprites(frame, anchor).into_iter().find(|s| s.emitter == 0).expect("the rock stands");
+            let emitter = &m.files["ew127_waterfall.ptcl"][0];
+            let turned = stood(&emitter.stands, camera.rotation, mesh_turn(&emitter.draw, &rock, camera.rotation, eye - Vec3::from(rock.pos)), rock.along);
+            let place = mesh_place(Vec3::from(rock.pos), turned, mesh_scale(&rock), [0.; 3]);
+            let (low, high) = emitter.mesh.as_ref().expect("the rock's mesh").pos.iter().map(|p| place.transform_point(Vec3::from(*p)))
+                .fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)));
+            let tall = (lens * 0.5).tan();
+            for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.), (-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
+                let way = camera.rotation * Vec3::new(x * tall * 16. / 9., y * tall, -1.);
+                let (mut near, mut far) = (0_f32, f32::MAX);
+                for a in 0..3 {
+                    let (one, two) = ((low[a] - eye[a]) / way[a], (high[a] - eye[a]) / way[a]);
+                    (near, far) = (near.max(one.min(two)), far.min(one.max(two)));
+                }
+                assert!(near <= far, "step {frame}, the picture's ({x}, {y}): past the rock's box {low} to {high} ({} across), eye {eye} on {look}, lens {}", high - low, lens.to_degrees());
+            }
+        }
+    }
+
     #[test]
     fn no_end_of_leech_life_s_fangs_lies_in_the_picture() {
         let text = r#"{"format":1,"move":{"rate":60,"end":214,"steps":[
