@@ -625,7 +625,13 @@ const CERULEAN_LEVEL: f32 = 0.75;
 /// The share of full light a dimmed place is drawn at, by its zone: each cave's as measured on Let's Go's own pictures, MT. MOON's
 /// for one not measured.
 pub fn cave_level(zone: &str) -> f32 {
-    if zone.starts_with("t004d01") { CERULEAN_LEVEL } else { CAVE_LEVEL }
+    if zone.starts_with("t004d01") {
+        CERULEAN_LEVEL
+    } else if zone.starts_with("r011d01") {
+        1. // DIGLETT'S CAVE: the ground under its sand haze is as light as daylight (BUG-5e1a7c88)
+    } else {
+        CAVE_LEVEL
+    }
 }
 
 #[cfg(test)]

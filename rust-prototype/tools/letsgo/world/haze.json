@@ -220,14 +220,14 @@
   },
   "r011d0101": {
    "colour": [
-    0.502,
-    0.424,
-    0.267
+    0.574,
+    0.485,
+    0.309
    ],
    "near": 8.0,
-   "far": 18.0,
+   "far": 13.0,
    "density": 0.5,
-   "read off a frame": "Diglett's Cave, pale sand 128,108,68, lighter with depth, about half at the picture's top (one frame, serebii-kanto-lgpe-41, rough: BUG-5e1a7c88)"
+   "read off a frame": "Diglett's Cave, pale sand toward 146,124,79 (linear light 0.21, the hue of 128,108,68), whole at 18 cells of depth: fitted to the floor's light on serebii-kanto-lgpe-41 at depths 10 to 15.2 (BUG-5e1a7c88)"
   }
  }
 }
