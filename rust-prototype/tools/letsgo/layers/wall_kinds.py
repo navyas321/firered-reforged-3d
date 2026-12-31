@@ -142,6 +142,21 @@ def top_rows(place, cells, found):
     return [''.join('T' if c == '#' and _rock(place, z * width + x) in found else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's south wall by tile, looked at in FireRed's pictures: the face, its corners, and on rock the wall's cut ends (BUG-5e1a7bc1)
+FACE_PICTURES = ({('primary/general', m) for m in (0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x90, 0x92, 0xa8, 0xaa)}
+                 | {('secondary/sevii_islands_123', m) for m in (0x35b, 0x35c, 0x35d, 0x358, 0x359, 0x35a, 0x33e, 0x33f, 0x345, 0x347, 0x335, 0x334)})
+
+
+def face_rows(place, cells):
+    """Rows like the zone's `cells`: 'U' on a shut cell of one of FireRed's south-wall tiles, else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(index):
+        tile = place['cells'][index] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+    return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
     mass of rock is raised where the place stands in the sky (open_sky.py)."""
@@ -232,6 +247,19 @@ def bouldered(place, cells, walls):
 def rubble(place, cells, found):
     """[[x, z]] of the boulders `found` (bouldered()) that FireRed draws as small rubble (tile 0x283), not one big rock (0x282)."""
     return [[x, z] for x, z, wide, _ in found if wide == 1 and place['cells'][z * len(cells[0]) + x] & METATILE == 0x283]
+
+
+# Navel Rock's slate (BUG-5e1a7c4c): its tiles FireRed paints with palette 12 and none of the white rock's palette 8, and 0x338, the
+# base's one dark tile of palette 6. Its boulders there are dark on purpose.
+SLATE = {0x2f2, 0x302, *range(0x30b, 0x30e), *range(0x310, 0x313), 0x314, 0x316, 0x317, 0x31a, 0x31b, *range(0x320, 0x33c), 0x340}
+
+
+def slate(place, cells):
+    """[[x, z]] of the shut cells FireRed draws slate (SLATE)."""
+    if 'secondary/navel_rock' not in (place.get('tilesets') or ()):
+        return []
+    width = len(cells[0])
+    return [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and place['cells'][z * width + x] & METATILE in SLATE]
 
 
 def of(place, cells):

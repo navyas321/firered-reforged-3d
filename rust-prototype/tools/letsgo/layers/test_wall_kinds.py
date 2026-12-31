@@ -168,3 +168,10 @@ def test_the_nine_tiles_of_birth_island_s_tree_are_tree_and_none_is_a_stone():
 def test_the_ice_rock_with_the_pillar_under_it_is_a_boulder_in_seafoam_s_tiles():
     """BUG-5e1a7c4b, Icefall 1F (5,8): tile 0x29F, a rock with the pillar's white tip below it, was in no list: no boulder stood there."""
     assert ('secondary/seafoam_islands', 0x29F) in wall_kinds.STONES
+
+
+def test_the_south_wall_tiles_are_marked():
+    """BUG-5e1a7bc1: FireRed's south wall, its corners and its cut ends, told by the tile; a top and a walked cell are not."""
+    place = rock_place(['.......', 'XXXXXXX'], {(0, 1): 0x35B, (1, 1): 0x35C, (2, 1): 0x335, (3, 1): 0x79, (4, 1): 0x7A, (5, 1): 0x71})
+    place['tilesets'] = ['primary/general', 'secondary/sevii_islands_123']
+    assert wall_kinds.face_rows(place, ['.......', '#######']) == ['       ', 'UUUUU  ']
