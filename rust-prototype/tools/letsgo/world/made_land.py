@@ -215,9 +215,9 @@ def under_cells(triangles_, zone, kind):
     return max(area, key=area.get) if area else None
 
 
-def pale_floor(texdir):
+def pale_floor(texdir, tone=(1, 1, 1)):
     """(model materials, settings, a texture folder) of a cave's paler stone floor, of our making (made_ice.py)."""
-    model, made, pictures = made_ice.pale_material()
+    model, made, pictures = made_ice.pale_material(tone)
     return model, made, made_ice.saved(pictures, tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(texdir))))
 
 
