@@ -553,6 +553,13 @@ def test_lone_trees_and_who_stands_or_walks_on_their_cells():
                 people |= {(x, z0) for x in range(min(x0, x1), max(x0, x1) + 1)} | {(x1, z) for z in range(min(z0, z1), max(z0, z1) + 1)}
         for cells, x, z in make_zone.lone_trees(timber):
             print(name, "stem", (x, z), "tree cells", sorted(cells), "people and events on them", sorted(people & cells))
+        if name == "birth_island_exterior":      # D-2172: DEOXYS is walked down over the tip's tree, and stands behind it at its spot
+            made = make.zone(place, {"floor": "lawn", "light": "day"})
+            made = dict(made, cells=["".join("#" if c == "t" else d for c, d in zip(a, b)) for a, b in zip(letters, made["cells"])])
+            firs = [dict(at=[x, 0, z], scale=[0.6] * 3) for _, x, z in make_zone.lone_trees(timber)]
+            cone = [(0.0, 1.25), (4.15, 0.0)]      # (the fir the maker stands there: 0.75 wide to each side)
+            over = {(x, z) for x, z, _ in make_zone.walked_over(made, make.layer(place, made, field)["walks"], firs, cone)}
+            assert {(15, 4), (15, 5)} <= over and (15, 3) not in over, over
 
 
 def test_the_sides_of_birth_island_s_great_tree_are_tree():

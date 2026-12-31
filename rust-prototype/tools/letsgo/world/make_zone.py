@@ -3304,6 +3304,47 @@ def phased(rows, dress):
     return out
 
 
+WALK_STEPS = dict(up=(0, -1), down=(0, 1), left=(-1, 0), right=(1, 0))
+
+
+def walked_over(zone, walks, firs, profile):
+    """[[x, z, hundredths]]: each shut cell a script walks somebody across under the crown of one of `firs` (its middle within the crown's
+    widest radius of the foot), with the crown's top over that cell's floor. FireRed draws such a walker over the tree (D-2172: DEOXYS)."""
+    out = {}
+    for walk in walks:
+        for end in walk.get('ends', ()):
+            x, z = end['from']
+            for step in [None] + list(walk.get('steps', ())):
+                if step is not None:
+                    dx, dz = WALK_STEPS.get(step, (0, 0))
+                    x, z = x + dx, z + dz
+                if not (0 <= z < len(zone['cells']) and 0 <= x < len(zone['cells'][z])) or zone['cells'][z][x] != '#':
+                    continue
+                for fir in firs:
+                    size = fir['scale'][0]
+                    if math.hypot(x + 0.5 - fir['at'][0], z + 0.5 - fir['at'][2]) <= max(r for _, r in profile) * size:
+                        out[x, z] = max(out.get((x, z), 0), round(max(y for y, _ in profile) * size * 100))
+    return [[x, z, h] for (x, z), h in sorted(out.items())]
+
+
+def walk_over_trees(world, name, zone, placed, dress, log):
+    """`zone` with `over` (walked_over) for the walks its layers hold across its own stood firs; written where the key changes."""
+    path = os.path.join(world, 'layers', name + '.json')
+    walks = []
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            said = json.load(f)
+        walks = [w for layer in [said] + said.get('also', []) for w in layer.get('walks', [])]
+    firs = [p for p in placed if p['model'] == dress.get('wall')]
+    rows = walked_over(zone, walks, firs, dress['wall_profile']) if dress.get('wall_profile') else []
+    if rows == zone.get('over', []):
+        return zone
+    out = dict({k: v for k, v in zone.items() if k != 'over'}, **({'over': rows} if rows else {}))
+    write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
+    log('world: %s: a script walks somebody over a tree on %d cells' % (name, len(rows)))
+    return out
+
+
 def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
     """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
     and a wall piece in every '#' cell beside one by a side that is not `taken` (a building stands there). `dress`: {"floor": {floor kind: piece}, "wall": piece}.
@@ -7441,6 +7482,8 @@ class Maker:
                     zones[name] = zone = viewed_over_houses(world, name, zone, placed_, log)
                 if key and zone.get('kind') == 'room' and zone.get('cameras'):      # one behind a wall of the room's own (D-2123)
                     zones[name] = zone = viewed_over_walls(world, name, zone, log)
+                if not key and zone.get('cells'):      # (before the pieces are joined: a joined fir is no fir by its name)
+                    zones[name] = zone = walk_over_trees(world, name, zone, placed_, dress, log)
                 shown, theirs = shown_pieces(zone, world, pieces)
                 shown, used = by_our_rule(shown) + ice_rows + held_back, used | theirs
                 path = os.path.join(world, 'layers', name + '.json')

@@ -7334,3 +7334,16 @@ def test_a_round_tree_keeps_the_leaf_cards_that_stand_within_its_crown():
                               attrs=[dict(type=0, fmt=0, count=3)], data=data)])
     tree = make_zone.one_tree(model, 'trunk', 'crown')[0]
     assert [p['faces'] for p in tree['meshes'][0]['polys']] == [[0, 1, 2], [3, 4, 5, 6, 7, 8]]
+
+
+def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
+    """D-2172: DEOXYS is walked down from behind Birth Island's one tree; on the shut cells under its crown it is drawn over the tree's top."""
+    rows = ['.....', '.###.', '.###.', '.###.', '.....', '.....', '.....']
+    zone = dict(zone='z', cells=rows, walls=['     ', ' ttt ', ' ttt ', ' ttt ', '     ', '     ', '     '])
+    cone = [(0.0, 1.5), (3.0, 0.0)]
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    firs = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
+    down = lambda x: dict(steps=['down'] * 5, ends=[dict(**{'from': [x, 1], 'to': [x, 6]})])
+    assert make_zone.walked_over(zone, [down(2)], firs, cone) == [[2, 2, 150], [2, 3, 150]]
+    assert make_zone.walked_over(zone, [down(0)], firs, cone) == []
+    assert make_zone.walked_over(zone, [], firs, cone) == []
