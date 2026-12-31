@@ -373,6 +373,16 @@ def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_burst
     assert still['count'] == 3.0 and 'per_unit' not in still
 
 
+def test_a_lets_go_trail_fired_by_the_way_not_marked_once_goes_on_along_the_whole_way():
+    """BUG-c6de142b (WILL-O-WISP's flame trails): an emitter that fires as it travels holds no count, so `goes_on` passed it
+    over and its trail ended with its first 6 frames, before the fire had left the user."""
+    def of(once):
+        trail = block(bytes_=[(0x7f2, 1), (lg_particles.ONCE, once)], floats=[(0x800, 1.0), (0x824, 30.0)], ints=[(0x7fc, 6), (0x808, 2)])
+        return lg_particles.read(vfxb(trail, block()), goes_on=True)[0]
+    assert of(0).get('loop') is True and of(0)['per_unit'] == round(1 / 30, 6) and 'count' not in of(0)
+    assert 'loop' not in of(1) and of(1)['duration'] == 6
+
+
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
     # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
     assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]

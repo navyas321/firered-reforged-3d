@@ -33,6 +33,7 @@ mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
 mod ss_anne_screen;
+mod push_pose;
 mod truck_draw;
 mod desk_egg;
 mod desk_egg_shape;
@@ -1933,6 +1934,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, teleporter_screen::update.after(models::update))
         .add_systems(Update, ss_anne_screen::update.after(models::update))
         .add_systems(Update, truck_draw::update.after(models::update))
+        .add_systems(PostUpdate, push_pose::update.after(bevy::app::AnimationSystems).before(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, desk_egg::update.after(models::update))
         .add_systems(Update, ferry_screen::update.after(presentation::animate).after(battle_stage::camera))
         .add_systems(Update, roam_smoke::check)

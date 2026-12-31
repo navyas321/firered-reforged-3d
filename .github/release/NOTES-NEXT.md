@@ -28,4 +28,22 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: The Mew truck and its statue, doors that open, rocks that stand still
+
+The truck by the S.S. ANNE rolls as you push it, house doors open as you walk in, and things you press A on answer as they should. The list below is everything that changed since the last release.
+
+- The truck by the S.S. ANNE rolls as RED pushes it, throwing up dust, and uncovers the statue under it.
+- MEW answers when you press A on her in the Mansion's cellar.
+- A house's door opens as you walk into it, step by step too.
+- A battle no longer opens before its ground is there.
+- A room's own walls stay solid from every turn of the camera.
+- At a cave's way out no dark lines blink along the light.
+- Boulders, smashable rocks and small trees no longer turn round like people when you use them.
+- When you walk freely, A works on whatever is ahead of you.
+- The cook in Celadon's restaurant answers from behind the counter.
+- Turn the camera in a room and its corners stay closed.
+- Chairs face whoever sits in them, and doorways no longer cut your cap.
+- Stairs that showed as a black block are whole.
+- Cliffs on the Sevii Islands and in Navel Rock have closed sides, and Six Island's low ledge is one piece.
+- Altering Cave's walls and stones have FireRed's colours, and Tanoby Key's switches are round marks in the sand again.
+- Setup leaves more memory free for your other programs on a first install.
