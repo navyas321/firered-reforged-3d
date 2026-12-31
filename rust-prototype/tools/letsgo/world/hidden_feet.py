@@ -93,13 +93,17 @@ def pitch_of(room, walked, view, views):
             return at(step)
 
 
-def _faced(layers):
-    """[{the cells a sign, a thing or an act of the layers is faced from}]; a warp and a trigger are stood on."""
+def _faced(layers, walked):
+    """[{the cells a sign, a thing or an act of the layers is faced from}]; a warp and a trigger are stood on. A person nobody walks beside
+    stands behind a counter: he is talked to from two cells off (BUG-5e1a7b85's reach red: CELADON RESTAURANT's cook)."""
     out = []
     for layer in layers:
-        on = [(c, None) for k, c in layer.get('cells', {}).items() if not k.startswith(('warp:', 'trigger:'))]
-        for (x, z), behavior in on + [(a['cell'], a.get('behavior')) for a in layer.get('acts', [])]:
-            out.append({(x, z + 1)} if behavior in stood.NORTH else {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)})
+        on = [(k, c, None) for k, c in layer.get('cells', {}).items() if not k.startswith(('warp:', 'trigger:'))]
+        for name, (x, z), behavior in on + [('', a['cell'], a.get('behavior')) for a in layer.get('acts', [])]:
+            sides = {(x, z + 1)} if behavior in stood.NORTH else {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)}
+            if name.startswith('npc:') and not sides & walked:
+                sides = {(x + 2, z), (x - 2, z), (x, z + 2), (x, z - 2)}
+            out.append(sides)
     return out
 
 
@@ -116,7 +120,7 @@ def cells(zone, layers, drawn, views):
     view = view_of(views, layers[0].get('firered', ''))
     pitch = pitch_of(room, sorted(walked), view, views)
     named = unseen.held(layers, zone) | {tuple(s['cell']) for s in zone.get('spots', [])}
-    faced = _faced(layers)      # what A is pressed on keeps a cell to press it from: the layers are written already (R15)
+    faced = _faced(layers, walked)      # what A is pressed on keeps a cell to press it from: the layers are written already (R15)
     shut = []
     for x, z in asked:
         own = boxed(zone.get('cameras', []), x + .5, z + .5) or (pitch, view[1])

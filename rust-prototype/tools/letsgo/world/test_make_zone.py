@@ -2784,10 +2784,11 @@ def test_a_boulder_stands_level_with_the_ground_beside_it_and_in_no_pit():
 
 
 def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
+    # (the stair is its steps and banisters: 002 is the shaft's box alone, a black slab in the room, BUG-5e1a7c7c)
     with open(make_zone.DRESS, encoding='utf-8') as f:
         rows = json.load(f)['furnished']
     assert [(r['from'], r['cells'], r.get('turn')) for r in rows['two_island_game_corner'] if r['part'] == 'door01_t007r0401'] == [('t007r0401', [5, 1, 1, 0], 270)]
-    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairs_01_02_002'] == [('t007r0801', [0, 4, 2, 3])]
+    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairs_01_02_001|stairs_01_02_003'] == [('t007r0801', [0, 4, 2, 3])]
 
 
 def test_a_sheet_s_long_triangle_is_cut_at_the_zone_s_box_and_not_taken_or_left_whole(tmp_path):
@@ -2995,11 +2996,11 @@ def test_the_trainer_tower_s_stairs_stand_where_fire_red_s_do_and_a_stair_down_h
     stair = lambda rows, name: [(r['at'][0], r['at'][2], r['turn']) for r in rows if r['model'] == 'pieces/%s.glb' % name]
     floor = tiled((0x303, block(13, 6)), (0x30D, block(2, 6)))
     rows, _, taken = of(floor)
-    assert stair(rows, 'floor_stairs') == [(3.0, 7.0, 90)] and stair(rows, 'stairs_01_02_002') == [(14.0, 7.0, 90)]
+    assert stair(rows, 'floor_stairs') == [(3.0, 7.0, 90)] and stair(rows, 'stairs_01_02_001|stairs_01_02_003') == [(14.0, 7.0, 90)]
     wells = make_zone.stairwells(dict(zone='trainer_tower_x', tiled_rows=floor))
     assert wells == {(x, z) for x in (2, 3) for z in (6, 7)} and not wells & taken and (13, 6) in taken
     lobby = tiled((0x2E1, block(10, 1)))
-    assert stair(of(lobby)[0], 'stairs_01_02_002') == [(11.0, 2.0, 270)]
+    assert stair(of(lobby)[0], 'stairs_01_02_001|stairs_01_02_003') == [(11.0, 2.0, 270)]
     assert stair(of(tiled((0x363, block(2, 6))))[0], 'floor_stairs') == [(3.0, 7.0, 90)]
     assert make_zone.stairwells(dict(zone='trainer_tower_x', tiled_rows=lobby)) == set()
 
