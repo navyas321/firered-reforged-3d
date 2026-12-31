@@ -226,22 +226,20 @@ pub enum Way {
     South,
 }
 
-/// Task_DoorWarp: walking into a warp door. (case 0) the objects freeze, the sound plays and the door opens; (1) when it has opened he walks
-/// one step north; (2) when he stands still again the door closes behind him and he is not drawn; (3) when it has closed, (4) the screen
-/// fades out and the warp begins.
+/// Task_DoorWarp: walking into a warp door. He walks one step north as the door opens (its sound played by the caller as the task is made),
+/// and the screen fades out and the warp begins when he stands still.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entering {
     pub door: Door,
     case: u8,
-    sound: DoorSound,
     done: bool,
 }
 
 impl Entering {
-    pub fn new(sound: DoorSound) -> Self {
-        Entering { door: Door::Closed, case: 0, sound, done: false }
+    pub fn new() -> Self {
+        Entering { door: Door::Closed, case: 0, done: false }
     }
-    /// Whether the warp may complete: only after the door has opened, he has walked in and the door has closed (case 4 ran).
+    /// Whether the warp may complete: once his step has ended.
     pub fn warp_may_complete(&self) -> bool {
         self.done
     }
@@ -250,25 +248,17 @@ impl Entering {
         let mut out = None;
         // The warp task first (priority 10) ...
         match self.case {
+            // BUG-24511ded (the delay between maps): the step begins with the key and the warp with the step's end; FireRed waited for the
+            // door to open before the step and to close after it.
             0 => {
                 self.door = Door::Opening(0);
-                out = Some(Event::Sound(self.sound));
+                out = Some(Event::Walk(Way::North));
                 self.case = 1;
             }
-            1 if !self.door.running() => {
-                out = Some(Event::Walk(Way::North));
-                self.case = 2;
-            }
-            2 if still => {
-                self.door = Door::Closing(0);
-                out = Some(Event::Hide);
-                self.case = 3;
-            }
-            3 if !self.door.running() => self.case = 4,
-            4 => {
+            1 if still => {
                 out = Some(Event::FadeOutAndWarp);
                 self.done = true;
-                self.case = 5;
+                self.case = 2;
             }
             _ => {}
         }
@@ -399,7 +389,7 @@ mod tests {
     /// Runs Task_DoorWarp with a walk of `walk` frames (held movement set in a frame; he is still again `walk` frames later) and
     /// returns (frame of each event, frame the warp may complete).
     fn enter(walk: u32) -> (Vec<(u32, Event)>, u32) {
-        let mut e = Entering::new(DoorSound::Normal);
+        let mut e = Entering::new();
         let mut events = Vec::new();
         let mut walking_since: Option<u32> = None;
         for f in 0..400 {
@@ -431,7 +421,7 @@ mod tests {
             let (events, done) = enter(walk);
             assert_eq!(done, walk, "{events:?}");
         }
-        let mut e = Entering::new(DoorSound::Sliding);
+        let mut e = Entering::new();
         e.frame(false);
         assert!(!e.warp_may_complete() && e.door.running(), "the door opens while he walks");
     }

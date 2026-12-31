@@ -2042,7 +2042,8 @@ impl Game {
         if !m.in_bounds(tile) || !m.warp_doors.contains(&self.position) || m.stair_warp(self.position, NORTH).is_none() {
             return false;
         }
-        self.door_warp = Some(DoorWarp { cell: tile, entering: door_anim::Entering::new(door_anim::DoorSound::Normal), walked: false });
+        self.door_sounds.push(door_anim::DoorSound::Normal);
+        self.door_warp = Some(DoorWarp { cell: tile, entering: door_anim::Entering::new(), walked: false });
         self.door_frame(world);
         true
     }
@@ -2051,7 +2052,8 @@ impl Game {
         let m = world.map(&self.map);
         let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
         let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) else { return false };
-        self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
+        self.door_sounds.push(*sound);
+        self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(), walked: false });
         self.door_frame(world);
         true
     }
@@ -2060,16 +2062,12 @@ impl Game {
         let Some(mut dw) = self.door_warp.take() else { return };
         let still = dw.walked && self.motion.is_none();
         let event = dw.entering.frame(still);
-        if let Some(door_anim::Event::Sound(sound)) = event {
-            self.door_sounds.push(sound);
-        }
         match event {
             Some(door_anim::Event::Walk(door_anim::Way::North)) => {
                 // MOVEMENT_ACTION_WALK_NORMAL_UP: one step at the normal pace, whatever he rides.
                 self.motion = Some(Motion { from: self.position, to: dw.cell, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
                 dw.walked = true;
             }
-            Some(door_anim::Event::Hide) => self.door_hidden = true,
             Some(door_anim::Event::FadeOutAndWarp) => {
                 self.door_hidden = false;
                 // A laid zone's warp is on the cell before the door he walked into.
@@ -5972,7 +5970,7 @@ mod door_moving_tests {
         let door = Cell(3, 4);
         let has = |c: Cell| c == door;
         assert_eq!(g.door_moving(&has), door_anim::Door::Closed, "nothing under way");
-        let mut entering = door_anim::Entering::new(door_anim::DoorSound::Normal);
+        let mut entering = door_anim::Entering::new();
         entering.door = door_anim::Door::Open;
         g.door_warp = Some(DoorWarp { cell: door, entering, walked: false });
         assert_eq!(g.door_moving(&has), door_anim::Door::Open, "walking in");
