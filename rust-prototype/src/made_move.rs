@@ -6611,6 +6611,35 @@ mod tests {
         assert!((0..3).any(|a| (all.pos[a] - now.pos[a]).abs() > 0.05) && all.turn3 != born.turn3, "word 0 takes both");
     }
 
+    /// BUG-5e1a7c98: a card born on a joint that gives its turn lies as the joint does then (BONEMERANG's rings tumble with the
+    /// bone); they lay as the model faced. The joint's turn is told in the model, so it turns with the model's facing.
+    #[test]
+    fn a_card_takes_the_turn_of_the_joint_it_hangs_on() {
+        let quarter = std::f32::consts::FRAC_1_SQRT_2;
+        let long = |on_turn: i32, joint: bool, yaw: f32| {
+            let point_turn = if joint { format!(r#","point_turn":[[{quarter},0,0,{quarter}]]"#) } else { String::new() };
+            let made = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[
+                {{"at":0,"to":100,"do":"model","handle":19,"file":"m"}},
+                {{"at":0,"to":0,"do":"model_place","handle":19,"who":0,"node":2,"pos":[0,0,0]}},
+                {{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"on_turn":{on_turn},"offset":[0,0,0]{point_turn}}}]}},
+              "files":{{"f":[{{"count":1,"every":100,"duration":1,"life":60,"size":[50,50,50],"follows":true,"draw":"own","plane":[0.3,0,0]}}]}},"models":{{"m":"m.glb"}}}}"#
+            ))
+            .expect("the made-up move reads");
+            let turn = made.sprites(5., |_, _| Anchor { pos: [0.; 3], yaw }).remove(0).turn3.expect("a card of its own plane");
+            tilted([0., 1., 0.], turn)
+        };
+        for yaw in [0., 1.2] {
+            let (level, turned) = (long(1, false, yaw), long(1, true, yaw));
+            // a quarter about the model's x, the model faced `yaw`
+            let back = tilted(level, [0., -yaw, 0.]);
+            let want = tilted([back[0], -back[2], back[1]], [0., yaw, 0.]);
+            assert!((0..3).all(|a| (turned[a] - want[a]).abs() < 1e-4), "yaw {yaw}: {turned:?}, wanted {want:?} of {level:?}");
+            assert_eq!(long(0, true, yaw), long(0, false, yaw), "a follow that takes no turn takes none of the joint's");
+        }
+    }
+
     #[test]
     fn a_followers_own_turn_tips_its_set() {
         let made = |on_turn: i32, follow: &str, turn: &str| {
