@@ -49,7 +49,11 @@ impl Game {
             return false;
         }
         let m = world.map(&id);
-        let Some(boulder) = m.npcs.iter().find(|n| n.at == at && !n.invisible && n.pushable()) else { return false };
+        let stands = |at: Cell| m.npcs.iter().find(|n| n.at == at && !n.invisible && n.pushable());
+        // The dock's truck is drawn over its object's row and the one north of it, its back's middle on their seam: both take the push.
+        let side = || stands(at.offset(crate::SOUTH)).filter(|n| d == crate::EAST && n.script == crate::mew_truck::TRUCK_SCRIPT);
+        let Some(boulder) = stands(at).or_else(side) else { return false };
+        let at = boulder.at;
         // The boulder never leaves its map and never goes onto a door of a cave; its own collision (height, terrain, objects) decides the rest.
         let to = at.offset(d);
         if world.destination(&id, to) != Some((id.clone(), to)) || m.behavior(to) == MB_CAVE_DOOR {
