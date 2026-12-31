@@ -2200,3 +2200,26 @@ def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
         zone = _cave('.....', '.....', '.....', floor=[letter * 5, letter * 2 + 'o' + letter * 2, letter * 5], floor_kinds={letter: kind, 'o': 'pit'})
         half = made_ground.surface(zone, TOPS)
         assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind
+
+
+def test_the_face_of_a_dirt_top_that_looks_at_the_camera_wears_no_grass_fringe():
+    """SAFARI ZONE EAST's low step at the water: the brown cell's south face wore a strip of green blades over its rock (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['...', '...'], heights=[[81] * 3, [31] * 3], walls=['   '] * 2, floor=['ppp', 'ggg'],
+                floor_kinds=dict(g='grass', p='path'))
+    sides = made_ground.faces(zone, {}, lambda role: 'grass')['course_grass']
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    wear = {'course_grass': (None, dict(whole=dict(fringed(1.0), material=0), half=dict(fringed(0.5), material=0)), 1.0)}
+    mesh = made_ground.model_of({'course_grass': sides}, wear, donor)['meshes'][0]
+    face = list(struct.iter_unpack('<12f4B', mesh['data']))
+    assert face and all(round(p[10], 3) == -0.05 for p in face), {round(p[10], 2) for p in face}
+
+
+def test_a_tall_rock_corner_that_stands_out_into_water_comes_in():
+    """FireRed draws the raised ground's corner at the water round; ours stood square (BUG-5e1a7c25)."""
+    zone = dict(kind='route', cells=['~~~', '~##', '~##'], heights=[[0] * 3, [0, 81, 81], [0, 81, 81]], walls=['   ', ' rr', ' rr'],
+                floor=['   '] * 3, floor_kinds={})
+    half = made_ground.surface(zone, {})
+    assert half[2, 2][1] in ('rock', 'lid') and half[1, 1][1] == 'bed', (half[2, 2], half[1, 1])
+    assert made_ground.slant_points(zone, half) == {(2, 2): (0.25, 0.25)}
+    walked = dict(zone, cells=['~~~', '~..', '~..'])
+    assert not made_ground.slant_points(walked, made_ground.surface(walked, {})), 'a walked cell keeps its corner'

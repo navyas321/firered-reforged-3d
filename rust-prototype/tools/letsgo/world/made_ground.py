@@ -921,6 +921,9 @@ def slanted(zone, half):
     return half
 
 
+TALL_CORNER = 0.8      # cells over the water's bed: a lower rock keeps its own shape
+
+
 def slant_points(zone, half):
     """{(vi, vj) lattice point: (dx, dz) in cells} that moves the square corners of a slanting coast's land quarter onto one straight line,
     the cell's diagonal from corner to corner (FireRed's tile)."""
@@ -930,6 +933,15 @@ def slant_points(zone, half):
         if q in half and half[q][1] != 'bed':
             move = -0.25 * side, -0.25
             out[2 * x + 1 + side, 2 * z + 1] = out[2 * x + 1, 2 * z + 2] = move
+    if zone.get('kind') not in ('town', 'route'):
+        return out
+    # FireRed rounds the corner of a tall shut mass that stands out into water: it comes in a quarter on both lines (BUG-5e1a7c25)
+    for (i, j), (high, role) in half.items():
+        if role not in ('rock', 'lid') or zone['cells'][j // 2][i // 2] != '#':
+            continue
+        for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+            if all(half.get(n, (0, ''))[1] == 'bed' and high - half[n][0] >= TALL_CORNER for n in ((i + a, j), (i, j + b), (i + a, j + b))):
+                out[i + (a > 0), j + (b > 0)] = -0.25 * a, -0.25 * b
     return out
 
 
@@ -1914,7 +1926,7 @@ def course_mesh(courses, wear):
                     for i in range(3):
                         have[i] += n[i] / length
                 rows = band['rows']
-                worn = all(r['fringe'] for r in rows)
+                worn = all(r['fringe'] for r in rows) and not isinstance(side, DirtTop)      # no grass blades over a brown top
                 feet = [cave_along(side, side[i], p) for i, p in zip((0, 1, 1, 0), q)] if role == 'course_cave' else None
                 faces_.append((q, rows, worn, along, made[band['course']], feet))
                 # the camera looks north: a face that looks north is never seen, and its lip with it. The lip's own band is laid again,
@@ -1938,7 +1950,7 @@ def course_mesh(courses, wear):
                     lit = max((r for c in made for r in c['rows']), key=lambda r: sum(r['colour']))
                     span = rows[1]['up_value'] - rows[0]['up_value']
                     worn_lit = [dict(rows[i], colour=lit['colour'], up_value=lit['up_value'] + span * i) for i in (0, 1)]
-                    lips.append((turned, worn_lit, worn and not isinstance(side, DirtTop), along, made[band['course']], None))
+                    lips.append((turned, worn_lit, worn, along, made[band['course']], None))
         for q, rows, worn, along, profile, feet in faces_ + lips:
             for i, (p, row) in enumerate(zip(q, (rows[0], rows[0], rows[1], rows[1]))):
                 n = normals[p]
