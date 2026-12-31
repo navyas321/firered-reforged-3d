@@ -179,6 +179,9 @@ pub struct Step {
     pub on_pos: i32,
     pub on_turn: i32,
     pub on_scale: i32,
+    /// The turn inside its model of the point a follow hangs on (x y z w), a frame a place from the step's start; none where the
+    /// point never turns.
+    pub point_turn: Vec<[f32; 4]>,
     /// The screen's feedback (`feedback`): how much of the last picture, its size, turn in degrees and colour.
     pub weight: f32,
     pub zoom: f32,
@@ -3208,6 +3211,27 @@ impl Made {
         self.followed("particle", handle, frame).filter(|p| p.on_turn != 0).map_or([0.; 3], |p| p.turn.three().map(f32::to_radians))
     }
 
+    /// A card's or mesh's turn with that of the joint its set hangs on at `frame` put on top, where the follow takes the turn
+    /// (BUG-5e1a7c98). The joint's is told in its model, which stands faced `yaw`.
+    fn jointed(&self, handle: u32, frame: f32, yaw: f32, turn3: [f32; 3]) -> [f32; 3] {
+        let held = self.followed("particle", handle, frame).filter(|p| p.on_turn != 0 && !p.point_turn.is_empty());
+        let Some(p) = held else { return turn3 };
+        let at = (frame - p.at).clamp(0., (p.point_turn.len() - 1) as f32);
+        let (a, b) = (p.point_turn[at.floor() as usize], p.point_turn[at.ceil() as usize]);
+        // (the nearer of the two ways round, and a unit turn again after the mix)
+        let near = if (0..4).map(|i| a[i] * b[i]).sum::<f32>() < 0. { -1. } else { 1. };
+        let mixed: [f32; 4] = std::array::from_fn(|i| a[i] + (near * b[i] - a[i]) * at.fract());
+        let length = mixed.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+        let [x, y, z, w] = mixed.map(|v| v / length);
+        let cross = |u: [f32; 3], v: [f32; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        euler_yxz(|v| {
+            let v = tilted(tilted(v, turn3), [0., -yaw, 0.]);
+            let half = cross([x, y, z], v).map(|c| 2. * c);
+            let more = cross([x, y, z], half);
+            tilted(std::array::from_fn(|i| v[i] + w * half[i] + more[i]), [0., yaw, 0.])
+        })
+    }
+
     /// The turn about x and z (radians) a set's latest turn command gives it by `frame`, and its own turn beside the model it
     /// goes with; its turn about the upright is the way it faces (`sprites`).
     fn set_roll(&self, handle: u32, frame: f32) -> [f32; 3] {
@@ -3791,6 +3815,14 @@ impl Made {
             let [roll_x, _, roll_z] = self.set_roll(s.handle, if turns { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
             Some(born_card.map_or_else(|| lies.map_or(outer, |o| euler_yxz(|v| tilted(tilted(v, o), outer))), |born| euler_yxz(|v| tilted(born(v), outer))))
+        } else {
+            turn3
+        };
+        // What lies in a frame of its own takes the joint's turn: that of the set's time, as its place is (at birth for one that
+        // keeps its turn).
+        let turn3 = if e.draw == "own" || e.draw == "flat" {
+            let at = if Self::turns_with_set(e) { frame } else { born };
+            turn3.map(|t| self.jointed(s.handle, at, origin(at).1, t))
         } else {
             turn3
         };
