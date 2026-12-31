@@ -452,6 +452,8 @@ pub struct Emitter {
     pub fall: [f32; 3],
     /// Let's Go: the share of its way to its emitter's middle a particle covers each frame (0: none).
     pub converge: f32,
+    /// Let's Go, a field magnet: [power, the point x, y, z, then 1 for each axis it pulls on] (power 0: none).
+    pub magnet: [f32; 7],
     /// The emitter's own program works the fall out, over the frames as a whole (`fall_whole`), not frame by frame.
     #[serde(default)]
     pub fall_whole: bool,
@@ -2942,6 +2944,25 @@ impl Made {
         if orbit != [0.; 3] {
             own = tilted(own, orbit.map(|v| v * age));
         }
+        if e.magnet[0] != 0. {
+            // Frame by frame: the way by the speed, then the speed by its drag, its fall and the pull toward the point.
+            let [power, x, y, z, on @ ..] = e.magnet;
+            let mut place: [f32; 3] = std::array::from_fn(|a| start[a] + (r(4 + a as u32) - 0.5) * e.position_random);
+            let mut speed: [f32; 3] = std::array::from_fn(|a| (out_of[a] * keeps + direction[a] * push_now) * kept + outward[a]);
+            let (drag, age) = (if e.drag > 0. { e.drag } else { 1. }, age.max(0.));
+            for step in 0..age.ceil() as u32 {
+                let share = (age - step as f32).min(1.);
+                for a in 0..3 {
+                    place[a] += speed[a] * share;
+                    speed[a] = speed[a] * drag + e.fall[a];
+                    if on[a] != 0. {
+                        speed[a] += ([x, y, z][a] - place[a] - speed[a]) * power;
+                    }
+                }
+            }
+            // (the pull is the whole of the flight: what else was laid on above is kept out)
+            own = place;
+        }
         if e.converge > 0. {
             let left = (1. - e.converge.min(1.)).powf(age.max(0.));
             own = own.map(|v| v * left);
@@ -2953,7 +2974,7 @@ impl Made {
                 std::array::from_fn(|i| start[i] + (out_of[i] * keeps + direction[i] * push_now) * kept * gone + velocity[i] * keeps * a)
             })
         });
-        let fall = if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
+        let fall = if e.magnet[0] != 0. { [0.; 3] } else if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
         // (the emitter's own scale spreads what stands about it, not the emitter itself)
         std::array::from_fn(|a| scale[a] * (moved[a] + at_keys(&e.scale_over, stands, a + 1, 1.) * (own[a] + fall[a] + drift[a])))
     }
@@ -4511,6 +4532,20 @@ mod tests {
         };
         assert!(far(0.) > 0.1, "born out from the middle: {}", far(0.));
         assert!((far(10.) / far(0.) - 0.9f32.powi(10)).abs() < 1e-3, "{} {}", far(10.), far(0.));
+    }
+
+    /// TOXIC's drops (BUG-ad706e76): a field magnet brings particles born high above its point down to it, where without it they hang.
+    #[test]
+    fn a_magnet_draws_a_particle_down_to_its_point() {
+        let far = |emitter: &str, frame: f32| {
+            let m = lone(emitter);
+            let (centre, pos) = (anchor(0, 2).pos, m.sprites(frame, anchor)[0].pos);
+            (0..3).map(|a| (pos[a] - centre[a]).powi(2)).sum::<f32>().sqrt()
+        };
+        let still = r#"{"count":1,"life":80,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"drag":0.98,"magnet":[0.0035,0,0,0,1,1,1]}"#;
+        assert!(far(still, 27.) < far(still, 0.) * 0.2, "{} {}", far(still, 27.), far(still, 0.));
+        let loose = r#"{"count":1,"life":80,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"drag":0.98}"#;
+        assert!((far(loose, 27.) - far(loose, 0.)).abs() < 1e-3, "without it nothing moves them");
     }
 
     #[test]

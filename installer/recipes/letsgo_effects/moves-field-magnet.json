@@ -1,0 +1,7 @@
+{
+  "id": "moves-field-magnet",
+  "areas": ["moves"],
+  "changes": "A particle that a Let's Go effect pulls to a point is pulled to it",
+  "gains": "With Let's Go's files, TOXIC's drops come down on the foe",
+  "at": "2.2.10"
+}
