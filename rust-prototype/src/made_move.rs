@@ -1899,6 +1899,14 @@ impl Made {
     }
 
     /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
+    /// The picture from which a model that stood in the hidden user's place is gone: the one the user is back in (BUG-5e1a7c8e:
+    /// WITHDRAW's shell and WARTORTLE stood in each other at the cut home, the file ending the shell two frames after). Never, for a
+    /// model whose user does not come back while it stands.
+    fn cut_home(&self, model: &Step) -> f32 {
+        let user = |shown: bool| self.steps.iter().filter(move |v| v.what == "visible" && v.who == 0 && (v.visible != 0) == shown);
+        user(true).filter(|b| model.at < b.at && b.at <= model.to && user(false).any(|h| h.at < b.at)).map(|b| b.at).fold(f32::INFINITY, f32::min)
+    }
+
     pub fn lets_go(&self) -> bool {
         !self.screen
     }
@@ -2339,6 +2347,9 @@ impl Made {
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
+        // The colour a screen step names, at the thickest it runs: whether a tint falls from the sky goes by this, never by
+        // where its ramp has got to (BUG-5e1a7c8e: a black-blue on its way to 0.7 was drawn on the sky alone until it passed 0.5).
+        let mut named = [0.; 4];
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
@@ -2363,6 +2374,7 @@ impl Made {
                     let to = [s.colour[0], s.colour[1], s.colour[2], s.alpha];
                     let from = if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
                     back = std::array::from_fn(|i| mix(from[i], to[i]));
+                    named = [to[0], to[1], to[2], if k < 1. { from[3].max(to[3]) } else { to[3] }];
                 }
                 "screen_colour_on" => back_on = s.visible != 0,
                 "background" => arena = s.visible != 0,
@@ -2455,13 +2467,14 @@ impl Made {
         if !arena && !out.own_stage {
             let share = if back_on { back[3] } else { 0. };
             (back, back_on) = ([back[0] * share, back[1] * share, back[2] * share, 1.], true);
+            named = [0.; 4];
         }
         out.arena_gone = !arena;
         let behind = if back_on && back[3] > 0. { back } else { [0.; 4] };
         (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else { (behind, behind[3] > 0.) };
         out.under = if fade[3] > 0. { behind } else { [0.; 4] };
         // (by the file's own numbers, ahead of what follows)
-        out.falls = out.on_backdrop && falls(self.lets_go(), out.tint);
+        out.falls = out.on_backdrop && falls(self.lets_go(), named);
         // Let's Go's numbers for a screen colour are light, not screen values (HARDEN's violet ground in a film of the game): the
         // veil below is written as a screen value.
         if !self.screen {
@@ -2616,7 +2629,7 @@ impl Made {
     /// `models`, each placed one where its record's point was held (`stood`).
     pub fn models_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
         let mut out = Vec::new();
-        for s in self.steps.iter().filter(|s| s.what == "model" && s.at <= frame && frame <= s.to.max(s.at)) {
+        for s in self.steps.iter().filter(|s| s.what == "model" && s.at <= frame && frame <= s.to.max(s.at) && frame < self.cut_home(s)) {
             let Some(file) = self.models.get(&s.file) else { continue };
             let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= frame);
             if held("model_visible").is_some_and(|p| p.visible == 0) {
@@ -6083,6 +6096,27 @@ mod tests {
         assert!(!made("letsgo", "0,0,0").falls, "a black");
         assert!(!made("bdsp", "0.1,0,0").falls, "Brilliant Diamond's");
         assert!(!made("letsgo", "0.5,0.3,0.3").falls, "a bright colour");
+    }
+
+    /// BUG-5e1a7c8e, WITHDRAW's steps: a dark tint on its way to 0.7 lies flat from its first picture, and the shell is gone in the
+    /// picture its user is back.
+    #[test]
+    fn a_thick_dark_tint_never_falls_on_its_way_and_a_shell_is_gone_when_its_user_is_back() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":135,"steps":[
+                {"at":0,"to":0,"do":"screen_colour_on","visible":1},
+                {"at":13,"to":37,"do":"screen_colour","colour":[0,0,0.1],"alpha":0.7},
+                {"at":20,"to":135,"do":"model","handle":0,"file":"shell"},
+                {"at":60,"to":60,"do":"visible","who":0,"visible":0},
+                {"at":133,"to":133,"do":"visible","who":0,"visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        for frame in [14., 20., 29., 33., 40.] {
+            let stage = m.stage(frame, anchor);
+            assert!(stage.on_backdrop && !stage.falls, "{frame}: {:?}", stage.tint);
+        }
+        let shell = m.steps.iter().find(|s| s.what == "model").expect("the shell");
+        assert_eq!(m.cut_home(shell), 133.);
     }
 
     #[test]
