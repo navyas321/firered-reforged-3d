@@ -1246,6 +1246,15 @@ mod cut_tests {
         assert!(super::WGSL.contains("var colour = mix(p.second.rgb, p.first.rgb, t.rgb);"));
     }
 
+    /// The program's sum for two pictures added under the cut: the two alphas are not held to one before the particle's joins.
+    #[test]
+    fn two_added_pictures_pass_one_together_and_a_particle_of_no_alpha_keeps_the_dot_s_own_shape() {
+        let shows = |one: f32, two: f32| cut_alpha((one + two).min(2.0), 1.0, 0.0);
+        assert_eq!(shows(0.0, 50.0 / 255.0), 0.0, "a corner of the card: the second picture alone");
+        assert!(shows(1.0, 126.0 / 255.0) > 0.9, "the dot's middle");
+        assert!(super::WGSL.contains("t.a = min(one.a + two.a, select(1.0, 2.0, p.added.w > 0.5 && p.added.w < 1.5));"));
+    }
+
     #[test]
     fn a_cut_particle_loses_its_faint_texels_first() {
         assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp((p.first.a + t.a - 1.0) * 2.0, 0.0, 1.0);"));
