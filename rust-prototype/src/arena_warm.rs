@@ -93,3 +93,20 @@ pub(crate) fn warm_arena(mut c: Commands, screen: Res<battle_screen::Screen>, s:
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BUG-5e1a7c74: the kinds of drawing a room asks for beyond the places outdoors are drawn unseen once, after the arenas.
+    #[test]
+    fn the_rooms_kinds_are_drawn_once_after_the_arenas() {
+        let mut state = Warmed { queue: vec!["arena".into()], ..Default::default() };
+        let drawn: Vec<String> = std::iter::from_fn(|| next_file(&mut state, Some("zones"))).collect();
+        assert_eq!(drawn.len(), 1 + ROOM_KIT.len(), "{drawn:?}");
+        assert_eq!(drawn[0], "arena");
+        assert!(ROOM_KIT.iter().all(|file| drawn.contains(&format!("zones/{file}"))));
+        assert_eq!(next_file(&mut state, Some("zones")), None, "once in a run of the game");
+        assert_eq!(next_file(&mut Warmed::default(), None), None, "no made world: nothing of it");
+    }
+}

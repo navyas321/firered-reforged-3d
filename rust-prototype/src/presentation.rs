@@ -8587,6 +8587,21 @@ fn sun_casts(off: Option<std::ffi::OsString>) -> bool {
 }
 
 #[cfg(test)]
+mod gate_dark_tests {
+    use super::*;
+
+    /// BUG-5e1a7c74 (a gate house black 3.6 s at its first door): Bevy builds every mesh pipeline anew for a camera that lost its
+    /// fog, so indoors the camera keeps one, and it shows nothing.
+    #[test]
+    fn indoors_the_camera_keeps_a_fog_that_shows_nothing() {
+        let out = camera_fog(true, Some(Color::WHITE)).expect("the haze");
+        assert!(matches!(out.falloff, FogFalloff::Linear { start, end } if start == 28. && end == 120.));
+        let room = camera_fog(true, None).expect("a fog indoors too");
+        assert!(matches!(room.falloff, FogFalloff::Linear { start, end } if start > 1e6 && end > start), "nothing is that far");
+        assert!(camera_fog(false, None).is_none() && camera_fog(false, Some(Color::WHITE)).is_none(), "effects off: none anywhere");
+    }
+}
+#[cfg(test)]
 mod sun_tests {
     #[test]
     fn the_suns_shadows_are_off_only_when_a_tool_asks() {
