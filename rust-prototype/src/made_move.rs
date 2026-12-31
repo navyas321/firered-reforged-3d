@@ -1968,6 +1968,11 @@ impl Made {
         steps.retain(|_| keep.next() == Some(true));
         steps.retain(|s| s.user.is_none_or(|u| u == user));
         let (screen, mut files) = (game == "bdsp", file.files);
+        // A child's own delay is not added: its particles are born at its share of its parent's life (BUG-5e1a7c92). Brilliant
+        // Diamond's is left as read.
+        for e in files.values_mut().flatten().filter(|e| !screen && e.born_of.is_some()) {
+            e.delay = 0.;
+        }
         for picture in files.values_mut().flatten().filter_map(|e| e.picture.as_mut()) {
             picture.screen = screen;
             for worn in [&mut picture.second, &mut picture.third].into_iter().flatten() {
