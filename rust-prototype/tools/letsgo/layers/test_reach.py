@@ -152,7 +152,8 @@ def shut_in(zones, layers, small=6):
         floor = {(x, y) for y, row in enumerate(zones[name]["cells"]) for x, c in enumerate(row) if c in ".~"}
         floor = floor - {tuple(b["cell"]) for x in mine for b in x.get("blocked", [])} | {tuple(c) for x in mine for c in x.get("open", [])}
         floor -= {tuple(c) for d in zones[name].get("doors", []) for c in d.get("cells", [])}      # stepped on, one is gone from the floor
-        gates = {tuple(c) for x in mine for g in x.get("gates", []) if g.get("shut") for c in g["cells"]}
+        # (a gate before a way a script shows, `veils`, shuts in nobody: he comes there by that way, so it was open before him)
+        gates = {tuple(c) for x in mine for g in x.get("gates", []) if g.get("shut") and not g.get("veils") for c in g["cells"]}
         for start in sorted(cells - gates):
             got, todo, met = {start}, [start], False
             for x, y in todo:
@@ -172,6 +173,13 @@ def test_a_landing_in_a_pocket_behind_a_gate_is_told_from_one_on_open_floor():
     zones["a"]["cells"] = ["........", "........"]
     zones["a"]["doors"] = [{"cells": [[0, 1]]}]      # the ladder itself, under the landing: floor past it is no way on
     assert shut_in(zones, [layer]) == [("a", (0, 0))]
+
+
+def test_a_landing_behind_a_gate_before_a_hidden_way_is_not_shut_in():
+    zones = {"a": {"cells": ["....."], "doors": [{"cells": [[0, 0]], "to": "b"}]}, "b": {"cells": ["."], "doors": [{"to": "a", "arrive": [1, 0]}]}}
+    gate = {"shut": True, "cells": [[2, 0]]}
+    assert shut_in(zones, [{"zone": "a", "gates": [gate]}]) == [("a", (1, 0))]
+    assert shut_in(zones, [{"zone": "a", "gates": [dict(gate, veils=True)]}]) == []
 
 
 @pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
