@@ -398,8 +398,71 @@ pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_nat
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
+/// What `spawn` reads of one zone lying at one offset.
+pub(super) struct ZoneRead {
+    model: String,
+    placed: Vec<firered_native_prototype::world_zone::Placed>,
+    clip: Option<std::sync::Arc<super::scene_anim::SceneAnimData>>,
+    doors: Vec<([f32; 3], Vec<Cell>)>,
+    healers: Vec<[f32; 3]>,
+    heals: Vec<firered_native_prototype::world_zone::Heal>,
+    taken: Vec<([f32; 3], Cell)>,
+    later: Vec<(String, [f32; 3], Vec<firered_native_prototype::world_zone::When>)>,
+    sky: bool,
+    barred: Vec<(String, Vec3, Vec<Cell>)>,
+}
+
+/// The reads of the zones of the next view, by (zone, offset, shown layout), done on the walk up.
+type Reads = std::collections::HashMap<(String, Cell, Option<String>), ZoneRead>;
+
+fn read_zone(folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&str>) -> Option<ZoneRead> {
+    let mut placed = match drawing(folder, zone, offset) {
+        Err(e) => {
+            error!("zone {zone}: {e}");
+            return None;
+        }
+        Ok(placed) => placed,
+    };
+    // The zone's own moving materials (FORM.md), for its model.
+    let mut model = format!("models/{zone}.glb");
+    // A place showing another of its layouts is drawn by that layout's own model, where the maker made one.
+    if let Some(shaped) = form.map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file()) {
+        placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
+        model = shaped;
+    }
+    let clip = clip_of(folder, zone);
+    let doors = leaves(folder, zone, offset).unwrap_or_else(|e| {
+        error!("zone {zone}: its doors' leaves: {e}");
+        Vec::new()
+    });
+    let healers = firered_native_prototype::world_zone::machines(folder, zone, offset);
+    let heals = firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_else(|e| {
+        error!("zone {zone}: its healing machine's heal: {e}");
+        Vec::new()
+    });
+    let taken = removable(folder, zone, offset).unwrap_or_else(|e| {
+        error!("zone {zone}: its removable things: {e}");
+        Vec::new()
+    });
+    let later = appearing(folder, zone, offset).unwrap_or_else(|e| {
+        error!("zone {zone}: the pieces that appear: {e}");
+        Vec::new()
+    });
+    let sky = firered_native_prototype::world_zone::light(folder, zone).as_deref() == Some("default");
+    let barred = gate_pieces(folder, zone, offset).unwrap_or_else(|e| {
+        error!("zone {zone}: its gates: {e}");
+        Vec::new()
+    }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
+    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, later, sky, barred })
+}
+
+/// The read of a zone: the one done on the walk up, else done now.
+fn take_read(reads: &mut Reads, folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&str>) -> Option<ZoneRead> {
+    reads.remove(&(zone.to_string(), offset, form.map(str::to_owned))).or_else(|| read_zone(folder, zone, offset, form))
+}
+
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    standing: &mut std::collections::HashMap<String, Vec<Entity>>, ahead: &std::collections::HashSet<Entity>, at: Cell) {
+    standing: &mut std::collections::HashMap<String, Vec<Entity>>, ahead: &std::collections::HashSet<Entity>, at: Cell, ready: Option<&mut ZonesAhead>) {
     let Some((folder, name)) = &zones.0 else { return };
     let _slow = super::presentation::Slow::new("zone_spawn");
     // A gate with a model is the zone's own object, which stands there as a piece.
@@ -408,44 +471,15 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     let shown = shown(m, laid, at);
     // (card crossing-spans: the files read for each zone, apart from the pieces made of them; one [SLOW] zone_reads line a call)
     let mut reads = std::time::Duration::ZERO;
+    let mut none = Reads::default();
+    let reads_ahead = ready.map_or(&mut none, |ahead| &mut ahead.reads);
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
         let from = std::time::Instant::now();
-        match drawing(folder, &zone, offset) {
-            Err(e) => error!("zone {zone}: {e}"),
-            Ok(placed) => {
-                // The zone's own moving materials (FORM.md), for its model.
-                let mut model = format!("models/{zone}.glb");
-                // A place showing another of its layouts is drawn by that layout's own model, where the maker made one.
-                let mut placed = placed;
-                if let Some(shaped) = m.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file()) {
-                    placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
-                    model = shaped;
-                }
-                let clip = clip_of(folder, &zone);
-                let doors = leaves(folder, &zone, offset).unwrap_or_else(|e| {
-                    error!("zone {zone}: its doors' leaves: {e}");
-                    Vec::new()
-                });
-                let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
-                let heals = firered_native_prototype::world_zone::heals(folder, &zone, offset).unwrap_or_else(|e| {
-                    error!("zone {zone}: its healing machine's heal: {e}");
-                    Vec::new()
-                });
-                let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
-                    error!("zone {zone}: its removable things: {e}");
-                    Vec::new()
-                });
-                let later = appearing(folder, &zone, offset).unwrap_or_else(|e| {
-                    error!("zone {zone}: the pieces that appear: {e}");
-                    Vec::new()
-                });
-                let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
-                let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
-                    error!("zone {zone}: its gates: {e}");
-                    Vec::new()
-                }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
+        match take_read(reads_ahead, folder, &zone, offset, m.layout_showing()) {
+            None => {}
+            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, later, sky, barred }) => {
                 // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
                 let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
@@ -936,6 +970,10 @@ fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end
 pub(super) struct ZonesAhead {
     of: Option<(String, String)>,
     held: Vec<Handle<Scene>>,
+    /// The models of the people behind the door he walks up to: the darkness waited for them.
+    people: Vec<Handle<Scene>>,
+    /// The reads of the next view's zones, for the crossing's `spawn`.
+    pub(super) reads: Reads,
     /// The next view's pieces that can be made before they are seen, nearest first.
     waiting: Vec<Waiting>,
     /// The next view's files being read on a background task: what stands made ahead is left as it is until they are.
@@ -945,6 +983,7 @@ pub(super) struct ZonesAhead {
 /// What the task has read of the next view: the model files of the zones new to it, and its pieces that can be made ahead as
 /// (`Stood` key, asset file, where, how far).
 struct NextView {
+    reads: Reads,
     files: std::collections::BTreeSet<String>,
     pieces: Vec<(String, String, Transform, f32)>,
 }
@@ -1037,14 +1076,42 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
         .collect()
 }
 
-/// Asks for the models and pieces of the zones a walk over the nearest border would bring into view.
+/// The model keys of the people of `id`, each once.
+fn people_keys(world: &firered_native_prototype::World, id: &str) -> Vec<&'static str> {
+    let table = firered_native_prototype::people_models::table();
+    let mut out: Vec<&'static str> = Vec::new();
+    for n in world.map(id).npcs.iter().filter(|n| table.is_person(&n.graphics)) {
+        if let Some(key) = super::models::npc_key(&n.graphics).filter(|k| !out.contains(k)) {
+            out.push(key);
+        }
+    }
+    out
+}
+
+/// How near a door is (cells, the longer way) before the map behind it is asked for.
+const DOOR_AHEAD: i32 = 4;
+
+/// The map behind the nearest door within `DOOR_AHEAD` cells of `cell`: a room from the open, or the way out of one. A door is a way
+/// into the next map as a border is, and its files were first asked under the fade's black (BUG-24511ded).
+fn door_ahead(world: &firered_native_prototype::World, map: &firered_native_prototype::Map, cell: Cell) -> Option<String> {
+    let far = |at: Cell| (at.0 - cell.0).abs().max((at.1 - cell.1).abs());
+    map.warps.iter().filter(|w| far(w.at) <= DOOR_AHEAD && w.to_indoor.is_some() && w.map != map.id && !world.map(&w.map).heights.is_empty())
+        .min_by_key(|w| far(w.at)).map(|w| w.map.clone())
+}
+
+/// Asks for the models and pieces of the zones a walk through a door near by, or over the nearest border, would bring into view.
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
-    mut at: Local<Option<(String, i32, i32, u8)>>) {
+    catalog: Option<Res<super::models::Catalog>>, mut at: Local<Option<(String, i32, i32, u8)>>) {
+    // (the place has changed and is not drawn yet: what was asked for it stands until the rebuild has taken it)
+    if s.dirty {
+        return;
+    }
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     // What the task has read is taken up first, also while he stands: only the asking of the files is left for the frame.
     if let Some(read) = ahead.reading.as_mut().and_then(|task| bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))) {
         ahead.reading = None;
         // (the same paths `spawn` asks, so what has landed is what it draws)
+        ahead.reads = read.reads;
         ahead.held = read.files.into_iter().map(|file| server.load(GltfAssetLabel::Scene(0).from_asset(file))).collect();
         let mut waiting: Vec<Waiting> = read.pieces.into_iter()
             .map(|(key, file, at, far)| Waiting { key, scene: server.load(GltfAssetLabel::Scene(0).from_asset(file)), at, far }).collect();
@@ -1060,15 +1127,22 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     *at = Some(state);
     let map = s.world.map(&s.game.map);
     let held_via = ahead.of.as_ref().map(|of| of.1.as_str());
-    let via = (!map.indoor && !map.heights.is_empty()).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via, pace)).flatten();
+    let made = !map.heights.is_empty();
+    let door = made.then(|| door_ahead(&s.world, map, cell)).flatten();
+    let through = door.is_some();
+    let via = door.or_else(|| (made && !map.indoor).then(|| super::presentation::border_ahead(&s.world, &map.id, (cell.0, cell.1), held_via, pace)).flatten());
     let of = via.map(|via| (map.id.clone(), via));
     if of == ahead.of {
         return;
     }
     ahead.of = of;
     let Some((here, via)) = ahead.of.clone() else {
-        (ahead.reading, ahead.held, ahead.waiting) = Default::default();
+        (ahead.reading, ahead.held, ahead.waiting, ahead.reads, ahead.people) = Default::default();
         return;
+    };
+    ahead.people = match &catalog {
+        Some(catalog) if through => people_keys(&s.world, &via).into_iter().filter(|k| catalog.has(k)).map(|k| catalog.scene(k)).collect(),
+        _ => Vec::new(),
     };
     // Only what the game itself knows is gathered here; every file of the next view is read and parsed on the task.
     let laid = s.world.laid.as_deref();
@@ -1085,6 +1159,7 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     let form = next.layout_showing().map(str::to_owned);      // (the task outlives the borrow of the game)
     // (every zone of the view he walks to, the standing ones too: its things rest on their faces, which the crossing must not read)
     let things: Vec<String> = shown(next, laid, Cell::default()).into_iter().map(|(zone, _)| zone).collect();
+    let view: Vec<(String, Cell)> = shown(next, laid, Cell::default());
     let (folder, name) = (folder.clone(), name.clone());
     ahead.reading = Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
         for zone in &things {
@@ -1105,7 +1180,15 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
                 pieces.push((stood_key(&zone, &p, offset), format!("{name}/{}", p.file), at, (at.translation + off).distance_squared(player)));
             }
         }
-        NextView { files, pieces }
+        // (through a door the place is made anew under the black: its files are held, and none of its pieces stands ahead)
+        if through {
+            pieces.clear();
+        }
+        let reads = view.into_iter().filter_map(|(zone, offset)| {
+            let read = read_zone(&folder, &zone, offset, form.as_deref())?;
+            Some(((zone, offset, form.clone()), read))
+        }).collect();
+        NextView { files, pieces, reads }
     }));
 }
 
@@ -1418,12 +1501,12 @@ mod tests {
 
     /// Puts the door at (3, 4) of the drawn map where FireRed's door sequence would have it; None: no sequence is under way.
     fn walking_through(app: &mut App, door: Option<firered_native_prototype::door_anim::Door>) {
-        use firered_native_prototype::{Cell, DoorExit, door_anim};
+        use firered_native_prototype::{Cell, DoorWarp, door_anim};
         let game = &mut app.world_mut().resource_mut::<crate::Simulation>().game;
-        game.door_exit = door.map(|door| {
-            let mut exiting = door_anim::Exiting::new(door_anim::DoorSound::Normal);
-            exiting.door = door;
-            DoorExit { map: game.map.clone(), cell: Cell(3, 4), out: Cell(3, 5), exiting }
+        game.door_warp = door.map(|door| {
+            let mut entering = door_anim::Entering::new();
+            entering.door = door;
+            DoorWarp { cell: Cell(3, 4), entering, walked: false }
         });
     }
 
