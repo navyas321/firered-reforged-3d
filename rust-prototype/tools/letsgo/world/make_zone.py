@@ -3025,6 +3025,13 @@ def cliff_profiles(romfs, world, work, asked):
     return [(donors[name], roles) for name, roles in wear.items()], {row: sorted(parts) for row, parts in rows.items()}
 
 
+def top_gain(want, floor, top):
+    """What a cave's top picture's tones are taken times, so that its mean over the floor picture's mean is `want`, FireRed's ratio for the
+    place (dress.json `cave_top_ratio`, BUG-5e1a7c4c). `floor`, `top`: the two pictures' mean colours; a black top is left as it is."""
+    dark = sum(top)
+    return want * sum(floor) / dark if dark else 1
+
+
 def cliff_row(role, zone, sets):
     """Which row of dress.json `cliffs` a side wears: by the ground on top of it, then by the place, then FireRed's tileset (`cliff_sets`)."""
     if role == 'sand':
