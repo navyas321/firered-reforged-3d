@@ -322,7 +322,7 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
 
 /// Whether the field's own keys (SELECT, the ride button) may act on the field as it stands.
 fn field_keys_open(field: &field_screen::Field, game: &firered_native_prototype::Game) -> bool {
-    field_screen::field_takes_keys(field, game)
+    !game.screen_held && field_screen::field_takes_keys(field, game)
 }
 
 pub(super) fn handle(

@@ -768,6 +768,7 @@ pub(super) fn can_open(
         && !p.title
         && !battle.active
         && !returning
+        && !s.game.screen_held
         && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
         && !session.state.party.is_empty()
