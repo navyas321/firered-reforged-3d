@@ -1076,7 +1076,7 @@ def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_pat
     (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, kind=kind, origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
     assert name in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
     pieces = json.loads((tmp_path / 'models' / (name + '.json')).read_text())['pieces']
-    assert {tuple(box_of(tmp_path / p['model'])[1]) for p in pieces} - {('bm_combg_made',), ('wall_cap',)} == {(floor,), tuple(sorted(rest))}      # (a room's black lid and the cap on its sill)
+    assert {tuple(box_of(tmp_path / p['model'])[1]) for p in pieces if not p.get('fourth_wall')} - {('bm_combg_made',), ('wall_cap',)} == {(floor,), tuple(sorted(rest))}      # (a room's black lid and the cap on its sill; its south wall apart)
 
 
 def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_stands_in_it(tmp_path, monkeypatch):

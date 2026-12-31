@@ -5807,18 +5807,24 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
-    def piece(these, worn, own=None):
-        """One piece of `these` quads in the donor's material `worn` = (source, material, _), else in our own flat colour `own`."""
+    def piece(these, worn, own=None, mark=''):
+        """One piece of `these` quads in the donor's material `worn` = (source, material, _), else in our own flat colour `own`; `mark`: ends its
+        material's name, and the row says `fourth_wall`."""
+        def named(model, settings):
+            if mark:
+                model = dict(model, materials=[dict(m, name=m['name'] + mark) for m in model['materials']])
+                settings = [dict(s, name=s['name'] + mark) if isinstance(s, dict) and 'name' in s else s for s in settings]
+            return model, settings
         if worn:
             source, number, _ = worn
-            model, settings = made_rooms.model_of(these, number, (source[0], source[1]))
+            model, settings = named(*made_rooms.model_of(these, number, (source[0], source[1])))
             made, more = made_piece(world, model, (source[0], settings, source[2]), zone)
         else:
             shape, theirs, folder = made_gates.own(own, 1)
-            model, settings = made_rooms.model_of(these, 0, (shape, theirs))
+            model, settings = named(*made_rooms.model_of(these, 0, (shape, theirs)))
             made, more = made_piece(world, model, (shape, settings, Pictures(world, folder)), zone)
             shutil.rmtree(folder, ignore_errors=True)
-        out.append(dict(made, dress='wall'))
+        out.append(dict(made, dress='wall', **({'fourth_wall': True} if mark else {})))
         files.update(more)
 
     # the black over the walls and on a thick south wall: the donor room's own plane's material, else black by rule under that name
@@ -5828,6 +5834,12 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
                             ('black', black, 'bm_combg_made'), ('foot', None, 'post_foot'), ('band', None, 'post_ring'), ('mark', None, 'floor_lamp'), ('brick', (north or {}).get('brick'), None), ('pillar', (north or {}).get('pillar'), None)):
         if quads.get(kind):
             piece(quads[kind], worn, own)
+    if zone.get('kind') in ('room', 'gate'):      # the side it lacks, under a name the game knows (BUG-5e1a7c5d)
+        ways = {tuple(c) for d in zone.get('doors', ()) if d.get('dir') == 'south' for c in d['cells']}
+        south = made_rooms.fourth(cells, height, repeat, dress.get('room_bands') or (), ways, sky)
+        if south:
+            piece(south['wall'], worn_, mark='_fourthwall')
+            piece(south['black'], black, 'bm_combg_made', mark='_fourthwall')
     if not sky:      # a roof is open
         piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, made_rooms.BLACK_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
     return out, files, found
@@ -7265,7 +7277,8 @@ def solid_of(world, zone, model, rows):
         if model:
             yield from made_triangles(data(model))
         for row in rows:
-            yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
+            if not row.get('fourth_wall'):      # the wall that gives way is no solid to the camera's own rules (BUG-5e1a7c5d)
+                yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
     return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
 
 
