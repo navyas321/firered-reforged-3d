@@ -183,6 +183,9 @@ def added(world, data, say):
             faces = wall_kinds.face_rows(maps[name], zone['cells'])
             if any('U' in row for row in faces):      # a south wall is told by its tile
                 zone['south_faces'] = faces
+            rim = wall_kinds.rim_rows(maps[name], zone['cells'])
+            if any('R' in row for row in rim):      # FireRed's rim rock over water wears rock (made_ground.rock_field)
+                zone['rim_rock'] = rim
             rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
             if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
                 zone['south_walls'] = rows
