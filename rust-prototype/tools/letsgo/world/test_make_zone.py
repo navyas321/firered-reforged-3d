@@ -7194,7 +7194,7 @@ def test_a_mark_lies_on_the_top_of_what_its_cell_is_drawn_with_and_a_run_of_mat_
 
 
 def test_every_mark_s_kind_is_a_shape_of_its_own_in_its_own_colours():
-    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'gravel', 'door_mat', 'blue_carpet', 'floor_blot'):
+    for kind in ('snow_lumps', 'sand_dimples', 'floor_crack', 'door_mat', 'blue_carpet', 'floor_blot'):
         shape = make_zone.made_gates.parts(kind, 1)
         assert shape and all(name in make_zone.made_gates.OWN and box[3] <= 0.3 and -0.5 <= box[0] < box[1] <= 0.5 for name, box in shape), kind
 
@@ -7232,9 +7232,39 @@ def test_one_great_tree_of_three_cells_by_two_stands_once():
     zone = dict(zone='z', cells=['.....', '.###.', '.###.', '.....'], walls=['     ', ' ttt ', ' ttt ', '     '])
     dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
     stood = [p for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree']
-    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.75)]
+    assert [(p['at'], p['scale'][0]) for p in stood] == [([2.5, 0.0, 2.0], 0.5)]
     wide = dict(zone='z', cells=['......', '.####.', '.####.', '......'], walls=['      ', ' tttt ', ' tttt ', '      '])
     assert len([p for p in make_zone.dressed(wide, dress, ground=False) if p['model'] == 'tree']) == 2, 'four wide: two trees of two, as before'
+
+
+def _trees_of(rows, walls):
+    zone = dict(zone='z', cells=rows, walls=walls)
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    return sorted((p['at'], p['scale'][0]) for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree')
+
+
+def test_a_lone_tree_drawn_over_three_columns_stands_once():
+    """BUG-5e1a7c48: Birth Island's tip has SEVEN tree cells, the crown's tip beside the three by two; four firs stood."""
+    rows = ['.....', '.###.', '.###.', '.###.', '.....']
+    assert _trees_of(rows, ['     ', ' ttt ', ' ttt ', ' ttt ', '     ']) == [([2.5, 0.0, 3.0], 0.5)]
+    tip = ['.....', '..#..', '.###.', '.###.', '.....']
+    assert _trees_of(tip, ['     ', '  t  ', ' ttt ', ' ttt ', '     ']) == [([2.5, 0.0, 3.0], 0.5)]
+
+
+def test_a_lone_pair_one_cell_over_the_other_stands_once():
+    assert _trees_of(['...', '.#.', '.#.', '...'], ['   ', ' t ', ' t ', '   ']) == [([1.5, 0.0, 2.0], 0.5)]
+
+
+def test_blocks_and_woods_keep_their_trees():
+    def shape(w, d):
+        rows = ['.' * (w + 2)] + ['.' + '#' * w + '.'] * d + ['.' * (w + 2)]
+        walls = [' ' * (w + 2)] + [' ' + 't' * w + ' '] * d + [' ' * (w + 2)]
+        return [at for at, _ in _trees_of(rows, walls)]
+    assert shape(2, 2) == [[2.0, 0.0, 2.0]]
+    assert shape(2, 3) == [[2.0, 0.0, 3.0]]
+    assert len(shape(4, 2)) == 2
+    assert len(shape(2, 4)) == 2
+    assert shape(1, 1) == [[1.5, 0.0, 1.5]]
 
 
 def test_a_window_on_a_gate_s_wall_keeps_clear_of_the_column_painted_in_the_wall():

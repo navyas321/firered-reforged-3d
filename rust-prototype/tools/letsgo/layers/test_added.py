@@ -3,6 +3,7 @@ import glob
 import wall_kinds
 import json
 import os
+import sys
 
 import pytest
 
@@ -509,7 +510,7 @@ def test_fire_red_s_own_tiles_hold_the_case_s_pair_at_three_island_s_cell_alone(
 
 @pytest.mark.parametrize("name,kind,cells", [
     ("icefall_cave_1f", "snow_lumps", 1), ("mt_ember_ruby_path_b3f", "floor_crack", 10), ("mt_ember_ruby_path_b3f", "sand_dimples", 1),
-    ("birth_island_exterior", "gravel", 2), ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),
+    ("three_island_house1", "door_mat", 2), ("celadon_prize_room", "door_mat", 3),
     ("route16_gate_1f", "door_mat", 12), ("route16_gate_1f", "blue_carpet", 33)])
 def test_a_mark_firered_draws_on_a_floor_or_a_rock_s_top_is_named_in_the_layer(name, kind, cells):
     """FireRed's snow lumps, cracks, dimples, gravel, exit mats and the gate's carpet had nothing of ours on their cells (R15)."""
@@ -519,6 +520,39 @@ def test_a_mark_firered_draws_on_a_floor_or_a_rock_s_top_is_named_in_the_layer(n
 
 def test_a_mark_s_tile_number_is_its_own_tileset_s():
     assert make.marks_of(dict(PLACE, tilesets=["primary/building", "secondary/trainer_tower"])) == []
+
+
+def test_a_tile_laid_as_ground_takes_no_mark():
+    """BUG-5e1a7c48: two tiles of Birth Island's grey ground were answered twice, as floor and as a mark lying on it."""
+    place = dict(PLACE, tilesets=["primary/general", "secondary/sevii_islands_67"], tiles=["...."], cells=[0x359, 0x35A, 0x332, 0x008])
+    assert make.marks_of(place) == []
+    assert make.marks_of(real("birth_island_exterior")) == []
+
+
+def test_no_mark_names_a_tile_a_ground_table_names():
+    from world import added_cells
+    bad = [(name, hex(m)) for name, marks in make.MARKS.items() for m in marks
+           if added_cells.ground_tile(["primary/" + name, "secondary/" + name], m)]
+    assert bad == []
+
+
+def test_lone_trees_and_who_stands_or_walks_on_their_cells():
+    """Told, not judged yet: a person or an event of the place on a lone tree's cells, beside the stem (Birth Island: DEOXYS)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "world"))
+    import make_zone
+    for name in ("birth_island_exterior", "green_path", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west", "water_path"):
+        place = real(name)
+        letters = make.wall_kinds.of(place, make.zone(place, {"floor": "lawn", "light": "day"})["cells"])
+        timber = {(x, z) for z, row in enumerate(letters) for x, c in enumerate(row) if c == "t"}
+        people = {tuple(e["at"]) for key in ("npcs", "coords", "signs") for e in place.get(key, []) or []}
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "field.json"), encoding="utf-8") as f:
+            field = json.load(f)
+        for walk in make.layer(place, make.zone(place, {"floor": "lawn", "light": "day"}), field)["walks"]:      # the cells a scene's walk crosses
+            for end in walk.get("ends", []):
+                (x0, z0), (x1, z1) = end["from"], end["to"]
+                people |= {(x, z0) for x in range(min(x0, x1), max(x0, x1) + 1)} | {(x1, z) for z in range(min(z0, z1), max(z0, z1) + 1)}
+        for cells, x, z in make_zone.lone_trees(timber):
+            print(name, "stem", (x, z), "tree cells", sorted(cells), "people and events on them", sorted(people & cells))
 
 
 def test_the_sides_of_birth_island_s_great_tree_are_tree():
