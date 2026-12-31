@@ -51,3 +51,4 @@ The game pauses less when you walk into a town or onto a route. The list below i
 - White foam lies along shores, round sea rocks and at the feet of waterfalls again.
 - People FireRed seats on a chair sit on it.
 - Victory Road can be walked through again: the first boulder switch opens the way on.
+- Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
