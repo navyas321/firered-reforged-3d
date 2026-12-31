@@ -29,7 +29,7 @@ pub const SMOKE_EFFECT: &str = "ev0440_ShipSmoke";
 
 /// That smoke at her funnel, as the made world's effects are played.
 pub fn smoke_effect(funnel: [f32; 3]) -> crate::world_effects::Placed {
-    crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None }
+    crate::world_effects::Placed { name: SMOKE_EFFECT.to_owned(), at: funnel, turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] }
 }
 
 /// Let's Go's own water at her side and behind her in that scene.
@@ -50,7 +50,7 @@ pub const WAKE_ALONG: f32 = (SIDE_SHOT_FIRST + SIDE_SHOT_LAST) / 2.;
 fn along_her(ship: [f32; 3], turn: f32, along: f32, y: f32, part: crate::world_effects::Part) -> crate::world_effects::Placed {
     let (sin, cos) = turn.sin_cos();
     let at = [ship[0] + along * cos, y, ship[2] - along * sin];
-    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3], part, later: 0., water: None }
+    crate::world_effects::Placed { name: WAKE_EFFECT.to_owned(), at, turn, scale: [1.; 3], part, later: 0., water: None, going: [0.; 3] }
 }
 
 /// The water that effect fires and lets die: along her hull and astern of it, turned as she is, over the sea as the demo's lies over its

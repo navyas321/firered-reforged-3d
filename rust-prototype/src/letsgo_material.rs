@@ -1761,6 +1761,7 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     stood: Query<&super::zone_scene::Stood>,
+    open: Query<(), With<super::zone_scene::OpenWater>>,
     shapes: Query<&Mesh3d>,
     places: Query<&GlobalTransform>,
     mut made: ResMut<MadeWater>,
@@ -1792,7 +1793,9 @@ pub(super) fn record_made_water(
         if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))) {
             // (only a sheet placed by the world runs on past its zone's edge with no line)
             let placed_sea = m.extension.p.glass_edge.w > 0.5;
-            if placed_sea {
+            // (a harbour is lit as a room, so its sheet is not placed by the world, and it is still the sea the crossing wears:
+            // BUG-5e1a7c7d)
+            if placed_sea || open.contains(at) && m.extension.p.flags & F_OWN_WATER != 0 {
                 note_zone_water(&mut made, zone, h, m.extension.p.kind);
             }
             // the sheet's heights and the cells it covers, for the sea laid past the zone's edge and the bed under it (which also
@@ -6708,6 +6711,29 @@ mod made_water_look_tests {
         let mut m = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
         m.extension.t0 = first;
         m
+    }
+
+    /// BUG-5e1a7c7d: a harbour room's sheet reads its picture by its own coordinates (a room's water is not placed by the world), and it
+    /// is still the zone's sea where the zone's file says sky.
+    #[test]
+    fn a_room_s_water_under_the_sky_is_noted_as_its_zone_s_sea() {
+        for open in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), bevy::scene::ScenePlugin)).init_asset::<FieldMaterial>().init_resource::<MadeWater>().add_systems(Update, record_made_water);
+            let mut m = look(None);
+            (m.extension.p.kind, m.extension.p.flags) = (KIND_WATER, F_OWN_WATER);
+            let sheet = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(m);
+            let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("pieces/aa.glb#Scene0");
+            let piece = firered_native_prototype::world_zone::Placed { file: "pieces/aa.glb".into(), at: firered_native_prototype::world_zone::placed([0.; 3]), turn: 0., scale: [1.; 3], shown_when: Vec::new() };
+            let key = super::super::zone_scene::stood_key("two_island_harbor", &piece, firered_native_prototype::Cell::default());
+            let root = app.world_mut().spawn((SceneRoot(scene), super::super::zone_scene::Stood(key))).id();
+            if open {
+                app.world_mut().entity_mut(root).insert(super::super::zone_scene::OpenWater);
+            }
+            app.world_mut().spawn((ChildOf(root), MeshMaterial3d(sheet.clone()), LgSeen));
+            app.update();
+            assert_eq!(app.world().resource::<MadeWater>().sea_of("two_island_harbor"), open.then_some(&sheet), "open {open}");
+        }
     }
 
     /// berry-pond-again: a made bed has no Let's Go extras, so it keeps its standard material and is noted by it; a sheet by its field material.
