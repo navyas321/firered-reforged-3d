@@ -57,6 +57,30 @@ fn present(app: &App, script: &str) -> bool {
     app.world().resource::<Field>().actors.actors.iter().any(|a| a.object.script == script && a.present)
 }
 
+/// field_fadetransition.c FieldCB_ContinueScript: after a battle the script goes on only when the field has faded in from black, so no box
+/// and no letter of its next words stands while the screen is still dark (BUG-5e1a7c65: BLUE's "I heard" was typed in the dark).
+#[test]
+fn a_script_says_nothing_after_a_battle_until_the_field_has_faded_in() {
+    let (mut app, dir, _) = sleeper(ROUTE12, true);
+    app.init_resource::<super::super::battle_director::Director>();
+    start(&mut app, ROUTE12.1);
+    let mut said = Vec::new();
+    answer_yes(&mut app, &mut said);
+    assert!(battle_on(&app), "the battle begins: {said:?}");
+    end_battle(&mut app, 0);
+    app.world_mut().resource_mut::<super::super::battle_director::Director>().set_returning(true);
+    for n in 0..90 {
+        frame(&mut app, n % 4 == 0);
+        let words = &app.world().resource::<Simulation>().game.dialogue;
+        assert!(words.is_none(), "picture {n} of the fade: {words:?}");
+    }
+    app.world_mut().resource_mut::<super::super::battle_director::Director>().set_returning(false);
+    let mut after = Vec::new();
+    settle(&mut app, &mut after);
+    assert!(after.iter().any(|l| l.contains("calmed down")), "the fade over, the script goes on: {after:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Rule 1 (Route12_EventScript_SnorlaxNoPokeFlute): without the FLUTE the SNORLAX only gives its line and stays.
 #[test]
 fn without_the_flute_the_snorlax_gives_its_line_and_stays() {
