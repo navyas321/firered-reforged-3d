@@ -979,12 +979,21 @@ fn carried_off(bodies: &[(Option<usize>, Stand)], own: &[battle_stage::Own], sid
 /// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
 /// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
 #[allow(clippy::too_many_arguments)]
-fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, frame: f32) -> Taken {
+fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, line: [Vec3; 2], frame: f32) -> Taken {
     // (whom the file's own view has whole, another view must have whole and unhidden too)
     let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
     // (whom the shot is placed by is counted against no view of it, held whole or not: design/own-shot-refused-design-1231.md)
-    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
+    // A shot turned for room keeps to the side of the line between the two (`line`: the user's feet, the foe's) that its file puts its eye
+    // on; across it the move came in from the other side (BUG-5e1a7ca0).
+    let side = |v: &View| {
+        let (along, from) = (line[1] - line[0], v.eye - line[0]);
+        along.x * from.z - along.z * from.x
+    };
+    let across = |c: &[View]| clip.first().zip(c.first()).is_some_and(|(file, turned)| side(file) * side(turned) < 0.);
+    let paired = |c: &[View]| pair.as_deref().is_some_and(|p| std::ptr::eq(p.as_ptr(), c.as_ptr()));
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear,
+        |c| (paired(c) || !across(c)) && clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
     // (which view a cut got, and who refused the file's own: a film's picture alone does not say)
     let eye = clip.last().map_or(about, |v| v.eye);
     let by = others.iter().find(|o| clip.iter().any(|v| battle_sight::crowded(*v, own, std::slice::from_ref(*o), battle_sight::CROWD)));
@@ -1234,7 +1243,7 @@ mod moves_stage_tests {
         for from_home in [true, false] {
             let clip = judged(from_home, view(1.), view(0.));
             let taken = bevy::log::tracing::subscriber::with_default(bevy::log::tracing_subscriber::registry(), || {
-                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, 0.)
+                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, [Vec3::ZERO; 2], 0.)
             });
             assert_eq!(taken, Taken::Stands, "from home: {from_home}");
         }
@@ -1402,6 +1411,19 @@ mod moves_stage_tests {
         assert_eq!(since, None);
     }
 
+    /// BUG-5e1a7ca0: HYPER BEAM's shot of the foe stands 1.7 degrees off the line between the two, and the turn for room put the eye
+    /// across it: the beam came in from the other side. A turned shot stays on the side its file puts it on.
+    #[test]
+    fn a_shot_turned_for_room_stays_on_its_side() {
+        let own = Stand { feet: Vec3::ZERO, height: 1.9, radius: 1.3 };
+        let view = View { eye: Vec3::new(-0.15, 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
+        let about = Vec3::Y * 0.95;
+        let between = Stand { feet: Vec3::new(-0.075, 0., 2.5), height: 1.9, radius: 0.15 };
+        let take = |line: [Vec3; 2]| cut_taken(vec![view], None, own, [own, own], &[between], &[own, between], &battle_sight::Sight::default(), 0., about, line, 0.);
+        assert_eq!(take([Vec3::new(0., 0., 6.), Vec3::ZERO]), Taken::Turned(-8.));
+        assert_eq!(take([Vec3::ZERO; 2]), Taken::Turned(8.), "no line: the smallest turn, either way");
+    }
+
     /// BUG-5e1a7bb2 (design/own-shot-refused-design-1231.md): a close-up does not hold its subject whole, and every turned view then
     /// counted the subject against itself: SKY ATTACK's charge fell to the home view. It takes the smallest turn that clears the
     /// other body; a body across every turn still sends it home.
@@ -1411,7 +1433,7 @@ mod moves_stage_tests {
         let view = View { eye: Vec3::new(0., 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
         let about = Vec3::Y * 0.95;
         assert!(!battle_sight::holds_whole(view, own) && battle_sight::share(view, own.feet, own.radius, own.height) > battle_sight::CROWD, "a close-up");
-        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, 0.);
+        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, [Vec3::ZERO; 2], 0.);
         let between = Stand { feet: Vec3::new(0., 0., 2.5), height: 1.9, radius: 0.15 };
         assert_eq!(take(&[between]), Taken::Turned(8.));
         let every: Vec<Stand> = battle_sight::turns().map(|d| Stand { feet: battle_sight::turned(&[view], about, d)[0].eye * Vec3::new(0.5, 0., 0.5), ..between }).collect();
@@ -1996,7 +2018,8 @@ pub(super) fn draw(
                     let pair = other(at.to).map(|o| judged(at.from.is_none(), view(lifted(pose(other(at.from).or(Some(o))), at.lift[0])), view(lifted(pose(Some(o)), at.lift[1]))));
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
-                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, frame)
+                    let line = [of(sides[0]).unwrap_or(a).feet, of(sides[1]).unwrap_or(b).feet];
+                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, line, frame)
                 });
                 match taken {
                     Taken::Stands => {}
