@@ -2539,7 +2539,12 @@ impl Made {
                 Some("_follow") if kind == "particle" && s.on != 0 && self.only_follows(handle) => {
                     let Some(whom) = s.whom else { continue };
                     let whom = (whom as usize).min(1);
-                    let beside = stood.then(frame, whom, s.node).unwrap_or_else(|| self.moved(anchor, whom, s.node, frame));
+                    let mut beside = self.moved(anchor, whom, s.node, frame);
+                    // (where the point stood then, lifted as far as the move lifts the Pokemon's feet, BUG-5e1a7c38)
+                    if let Some(held) = stood.then(frame, whom, s.node) {
+                        let live = anchor(whom, s.node);
+                        beside = Anchor { pos: std::array::from_fn(|i| held.pos[i] + beside.pos[i] - live.pos[i]), yaw: held.yaw };
+                    }
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
@@ -6291,7 +6296,8 @@ mod tests {
         .expect("the made-up move reads");
         let e = &m.files["f"][0];
         assert_eq!((e.bend, e.bend_over.as_slice(), e.bend_reach, e.bend_masked), (Some([2.1, 2.1]), &[[0., 0.05], [0.9, 1.]][..], 25., true));
-        assert!((m.sprites(9., anchor)[0].bend - 0.525).abs() < 1e-4, "half way up its rise at 9 of 20 frames");
+        // (at 60 a second a particle lives whole pictures, two frames each: BUG-5e1a7bf6)
+        assert!((m.sprites(10., anchor)[0].bend - 0.578).abs() < 1e-3, "half of its 20 frames");
     }
 
     #[test]
@@ -7887,8 +7893,19 @@ mod by_size_tests {
         // (WATERFALL's own file lets the user off the ground first: without that a `move_to` stays on it)
         let moved = r#"{"at":0,"to":0,"do":"float","who":0,"on":1},{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
         let follow = r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":0,"node":0,"offset":[0,20,0]}"#;
-        let at = made(&format!("{moved}{follow}")).sprites(20., anchor).remove(0).pos;
-        assert!((at[1] - 14.2).abs() < 1e-3, "{at:?}");
+        // WATERFALL's splash: the part its emitter carries goes with the point; one it leaves stays where it was born (15), up there.
+        let splash = |carried: bool| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{moved}{follow}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"delay":15,"life":100,"size":[100,100,100],"follows":{carried}}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        for carried in [true, false] {
+            let (m, mut stood) = (splash(carried), Stood::default());
+            (0..=20).for_each(|f| stood.take((1, 0), &m, f as f32, anchor));
+            let at = m.sprites_stood(20., &stood, anchor).remove(0).pos;
+            assert!((at[1] - 14.2).abs() < 1e-3, "carried {carried}: {at:?}");
+        }
     }
 
     /// FLY, DIG and JUMP KICK follow no feet: a point a bone names already moves with the model, so nothing is added to it.
