@@ -4733,7 +4733,7 @@ mod glare_tests {
 
     #[test]
     fn light_at_white_or_under_gets_no_fringe() {
-        let picture: Vec<f32> = (0..512 * 512).map(|p| if (p % 512).abs_diff(256) < 60 && (p / 512).abs_diff(256) < 60 { 1.0 } else { 0.5 }).collect();
+        let picture: Vec<f32> = (0..512_u32 * 512).map(|p| if (p % 512).abs_diff(256) < 60 && (p / 512).abs_diff(256) < 60 { 1.0 } else { 0.5 }).collect();
         let out = glowed(&picture, 512, &standing_glow());
         let most = out.iter().zip(&picture).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
         assert!(most <= 0.005, "{most}");

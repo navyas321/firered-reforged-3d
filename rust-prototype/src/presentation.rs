@@ -5920,19 +5920,6 @@ mod talk_view_tests {
         assert!(!talk_held(false, true, false, red, red + Vec3::new(-8., 0., 0.)), "out of RED's reach");
         assert!(talk_held(true, false, true, red, red + Vec3::new(0., 0., 8.)), "a sighting's trainer walking up");
     }
-    /// BUG-5e1a7c7f: the NURSE, two cells straight ahead over her counter, in a Center's resting view (15 degrees down, 5.5 off):
-    /// RED covers her chest, her face stands over his cap: she is not hidden and the view stays. One whose face is behind him is.
-    #[test]
-    fn a_speaker_whose_face_shows_over_red_is_not_hidden() {
-        let red = Vec3::Y * HEAD_POINT;
-        let eye = red + boom_direction(0., 15_f32.to_radians()) * 5.5;
-        let view = super::super::battle_sight::View { eye, look: red, lens: 34.5 };
-        let nurse = red - Vec3::Z * 2.;
-        assert!(!both_seen(|_| None, view, [red, nurse]), "her chest is behind him");
-        assert!(face_seen(|_| None, view, [red, nurse]), "her face is over his cap");
-        assert!(!face_seen(|_| None, view, [red, red - Vec3::Z * 0.8]), "a short way ahead he covers the face");
-        assert!(!face_seen(|_| None, view, [red, red - Vec3::X * 9.]), "out of the picture");
-    }
     /// BUG-5e1a7c7f: the NURSE, two cells straight ahead over her counter, in Let's Go's own view of a Center (eye 2.44 up and 4.4
     /// south of his feet, looking 1.33 up): RED covers her chest, her face stands over his cap, as in Let's Go's picture
     /// (reference/talk-views-1231): she is not hidden and the view stays. One whose face is behind him is.
