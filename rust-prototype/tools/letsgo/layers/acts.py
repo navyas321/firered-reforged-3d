@@ -206,6 +206,20 @@ def current_faults(zone, ways):
     doors = {tuple(c) for d in zone.get("doors", ()) for c in d["cells"]}
     stops = {c for c, w in _under_boxes(zone)[1].items() if w >= len(BOX_WAYS)}
     ground = lambda c: 0 <= c[1] < len(rows) and 0 <= c[0] < len(rows[c[1]]) and rows[c[1]][c[0]] == "."
+    def onward(start):
+        """Whether he surfs on from the calm water `start` to ground or a door (FireRed's own currents end so: SEAFOAM B3F, B4F)."""
+        seen, todo = {start}, [start]
+        while todo:
+            x, z = todo.pop()
+            for dx, dz in [WAY_STEP[at[(x, z)]]] if (x, z) in at else BESIDE:
+                n = (x + dx, z + dz)
+                if n in doors or ground(n):
+                    return True
+                if n not in seen and 0 <= n[1] < len(rows) and 0 <= n[0] < len(rows[n[1]]) and rows[n[1]][n[0]] == "~":
+                    seen.add(n)
+                    todo.append(n)
+        return False
+
     out = []
     for start in sorted(at):
         cell, seen = start, set()
@@ -214,7 +228,7 @@ def current_faults(zone, ways):
             last, cell = cell, (cell[0] + WAY_STEP[at[cell]][0], cell[1] + WAY_STEP[at[cell]][1])
         if cell in seen:
             line = "a current goes round at %d,%d" % cell
-        elif cell in doors or cell in stops or ground(cell) or any(ground((e[0] + dx, e[1] + dz)) for e in (last, cell) for dx, dz in BESIDE):
+        elif cell in doors or cell in stops or ground(cell) or any(ground((e[0] + dx, e[1] + dz)) for e in (last, cell) for dx, dz in BESIDE) or (0 <= cell[1] < len(rows) and 0 <= cell[0] < len(rows[cell[1]]) and rows[cell[1]][cell[0]] == "~" and onward(cell)):
             continue
         else:
             line = "a current ends with no way out at %d,%d" % last
