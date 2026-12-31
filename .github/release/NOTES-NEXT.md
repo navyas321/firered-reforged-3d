@@ -27,7 +27,6 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 ### Report a problem
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
-- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
 
 ### What's new in <version>: caves and rock walls are tidier
 
@@ -44,6 +43,9 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - At Mt. Ember the sand meets the grass in a soft leafy edge, not a straight seam.
 - Raised ground beside water, as in the Safari Zone, has clean corners and edges, and Mt. Ember has no odd points of rock among its flat tops.
 - Icefall Cave's small heaps of ice pebbles are drawn.
+- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
+- In Icefall Cave the snow lies on the rocks' own tops, on the high ground too, and heaps of snow have an outline.
+- Lost Cave's sand patches are yellow, and Ruby Path's lowest floors have their pale ground with Brilliant Diamond's look.
 - Setup keeps more memory free while it makes the maps, so your PC should stay easier to use meanwhile.
 - Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
 - On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
