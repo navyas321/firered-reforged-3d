@@ -8736,6 +8736,14 @@ mod tests {
         assert_eq!(of("").plus, [0.; 4]);
     }
 
+    /// BUG-5e1a7c4e: Diamond's alpha test takes the part's own alpha with its pictures' (read in `beam_core`'s program), so a
+    /// solid part under one thins away as it ages. One whose program puts one more on the finished alpha never does.
+    #[test]
+    fn a_solid_part_under_an_alpha_test_hands_its_own_alpha_to_the_test() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]],"solid":true{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert_eq!((of(r#","alpha_ref":0.5"#), of(""), of(r#","alpha_ref":0.5,"one_alpha":true"#)), (0.25, 1., 1.));
+    }
+
     #[test]
     fn a_solid_picture_is_drawn_with_no_see_through() {
         let of = |solid: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.25]]{solid}}}"#)).sprites(0., anchor)[0].rgba[3];

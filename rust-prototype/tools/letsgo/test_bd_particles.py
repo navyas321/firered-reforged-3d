@@ -234,6 +234,18 @@ def test_a_sheet_played_by_speed_or_by_one_row():
     assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
 
 
+def test_a_part_of_one_and_zero_under_a_test_says_its_colour_goes_whole():
+    """BUG-5e1a7c4e, GIGA IMPACT's `beam_core`: blend one and zero puts the colour down as it is; source alpha and zero puts it
+    down times its alpha. The player cannot tell the two apart unless told."""
+    from test_move_particles import system
+
+    def read(source, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=0.0, _BlendOpColor=0.0, _AlphaTest=7.0, _AlphaRef=0.5, **floats))
+
+    assert read(1.0).get('whole') is True and 'whole' not in read(5.0)
+    assert {'whole', 'one_alpha'} <= made.DRAWN
+
+
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
 

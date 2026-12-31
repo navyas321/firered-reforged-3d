@@ -1424,6 +1424,13 @@ mod cut_tests {
 
     /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
+    /// BUG-5e1a7c4e: under a test, a part of blend one and zero (`kill.z` below nothing) keeps its colour whole; one of source
+    /// alpha and zero takes it times its alpha.
+    #[test]
+    fn a_tested_part_of_one_and_zero_keeps_its_colour_whole() {
+        assert!(super::WGSL.contains("return vec4<f32>(colour * select(alpha, 1.0, p.kill.z < -0.5), 1.0);"));
+    }
+
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
         assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n"));
