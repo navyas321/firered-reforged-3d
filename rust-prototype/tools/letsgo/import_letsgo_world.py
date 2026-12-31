@@ -434,10 +434,11 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     kept = os.environ.get('FR3D_WORLD_READ_CACHE')
     # a run of named places over a whole world writes theirs alone (named_write.py), so it lays theirs alone
     few = sorted(only) if only is not None and world != stands else None
-    if not (kept and only is not None and read_cache.take(kept, world, data, romfs, say)):
+    # (Setup asks it for its whole run too, FR3D_WORLD_READ_WHOLE: minutes of every update went to reading again what had not changed)
+    say(SCREEN[0])
+    if not (kept and (only is not None or os.environ.get('FR3D_WORLD_READ_WHOLE')) and read_cache.take(kept, world, data, romfs, say)):
         if kept:
             read_cache.watch()
-        say(SCREEN[0])
         room()
         read_zones(romfs, world, say)
         if kept:
