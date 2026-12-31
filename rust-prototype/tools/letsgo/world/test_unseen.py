@@ -33,6 +33,21 @@ def test_layers_shut_and_open_cells_and_what_holds_one():
     assert unseen.held([layer], zone) == {(1, 1), (2, 0), (0, 0)}
 
 
+def test_two_grounds_the_second_dress_paints_as_one_floor_hide_a_shut_cell(tmp_path, monkeypatch):
+    """BUG-5e1a7c46: Mt. Ember's (27,49) is soil beside a walked way of sand at the first dress, and one brown floor where the second dress
+    draws the set's on those faces: nothing was stood on it. A place out of doors with a second dress is judged by the drop alone."""
+    (tmp_path / 'layers').mkdir()
+    zone = dict(zone='mt', kind='route', cells=['...', '.#.', '...'], doors=[])
+    drawn = [('sand', np.concatenate([flat(x, z) for x in range(3) for z in range(3) if (x, z) != (1, 1)])), ('soil', flat(1, 1))]
+    monkeypatch.setattr(unseen, 'parts', lambda path: drawn)
+    monkeypatch.setattr(unseen, 'stood', lambda t, row: t)
+    cells = lambda: unseen.cells(str(tmp_path), 'mt', zone, [dict(model='floor.glb')], [], own=False)
+    (tmp_path / 'layers' / 'mt.json').write_text('{}', encoding='utf-8')
+    assert cells() == [], 'another ground is seen'
+    (tmp_path / 'layers' / 'mt.json').write_text('{"dress2": {"set": "cave", "grade": "B"}}', encoding='utf-8')
+    assert cells() == [(1, 1)]
+
+
 # Cells the rules leave, by place, each for a reason no rule of the rock's takes (made-ground design thin rims, section 8):
 LEFT = {
     'sevault_canyon': 1,      # (8,17): beside gate D's mouth, under the reach of Let's Go's gate but not under what the count asks for
