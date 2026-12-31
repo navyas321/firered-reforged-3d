@@ -933,6 +933,33 @@ def doorways(zone):
     return {tuple(c) for d in zone.get('doors', []) for c in d.get('cells', []) if not flat_hole(zone, *c) and tuple(c) not in gaps and not way_up(zone, *c)}
 
 
+def ways_down(zone):
+    """The cells of a cave's ladders down: a way (a door), and no mouth in a wall. The pit is cut into the floor under the walls' feet."""
+    floor = zone.get('floor')
+    if zone.get('kind') != 'cave' or not floor:
+        return set()
+    return {(x, z) for z, row in enumerate(floor) for x, c in enumerate(row) if zone.get('floor_kinds', {}).get(c) == 'ladder'}
+
+
+def mouths(zone):
+    """`doorways` whose walls stand upright: a way down is none (BUG-5e1a7c83)."""
+    return doorways(zone) - ways_down(zone)
+
+
+def pits_cut(zone, half):
+    """(`half` with every way down's pit half laid as the floor south of it, {cell: (the pit's height, the floor's)}): the walls are built
+    on the floor, and faces() cuts the pit into it after. A pit side built with the rock stood upright from the pit's bottom to the crest
+    and the leaning walls beside it ended in points against it."""
+    cut = {}
+    out = dict(half)
+    for x, z in ways_down(zone):
+        for i in (2 * x, 2 * x + 1):
+            if out.get((i, 2 * z), (0, ''))[1] == 'pit' and (i, 2 * z + 1) in out:
+                cut[x, z] = out[i, 2 * z][0], out[i, 2 * z + 1][0]
+                out[i, 2 * z] = out[i, 2 * z + 1]
+    return out, cut
+
+
 def flank(zone, way, dx):
     """Whether the rock `dx` cells east (1) or west (-1) of the way cell `way` leans: standing upright beside the way alone, with leaning rock
     going on beside it, it left two upright fins across the line (BUG-5e1a7bee). It does where rock lies south of the way (a ladder in a
@@ -1629,7 +1656,7 @@ def sides(zone, tops, half=None):
     none = (0.0, 'out')      # past the zone's edge: the lowest ground's height
     cave = zone.get('kind') == 'cave'
     slopes = {**flights(zone), **flights(zone, 'waterfall')}
-    upright = doorways(zone)
+    upright = mouths(zone)
     rock = rocks(zone)
     out = []
     if not half:
@@ -1866,7 +1893,7 @@ def faces(zone, tops, row=None, in_water=None):
     'course_<row>' and, under water's land, 'bank_<row>', each side as its two upright lines (banded()). A mass of rock's flat top is 'rock'.
     `in_water`, a dict, is given {cell: (a, b) toward its inner corner} of each outer turn that stands on a bed (rule W): the water's
     part of it is made_water.shapes()'s."""
-    half = surface(zone, tops)
+    half, pits = pits_cut(zone, surface(zone, tops))
     out = {}
 
     def add(role, *corners):
@@ -1886,7 +1913,7 @@ def faces(zone, tops, row=None, in_water=None):
     cave = zone.get('kind') == 'cave'
     falls = flights(zone, 'waterfall')
     slopes = {**flights(zone), **{c: (middle - sunk_bed(zone), rise) for c, (middle, rise) in falls.items()}}
-    upright = doorways(zone)
+    upright = mouths(zone)
     rock = rocks(zone)      # whose sides lean
     blank = {(x, z): zone['heights'][z][x] / 100 if zone.get('heights') else 0.0
              for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == ' '} if cave else {}
@@ -2192,13 +2219,10 @@ def faces(zone, tops, row=None, in_water=None):
         whose whole corner cell arcs() makes round. A point is read only where the four half cells round it meet at one height."""
         if not capped:
             return {}
-        # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; a way up is no doorway;
-        # second reader 12-31, design/ladder-pocket-design-1231.md L2)
-        holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'ladder'}
         # (rule W, design 12-31: a bed is read too; a corner whose lower neighbours are not one height, rock with water on one side and
         # floor on the other or two crests, has no one height to turn on and stays square)
         plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall') and (q[0] // 2, q[1] // 2) not in slopes
-                           and (q[0] // 2, q[1] // 2) not in upright - holes and (q[0] // 2, q[1] // 2) not in blank)
+                           and (q[0] // 2, q[1] // 2) not in upright and (q[0] // 2, q[1] // 2) not in blank)
         level_at = {}
         for v in {(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}:
             four = quarters(v)
@@ -2291,7 +2315,7 @@ def faces(zone, tops, row=None, in_water=None):
         own = [(i, j) for j in (2 * z, 2 * z + 1) for i in (2 * x, 2 * x + 1) if (i, j) in half]
         level_ = len({h for q in own for h in heights[q]}) == 1
         straight = level_ and all(flat_point(q, *v)[::2] == (v[0] / 2, v[1] / 2) for q in own for v in ring(*q))
-        if len(own) == 4 and len({half[q] for q in own}) == 1 and straight:
+        if len(own) == 4 and len({half[q] for q in own}) == 1 and straight and (x, z) not in pits:
             h, role = heights[own[0]][0], half[own[0]][1]
             add(role, (x, h, z), (x, h, z + 1), (x + 1, h, z + 1), (x + 1, h, z))
             continue
@@ -2316,6 +2340,8 @@ def faces(zone, tops, row=None, in_water=None):
                 out.setdefault('course_cave', []).extend(coursed)
                 continue
             odd = next((n for n in range(4) if len(set(ys[:n] + ys[n + 1:])) == 1 and ys[n] != ys[n - 1]), 0)
+            if (x, z) in pits and q[1] == 2 * z and not sloped:      # the pit's own half: cut below
+                continue
             add('wall' if sloped else half[q][1], *(corners[odd:] + corners[:odd]))      # the fold goes through the odd corner
     # frost along every side where a cell of ice meets one that is none
     iced = lambda x, z: 0 <= x < across and 0 <= z < down and half.get((2 * x, 2 * z), (0, 'out'))[1] in ('ice', 'thin_ice')
@@ -2450,6 +2476,13 @@ def faces(zone, tops, row=None, in_water=None):
                 out.setdefault('course_' + ('bare' if name == 'sand' else name), []).append((left, right))
             else:
                 add(role, ring_[0], c, d, d)
+    for (x, z), (low, high) in sorted(pits.items()):      # the pit: its bottom and four faces up to the floor, under the walls' feet
+        x1, z1 = x + 1, z + 0.5
+        add('pit', (x, low, z), (x, low, z1), (x1, low, z1), (x1, low, z))
+        add('pit', (x, low, z), (x1, low, z), (x1, high, z), (x, high, z))
+        add('pit', (x1, low, z1), (x, low, z1), (x, high, z1), (x1, high, z1))
+        add('pit', (x, low, z1), (x, low, z), (x, high, z), (x, high, z1))
+        add('pit', (x1, low, z), (x1, low, z1), (x1, high, z1), (x1, high, z))
     return one_way(arcs(thin_arcs(out, thin_walls()), inner, outer))
 
 
