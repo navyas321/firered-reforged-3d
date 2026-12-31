@@ -2,7 +2,7 @@
 //! (`effects`, FORM.md) and `effects.json` holds each one's emitters, in the made moves' own form, so the moves' particle player
 //! plays them: going on for as long as the zone is drawn.
 
-use crate::made_move::{Anchor, Made, Sprite, Water};
+use crate::made_move::{Anchor, Made, Sprite, Stood, Water};
 use crate::Cell;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -32,6 +32,9 @@ pub struct Placed {
     pub later: f32,
     /// A Diamond fall's own water, which its cards are held to (the row's `water`).
     pub water: Option<Water>,
+    /// World cells a second this placement moves along: what it has thrown stays where it was born (the SEAGALLOP's wake). Zero: it
+    /// stands, or what it threw goes with it.
+    pub going: [f32; 3],
 }
 
 /// The effects `zones/<zone>.json` places, the zone lying `offset` cells from the one that is drawn. One that carries a condition mark
@@ -56,6 +59,7 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
                 // (by its place in its own zone, so that nothing jumps when another zone becomes the drawn one)
                 later: (at[0] * 7.31 + at[1] * 1.7 + at[2] * 3.17).rem_euclid(8.),
                 water: water_of(&e["water"], offset),
+                going: [0.; 3],
             })
         })
         .collect()
@@ -130,7 +134,10 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
         let way = turned(std::array::from_fn(|a| p[a] * place.scale[a]), place.turn);
         std::array::from_fn(|a| place.at[a] + way[a])
     };
-    let mut out = made.sprites(secs * made.rate, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+    // (its own speed in its own place's metres a frame, as `stand` turns it back)
+    let way = turned(place.going, -place.turn);
+    let left = Stood::default().left(std::array::from_fn(|a| way[a] / place.scale[a] / made.rate));
+    let mut out = made.sprites_stood(secs * made.rate, &left, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
     out.retain(|s| match place.part {
         Part::All => true,
         part => made.files[&s.file][s.emitter].endless == (part == Part::Standing),
@@ -220,7 +227,7 @@ mod tests {
             r#"{{"name":"teri_Back","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":[880,500,200],"draw":"own","rotation":3.1416,"path":[[0,2120,-60,0]],"tilt":[0.6632,1.5708,0],"plane":[0.6632,1.5708,0],"endless":true,"places":[{{"slide":[0.01,0]}},{{"slide":[0,0.01]}},{{"turn":[0,3.1416,0]}}],"picture":{one}}}"#
         );
         let made = parse(&format!(r#"{{"effects":{{"a":{{"emitters":[{row}]}}}}}}"#));
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None, going: [0.; 3] };
         let card = sprites(&made["a"], 0.1, &place).remove(0);
         let (_, turns) = card.apart.expect("the mask");
         assert!((turns[2] - 3.1416).abs() < 1e-3, "{turns:?}");
@@ -250,7 +257,7 @@ mod tests {
             row("teri_L", "[2100,500,200]", "1050,-60,380", "[0.6109,0,0]"),
             row("teri_Back", "[880,500,200]", "2120,-60,0", "[0.6632,1.5708,0]"),
         ));
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None, going: [0.; 3] };
         let out = sprites(&made["a"], 0.1, &place);
         assert_eq!(out.len(), 3);
         for card in &out {
@@ -344,7 +351,7 @@ mod tests {
     #[test]
     fn an_effect_goes_on_and_stands_where_it_was_placed_at_its_size() {
         let made = torch();
-        let place = Placed { name: "a".into(), at: [5., 2., 7.], turn: 0., scale: [2.; 3], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [5., 2., 7.], turn: 0., scale: [2.; 3], part: Part::All, later: 0., water: None, going: [0.; 3] };
         // An hour on it still burns: one particle every ten frames that lives ten.
         for secs in [0.05, 1., 3600.] {
             let out = sprites(&made["a"], secs, &place);
@@ -361,7 +368,7 @@ mod tests {
             r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":1000,"count":1,"life":100,"size":[1,1,1],"radius":[0,0,0],
                 "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#,
         );
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None, going: [0.; 3] };
         let drawn = |zone: bool| {
             let (mine, scene) = if zone { (Some(&place), None) } else { (None, Some(&place)) };
             timed(mine.into_iter(), scene.into_iter(), 600., 0.05).map(|(p, secs)| sprites(&made["a"], secs, p).len()).sum::<usize>()
@@ -379,7 +386,7 @@ mod tests {
                 {"count":1,"duration":1,"every":30,"life":100,"size":[1,1,1],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#,
         );
         let drawn = |part: Part| {
-            let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part, later: 0., water: None };
+            let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part, later: 0., water: None, going: [0.; 3] };
             sprites(&made["a"], 0.05, &place).iter().map(|s| s.emitter).collect::<Vec<_>>()
         };
         assert_eq!((drawn(Part::Standing), drawn(Part::Flowing), drawn(Part::All)), (vec![0], vec![1], vec![0, 1]));
@@ -389,7 +396,7 @@ mod tests {
     #[test]
     fn a_standing_effect_plays_at_its_files_rate() {
         let made = parse(r#"{"rate":30,"effects":{"a":{"emitters":[{"count":1,"every":1000,"duration":1,"life":60,"size":[1,1,1]}]}}}"#);
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None, going: [0.; 3] };
         assert_eq!(sprites(&made["a"], 1.5, &place).len(), 1, "half way through its two seconds");
         assert!(sprites(&made["a"], 2.1, &place).is_empty(), "and gone after them");
     }
@@ -404,7 +411,7 @@ mod tests {
                 {"set":"a","name":"card","delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,52,50],"radius":[0,0,0],
                  "colour":[[0,1,1,1]],"alpha":[[0,1]],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
         );
-        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None, going: [0.; 3] };
         let out = sprites(&made["a"], 0.05, &place);
         let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
         let mesh = out.iter().find(|s| s.emitter == 0).expect("the column");
@@ -422,7 +429,7 @@ mod tests {
                 "grow":[[0,0.38,0.38,0.38],[0.3,1.2,1.2,1.2],[1,1.78,1.78,1.78]],"colour":[[0,1,1,1]],"alpha":[[0,1]],
                 "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"not_made":[]}"#,
         );
-        let place = Placed { name: "a".into(), at: [0., 0.25, 0.], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None };
+        let place = Placed { name: "a".into(), at: [0., 0.25, 0.], turn: 0., scale: [0.8, 1., 0.8], part: Part::All, later: 0., water: None, going: [0.; 3] };
         let top = (0..120).flat_map(|f| sprites(&made["a"], f as f32 / 30., &place)).map(|s| s.pos[1] + s.size[1] / 2.).fold(0., f32::max);
         assert!((2.0..=2.3).contains(&top), "{top}");
     }
@@ -467,5 +474,26 @@ mod tests {
     fn a_table_that_does_not_read_gives_no_effect() {
         assert!(parse("{").is_empty());
         assert!(parse(r#"{"effects":{"a":{"emitters":3}}}"#).is_empty());
+    }
+
+    /// BUG-5e1a7c7d: what a moving placement throws stays on the sea where it was born, so it opens out behind (the whole effect was
+    /// carried along: closed ovals round and behind the ship). Born ten times as often, or her speed leaves them a screen apart.
+    #[test]
+    fn what_a_moving_placement_throws_stays_where_it_was_born() {
+        let made = parse(r#"{"effects":{"a":{"emitters":[{"count":1,"duration":30,"every":30,"life":100,"size":[10,10,10],"follows":true,"loop":true,"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#);
+        let still = Placed { name: "a".into(), at: [5., 0., 2.], turn: std::f32::consts::PI, scale: [0.5; 3], part: Part::Flowing, later: 0., water: None, going: [0.; 3] };
+        let going = Placed { going: [6., 0., 0.], ..still.clone() };
+        let at = |p: &Placed| {
+            let mut x: Vec<f32> = sprites(&made["a"], 1.5, p).iter().map(|s| (s.pos[0] * 1000.).round() / 1000.).collect();
+            x.sort_by(f32::total_cmp);
+            x
+        };
+        assert!(at(&still).iter().all(|x| *x == 5.), "carried: {:?}", at(&still));
+        let left = at(&going);
+        assert!(left.len() >= 7 * at(&still).len(), "born more often: {} of {}", left.len(), at(&still).len());
+        assert!((left.last().unwrap() - 5.).abs() < 0.2, "the youngest at the place: {left:?}");
+        // (born up to 100 frames ago, at 60 a second, 6 cells a second)
+        assert!(*left.first().unwrap() > -5.1 && *left.first().unwrap() <= -4., "the oldest where she was then: {left:?}");
+        assert!(left.windows(2).all(|w| w[1] - w[0] < 0.7), "{left:?}");
     }
 }
