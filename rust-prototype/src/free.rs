@@ -82,18 +82,49 @@ mod tests {
             c.tick(g, w, v, false, false);
         }
     }
-    /// Let's Go's ladders land him beside the ladder, so the arrows still held took him straight back up (BUG-5e1a7c7b): the way
-    /// back to the place he came from waits until the arrows have been let go or turned.
-    #[test]
-    fn the_arrows_still_held_from_a_ladder_do_not_take_him_back() {
+    /// Two ladders, each landing him one cell south of the other.
+    fn ladders() -> World {
         let mut w = open();
-        // Two ladders: each lands him one cell south of the other.
         for (id, at, to, land) in [("pallet", Cell(10, 8), "viridian", Cell(10, 11)), ("viridian", Cell(10, 10), "pallet", Cell(10, 9))] {
             let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
             let i = at.1 as usize * m.width() + at.0 as usize;
             m.behaviors[i] = 0x61;
             m.warps.push(crate::Warp { at, map: to.into(), to: land, source_index: 0, to_indoor: None });
         }
+        w
+    }
+
+    /// The grid's step has the free walk's rule: a frame without the arrow is its release.
+    #[test]
+    fn on_the_grid_the_arrow_still_held_from_a_ladder_does_not_take_him_back() {
+        let w = ladders();
+        let hold = |g: &mut Game, d: Option<Cell>, frames: usize| {
+            for _ in 0..frames {
+                g.tick(&w, Input { direction: d, ..Default::default() });
+            }
+        };
+        let (north, south) = (Cell(0, -1), Cell(0, 1));
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(10, 10);
+        let mut frames = 0;
+        while g.map == "pallet" && frames < 200 {
+            hold(&mut g, Some(north), 1);
+            frames += 1;
+        }
+        assert_eq!((g.map.as_str(), g.position), ("viridian", Cell(10, 11)));
+        hold(&mut g, Some(north), 60);
+        assert_eq!(g.map, "viridian", "held on, he walks over the ladder");
+        assert!(g.position.1 < 10, "{:?}", g.position);
+        hold(&mut g, None, 30);
+        hold(&mut g, Some(south), 120);
+        assert_eq!(g.map, "pallet", "let go and come again, it takes him");
+    }
+
+    /// Let's Go's ladders land him beside the ladder, so the arrows still held took him straight back up (BUG-5e1a7c7b): the way
+    /// back to the place he came from waits until the arrows have been let go or turned.
+    #[test]
+    fn the_arrows_still_held_from_a_ladder_do_not_take_him_back() {
+        let w = ladders();
         let start = || {
             let mut g = Game::new(&w, "pallet");
             g.position = Cell(10, 10);
