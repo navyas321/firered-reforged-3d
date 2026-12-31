@@ -475,6 +475,8 @@ pub struct Emitter {
     pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
+    /// With `follows`: it takes its set's place, not its turn or the set's size on its offset (the file's follow word 2).
+    pub place_only: bool,
     pub blend: Blend,
     /// The colour is multiplied by this (0: not said).
     pub bright: f32,
@@ -3115,6 +3117,12 @@ impl Made {
         e.follows
     }
 
+    /// Whether the particle's turn and its offset about its set's middle go on with the set: not one that takes the place alone
+    /// (BUG-5e1a7c94: by the parts' own programs those stay as born, the middle and the size are those of now).
+    fn turns_with_set(e: &Emitter) -> bool {
+        e.follows && !e.place_only
+    }
+
     /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
     #[allow(clippy::too_many_arguments)]
     fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
@@ -3128,8 +3136,9 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn unstopped(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         let from = if self.goes_with(s, e, now) { when } else { born };
-        let (world, yaw) = origin(from);
-        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
+        let as_of = if Self::turns_with_set(e) { when } else { born };
+        let (world, yaw) = (origin(from).0, origin(as_of).1);
+        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, as_of)))
     }
 
     /// `flight` over Let's Go's plane (`Ground`): a hit is the first whole frame at or under it after being over it. At the hit
@@ -3171,7 +3180,7 @@ impl Made {
             return hit;
         }
         // The pull in the world, a frame: the emitter's fall turned as its set is.
-        let from = if follows { now } else { born };
+        let from = if Self::turns_with_set(e) { now } else { born };
         let scale = self.emitter_scale(s, from, now);
         let pull = Anchor { pos: [0.; 3], yaw: origin(from).1 }.place(tilted(std::array::from_fn(|a| scale[a] * e.fall[a]), self.set_roll(s.handle, from)));
         let drag = if e.drag > 0. && e.drag < 1. { e.drag } else { 1. };
@@ -3221,11 +3230,14 @@ impl Made {
     /// The same, from its emitter's point and in the emitter's own units.
     fn free(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
         let follows = self.goes_with(s, e, now);
-        let scale = self.emitter_scale(s, if follows { when } else { born }, now);
+        let turns = Self::turns_with_set(e);
+        let scale = self.emitter_scale(s, if turns { when } else { born }, now);
+        // (the set's middle moves as large as the set is now, for one that goes with it)
+        let middle = self.emitter_scale(s, if follows { when } else { born }, now);
         let age = when - born;
         // The emitter's own keys count from the effect's start; its place, turn and scale go on for a particle that goes with it.
         let since = |f: f32| f - (s.at - s.ahead);
-        let stands = since(if follows { when } else { born });
+        let stands = since(if turns { when } else { born });
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
         let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
@@ -3319,7 +3331,7 @@ impl Made {
         });
         let fall = if e.magnet[0] != 0. { [0.; 3] } else if e.fall_over.is_empty() { e.fall.map(|f| f * fell) } else { fallen_by(&e.fall_over, e.drag, since(born), age) };
         // (the emitter's own scale spreads what stands about it, not the emitter itself)
-        std::array::from_fn(|a| scale[a] * (moved[a] + at_keys(&e.scale_over, stands, a + 1, 1.) * (own[a] + fall[a] + drift[a])))
+        std::array::from_fn(|a| middle[a] * moved[a] + scale[a] * at_keys(&e.scale_over, stands, a + 1, 1.) * (own[a] + fall[a] + drift[a]))
     }
 
     /// Where a particle of `e` is at `when` (`free`), stood on the floor it bounces on: hopping after it came down, then lying.
@@ -3504,6 +3516,7 @@ impl Made {
     #[allow(clippy::too_many_arguments)]
     fn particles(&self, frame: f32, s: &Step, n: usize, e: &Emitter, fired: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), taken: &dyn Fn(f32) -> ([f32; 4], f32, f32), alive: &mut usize, out: &mut Vec<Sprite>) {
         let follows = self.goes_with(s, e, frame);
+        let turns = Self::turns_with_set(e);
         let stopped = self.steps.iter().find(|p| p.what == "particle_stop" && p.handle == s.handle && p.at >= s.at).map(|p| p.at);
         // A part its file marks to fade at a stop
         let faded = stop_fade(e.fade_out, stopped, frame);
@@ -3573,18 +3586,18 @@ impl Made {
                 if e.stands == "way" && (0..3).all(|i| (b[i] - a[i]).abs() < 1e-3) {
                     (a, b) = step(0., 1.);
                 }
-                let yaw = origin(if follows { frame } else { born }).1;
-                let roll = self.set_roll(s.handle, if follows { frame } else { born });
+                let yaw = origin(if turns { frame } else { born }).1;
+                let roll = self.set_roll(s.handle, if turns { frame } else { born });
                 let way = Anchor { pos: [0.; 3], yaw }.place(tilted(std::array::from_fn(|i| b[i] - a[i]), roll));
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
             // Let's Go's program lays such a part across the emitter's own upright, not the world's (BUG-5e1a7bfd).
             let across = (e.draw == "along").then(|| {
-                let stands = since(if follows { frame } else { born });
+                let stands = since(if turns { frame } else { born });
                 let tilt: [f32; 3] = std::array::from_fn(|a| at_keys(&e.tilt_over, stands, a + 1, e.tilt[a]));
-                let yaw = origin(if follows { frame } else { born }).1;
-                let roll = self.set_roll(s.handle, if follows { frame } else { born });
+                let yaw = origin(if turns { frame } else { born }).1;
+                let roll = self.set_roll(s.handle, if turns { frame } else { born });
                 [[0., 1., 0.], [0., 0., 1.]].map(|axis| {
                     let way = Anchor { pos: [0.; 3], yaw }.place(tilted(tilted(axis, tilt), roll));
                     let far = way.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
@@ -3739,7 +3752,7 @@ impl Made {
             turn3
         };
         // The emitter's turn by the frame, for a card or mesh that stands in its frame.
-        let stands = since(if follows { frame } else { born });
+        let stands = since(if turns { frame } else { born });
         let turned_by = (e.tilt_frame && !e.tilt_over.is_empty()).then(|| -> [f32; 3] { std::array::from_fn(|a| at_keys(&e.tilt_over, stands, a + 1, 0.)) });
         let plane = if e.tilt_over.is_empty() { e.plane } else { turned_by.filter(|_| e.mesh.is_none()) };
         // A part in its emitter's own plane stands as that emitter does in the world: the row's heading is turned about the upright
@@ -3759,13 +3772,13 @@ impl Made {
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
         // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
-            let [x, _, z] = self.set_roll(s.handle, if follows { frame } else { born });
+            let [x, _, z] = self.set_roll(s.handle, if turns { frame } else { born });
             x != 0. || z != 0.
         };
         let turn3 = if e.draw == "flat" && !tipped {
             born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])))).or_else(|| born_mesh.map(euler_yxz))
         } else if e.draw == "own" || tipped {
-            let yaw = origin(if follows { frame } else { born }).1;
+            let yaw = origin(if turns { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
             // A flat mesh lies level of its own: its turn and its spin are about its upright, ahead of the set's tip (BUG-5e1a7bf7).
             let lies = tipped.then(|| turn3.map_or(still, |[x, ny, _]| [x, ny + turn, 0.])).filter(|o| *o != [0.; 3]);
@@ -3775,7 +3788,7 @@ impl Made {
                 (x, y, z) = (x + tx, y - ty, z - tz);
             }
             // (and the set's own roll, which its place above took too)
-            let [roll_x, _, roll_z] = self.set_roll(s.handle, if follows { frame } else { born });
+            let [roll_x, _, roll_z] = self.set_roll(s.handle, if turns { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
             Some(born_card.map_or_else(|| lies.map_or(outer, |o| euler_yxz(|v| tilted(tilted(v, o), outer))), |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
