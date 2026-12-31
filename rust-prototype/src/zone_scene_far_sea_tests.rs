@@ -149,13 +149,7 @@ fn made_sea(waters: &[((i32, i32, i32, i32), f32)], around: [i32; 4], laid: f32)
     let cells: Vec<(i32, i32)> = carried.iter().copied().chain(low.keys().copied()).collect();
     let pins = sea_pins(&carried, &own);
     let sea = sea_heights(&carried, &pins, laid);
-    let mut under = sea_heights(&cells, &pins, laid);
-    for (c, y) in &own {
-        if let Some(h) = under.get_mut(c) {
-            *h = *y;
-        }
-    }
-    let bed = bed_heights(&cells, &under, &low);
+    let bed = bed_heights(&cells, &sea_heights(&cells, &pins, laid), &own, &low);
     MadeSea { carried, own, low, sea, bed }
 }
 
