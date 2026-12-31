@@ -5551,7 +5551,21 @@ mod tests {
         let (one, two) = (m.stage(5., anchor).offset[0], m.stage(15., anchor).offset[0]);
         assert!((one[0].abs() - 0.8).abs() < 1e-3 && (one[0] + two[0]).abs() < 1e-3, "side to side: {one:?} {two:?}");
         assert!((one[1] - 0.8).abs() < 1e-3 && (two[1] - 0.8).abs() < 1e-3, "up, both ways: {one:?} {two:?}");
-        assert_eq!(m.stage(80., anchor).offset[0], [0.; 3]);
+        assert!(m.stage(80., anchor).offset[0].iter().all(|v| v.abs() < 1e-3), "a whole number of turns ends at home");
+    }
+
+    /// BUG-5e1a7c55: JUMP KICK's leap is a shake of a quarter turn, up; its user fell back to the ground between the leap and the kick.
+    #[test]
+    fn a_shake_that_ends_off_its_place_holds_until_the_next_step_of_place() {
+        let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let m = Made::parse(r#"{"format":1,"move":{"rate":60,"end":200,"steps":[
+            {"at":0,"to":24,"do":"shake","who":0,"srate":800,"erate":800,"sdec":0,"edec":0.25,"axis":1},
+            {"at":120,"to":130,"do":"move_back","who":0}]},"files":{}}"#).expect("reads");
+        let up = |f: f32| m.stage(f, anchor).offset[0][1];
+        let top = up(23.99);
+        assert!(top > 1. && (up(50.) - top).abs() < 0.05 && (up(119.) - top).abs() < 0.05, "held: {top} {} {}", up(50.), up(119.));
+        assert!(up(125.) < top && up(125.) > 0., "brought down over the step's frames: {}", up(125.));
+        assert!(up(130.).abs() < 1e-3, "home");
     }
 
     /// BUG-5e1a7c20: EGG BOMB's egg flew by turns high and under the ground. Its file's shake is one half wave (`sdec` 0 to `edec` 0.5)

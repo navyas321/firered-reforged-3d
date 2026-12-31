@@ -371,6 +371,29 @@ fn played(m: &made_move::Made, to: f32, home: CameraView, give: impl Fn(&made_mo
     }).collect()
 }
 
+/// BUG-5e1a7c0a: the ring of those who watch was laid under the shots a move names, not under what a place beside, a pan, an orbit
+/// or a look makes of them.
+#[cfg(test)]
+#[test]
+fn every_camera_step_s_view_is_among_those_the_watchers_yield_to() {
+    let layout = battle_stage::Layout::SINGLE;
+    let views = |step: &str| {
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[
+            {{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[150,30,440],"look":[0,20,50],"fov":38}}{step}]}},"files":{{}}}}"#);
+        camera_views(layout, &made_move::Made::parse(&text).expect("reads"), 0, [1., 1.], [1.; 2], [1.; 2])
+    };
+    let base = views("");
+    for step in [
+        r#",{"at":20,"to":40,"do":"camera_pos","pos":[600,0,0],"look":[0,0,0],"relative":1}"#,
+        r#",{"at":20,"to":40,"do":"camera_pan","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_orbit","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_look_at","who":0}"#,
+    ] {
+        let new = views(step).iter().filter(|v| base.iter().all(|b| v.0.distance(b.0) > 0.5 || v.1.distance(b.1) > 0.5)).count();
+        assert!(new > 0, "{step}: no view of its own is laid");
+    }
+}
+
 #[cfg(test)]
 fn view_at(views: &[(f32, CameraView)], frame: f32) -> CameraView {
     views.iter().find(|(f, _)| *f == frame).expect("played").1
