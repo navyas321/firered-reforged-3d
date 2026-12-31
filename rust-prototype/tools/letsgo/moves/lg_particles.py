@@ -77,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'flicker', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -449,6 +449,21 @@ def lies_across(e, vertex):
     across from the strip's side and its along from the place along it; laid the other way SUPERPOWER's lightning lay sideways)."""
     if 'trail' in e and vertex and 'lay' in ON and all(line.search(vertex) for line in STRIP_ACROSS):
         e['trail']['lay'] = 'across'
+
+
+FLICKER_WAVES = {8: 'cosine', 16: 'saw', 32: 'square'}      # the byte 0x9e7, one bit each (a reading)
+
+
+def flickers(e, block, vertex):
+    """An emitter's flicker of size and alpha (`flicker`, moves/FORM.md), where its own program loads the numbers at 0xe0:
+    SUPERPOWER's chips swell and shrink between a fifth and their whole size (BUG-5e1a7bf6). An emitter that also flickers its
+    height alone (0x9e6) loads a second pair that is not traced, and takes none."""
+    wave, cycle = FLICKER_WAVES.get(block[0x9e7]), _f(block, 0xe8)
+    what = [k for k, at in (('size', 0x9e5), ('alpha', 0x9e4)) if block[at]]
+    if 'flicker' not in ON or not (vertex and 'buf6[224]' in vertex) or not wave or cycle <= 0 or block[0x9e6] or not what:
+        return
+    e['flicker'] = dict({'depth': round(_f(block, 0xe0), 4), 'cycle': round(cycle, 4), 'chance': round(_f(block, 0xf0), 4),
+                         'start': round(_f(block, 0xf8), 4), 'wave': wave}, **{k: True for k in what})
 
 
 def child(e, block, parent, life, size, of=None):
@@ -1085,5 +1100,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             strip_alone(out[-1], programs[number][0] if number < len(programs) else None)
             if not world:
                 lies_across(out[-1], programs[number][0] if number < len(programs) else None)
+                flickers(out[-1], block, programs[number][0] if number < len(programs) else None)
     born_together(out, own)
     return [e for e in out if not guide(e['name'])]

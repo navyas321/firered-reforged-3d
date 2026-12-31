@@ -2512,3 +2512,28 @@ def test_superpower_s_and_karate_chop_s_strips_lie_along_their_pictures():
     chop = [e for f in ('ew002',) for name in sorted(os.listdir(os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', f)))
             for e in real_emitters(f, name).values() if e['name'] == 'tail']
     assert chop and all(e['trail'].get('lay') == 'across' for e in chop)
+
+
+def test_a_flicker_is_read_where_the_program_takes_it():
+    """BUG-5e1a7bf6 (SUPERPOWER's chips stood whole): the emitter's own flicker of size and alpha."""
+    words = dict(floats=[(0xe0, 0.8), (0xe8, 6.0), (0xf0, 1.0)])
+    said = lambda *bytes_: block(bytes_=list(bytes_), **words)
+    read = lg_particles.read(vfxb(said((0x9e5, 1), (0x9e7, 8)), block()))
+    assert 'flicker' not in read[0], 'no program takes it'
+    def held(b, text='LDB.F32 R0, buf6[224];'):
+        e = {}
+        lg_particles.flickers(e, b, text)
+        return e.get('flicker')
+    assert held(said((0x9e5, 1), (0x9e7, 8))) == {'depth': 0.8, 'cycle': 6.0, 'chance': 1.0, 'start': 0.0, 'wave': 'cosine', 'size': True}
+    assert held(said((0x9e4, 1), (0x9e7, 16))) == {'depth': 0.8, 'cycle': 6.0, 'chance': 1.0, 'start': 0.0, 'wave': 'saw', 'alpha': True}
+    assert held(said((0x9e4, 1), (0x9e5, 1), (0x9e7, 32)))['wave'] == 'square'
+    assert held(said((0x9e5, 1), (0x9e6, 1), (0x9e7, 8))) is None, 'the second pair of numbers is not traced'
+    assert held(said((0x9e5, 1), (0x9e7, 8)), 'ADD.F R0, R1, R2;') is None and held(said((0x9e5, 1), (0x9e7, 8)), None) is None
+    assert held(block(bytes_=[(0x9e5, 1), (0x9e7, 8)])) is None, 'no cycle: nothing flickers'
+
+
+def test_superpower_s_chips_flicker_and_its_bolt_takes_none():
+    """BUG-5e1a7bf6 on Let's Go's own files."""
+    held = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
+    assert held['tubu']['flicker']['size'] and held['tubu']['flicker']['depth'] == 0.8
+    assert 'flicker' not in held['Electric_Cylinder']

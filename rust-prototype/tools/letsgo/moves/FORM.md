@@ -284,3 +284,7 @@ An added card of it takes from what is behind where it is below nothing, and the
 
 `converge` (Let's Go, the field `FCOV`): the share of its way to its emitter's middle a particle covers each frame; its offset is
 multiplied by (1 - converge) to the power of its age.
+
+`flicker` (Let's Go): {`depth`, `cycle`, `chance`, `start`, `wave` "cosine" | "saw" | "square", `size`, `alpha`}. With p = (age + `start`) /
+`cycle` + the particle's own chance number x `chance`, the factor is 1 - depth x (0.5 + 0.5 cos 2 pi p), |1 - depth x frac p| or
+(|1 - depth| while frac p < 0.5, else 1); it multiplies the particle's size where `size`, its alpha where `alpha`.
