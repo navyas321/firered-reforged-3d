@@ -2179,8 +2179,8 @@ const GLOW_THRESHOLD_SEEN: f32 = 0.8;
 /// BUG-5e1a7bfd (design/hit-covering-order-design-1231, rule 2; D-2293): while a Let's Go move plays with no glow word of its own on the
 /// frame, light past white glows, so a small dark shape inside summed light is taken by it, as PSYBEAM's stars are in Let's Go. The
 /// threshold is white, which one covering part never passes. The strength is a reading, in no file of the game: the least that takes a
-/// stroke 8 pixels wide inside light of 2.5.
-const STANDING: f32 = 1.5;
+/// star 30 pixels wide in PSYBEAM's white heart, 90 wide, in a picture 720 high.
+const STANDING: f32 = 6.0;
 const STANDING_THRESHOLD: f32 = 1.0;
 /// Over how many of the look's frames the standing glow comes and goes.
 const STANDING_GLIDE: f32 = 12.0;
@@ -4633,6 +4633,45 @@ mod glare_tests {
         assert!(seen(256) >= 1.5, "the ball: {}", seen(256));
         let soft = (256..=456).filter(|&x| (0.5..0.9).contains(&((seen(x).min(1.) - 0.15) / 0.85))).count();
         assert!(soft >= 6, "the fall takes {soft} pixels: {}", row());
+    }
+
+    const WIDE: usize = 512;
+
+    /// The standing glow laid on a square picture made by `light` at each texel.
+    fn under_the_standing_glow(light: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+        let picture: Vec<f32> = (0..WIDE * WIDE).map(|p| light((p % WIDE) as f32 + 0.5, (p / WIDE) as f32 + 0.5)).collect();
+        glowed(&picture, WIDE, &glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD))
+    }
+
+    /// BUG-5e1a7bfd: PSYBEAM's stars, 21 wide in a white heart 64 wide at the film's own size, stayed dark under a glow of 1.5.
+    #[test]
+    fn a_star_in_a_white_heart_is_taken_at_the_films_own_size() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if r <= 10.5 { 0. } else if r <= 32. { 1.75 } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] >= 0.305, "the star's middle: {}", out[256 * WIDE + 256]);
+    }
+
+    /// Grains of SURF's foam run into one band, the water under it stays itself.
+    #[test]
+    fn grains_of_foam_run_together() {
+        let out = under_the_standing_glow(|x, y| {
+            let near = |v: f32, from: f32, count: f32| from + ((v - from) / 14.).round().clamp(0., count - 1.) * 14.;
+            if (x - near(x, 4., 37.)).hypot(y - near(y, 228., 5.)) <= 5. { 1.75 } else { 0.35 }
+        });
+        let (between, under) = (out[249 * WIDE + 263], out[330 * WIDE + 256]);
+        assert!(between >= 0.48 && under <= 0.37, "between the grains {between}, the water under {under}");
+    }
+
+    /// HYPER BEAM's bolt on its young ball stays dark under the standing glow.
+    #[test]
+    fn a_bolt_on_a_young_ball_stays_dark() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if (y - 256.).abs() <= 1.5 { 0. } else if r <= 5. { 1.3 } else if r <= 12. { 1. } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] <= 0.01, "{}", out[256 * WIDE + 256]);
     }
 
     fn a_move(game: &str, steps: &str) -> made_move::Made {
