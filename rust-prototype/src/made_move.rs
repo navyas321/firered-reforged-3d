@@ -7491,7 +7491,8 @@ mod by_size_tests {
     /// WATERFALL (BUG-5e1a7c38): the splash follows the user's feet and the user rides 14 m up; ours left it where the user had stood.
     #[test]
     fn what_follows_a_pokemons_feet_goes_up_with_it() {
-        let moved = r#"{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
+        // (WATERFALL's own file lets the user off the ground first: without that a `move_to` stays on it)
+        let moved = r#"{"at":0,"to":0,"do":"float","who":0,"on":1},{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
         let follow = r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":0,"node":0,"offset":[0,20,0]}"#;
         let at = made(&format!("{moved}{follow}")).sprites(20., anchor).remove(0).pos;
         assert!((at[1] - 14.2).abs() < 1e-3, "{at:?}");
@@ -7500,7 +7501,8 @@ mod by_size_tests {
     /// FLY, DIG and JUMP KICK follow no feet: a point a bone names already moves with the model, so nothing is added to it.
     #[test]
     fn what_follows_a_named_point_is_not_moved_twice() {
-        let moved = r#"{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
+        // (WATERFALL's own file lets the user off the ground first: without that a `move_to` stays on it)
+        let moved = r#"{"at":0,"to":0,"do":"float","who":0,"on":1},{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
         let follow = r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":0,"node":5,"offset":[0,0,0]}"#;
         let at = made(&format!("{moved}{follow}")).sprites(20., anchor).remove(0).pos;
         assert!(at[1].abs() < 1e-3, "{at:?}");
