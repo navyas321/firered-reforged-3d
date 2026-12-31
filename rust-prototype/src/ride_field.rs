@@ -320,6 +320,11 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
     None
 }
 
+/// Whether the field's own keys (SELECT, the ride button) may act on the field as it stands.
+fn field_keys_open(field: &field_screen::Field, game: &firered_native_prototype::Game) -> bool {
+    field_screen::field_takes_keys(field, game)
+}
+
 pub(super) fn handle(
     mut ask: ResMut<RideAsk>,
     mut sim: ResMut<Simulation>,
@@ -344,7 +349,7 @@ pub(super) fn handle(
         && !bag.blocks_field()
         && !fame.blocks_field()
         && !boxes.blocks_field()
-        && field_screen::field_takes_keys(&field, &sim.game)
+        && field_keys_open(&field, &sim.game)
         && !fishing.busy()
         && !itemfinder.busy()
         && !seeker.busy();
@@ -677,6 +682,19 @@ mod tests {
             answer_on_road(&mut off, &world, &party, &data, &land, ask, line.clone(), false);
             assert!(off.mount.is_none() && off.dialogue.is_none(), "{ask:?}: off the road he gets off");
         }
+    }
+
+    /// Under a warp's black SELECT and the ride button do nothing, as FireRed's controls are locked until the fade in has ended
+    /// (field_fadetransition.c); from the light's start they act (BUG-5e1a7c68).
+    #[test]
+    fn select_and_the_ride_button_wait_for_the_light_after_a_warp() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let field = field_screen::Field::new(0);
+        game.screen_held = true;
+        assert!(!field_keys_open(&field, &game), "in the black");
+        game.screen_held = false;
+        assert!(field_keys_open(&field, &game), "as the light begins");
     }
 
     /// The Cycling Road, as Let's Go has it (owner 12-22: ride your Pokemon there, never walk): the ride button, a card's RIDE and the
