@@ -1564,6 +1564,10 @@ pub(super) struct MadeWater {
     /// the area of a zone's own sheet at each height (hundredths of a cell), and the cells of the zone its sheet covers (`cells_under`)
     level: HashMap<String, std::collections::BTreeMap<i32, f32>>,
     reach: HashMap<String, std::collections::HashSet<(i32, i32)>>,
+    /// the height of a zone's own sea at every cell corner it reaches, and the lowest own water over every cell it lies on, whole or
+    /// in part (`water_under`)
+    corner: HashMap<String, super::zone_scene::Corners>,
+    low: HashMap<String, HashMap<(i32, i32), f32>>,
     /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
     foam: HashMap<String, Handle<FieldMaterial>>,
 }
@@ -1633,6 +1637,52 @@ pub(super) fn cells_under(positions: &[[f32; 3]], triangles: &[u32]) -> std::col
     hit.into_iter().filter(|(_, bits)| *bits == (1 << 25) - 1).map(|(cell, _)| cell).collect()
 }
 
+/// The height of the faces at every cell corner they reach, and the lowest they are found at over each cell's 25 points and four
+/// corners; where two faces meet, the lower.
+pub(super) fn water_under(points: &[[f32; 3]], triangles: &[u32]) -> (super::zone_scene::Corners, HashMap<(i32, i32), f32>) {
+    const AT: [f32; 7] = [0., 0.02, 0.26, 0.5, 0.74, 0.98, 1.];
+    let (mut corners, mut lows) = (super::zone_scene::Corners::new(), HashMap::new());
+    let lower = |h: &mut f32, y: f32| *h = h.min(y);
+    for t in triangles.chunks_exact(3) {
+        let Some(mut p) = t.iter().map(|&i| points.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
+        let side = |a: [f32; 3], b: [f32; 3], q: [f32; 2]| (b[0] - a[0]) * (q[1] - a[2]) - (b[2] - a[2]) * (q[0] - a[0]);
+        let mut turn = side(p[0], p[1], [p[2][0], p[2][2]]);
+        if turn.abs() < 1e-6 {
+            continue;
+        }
+        if turn < 0. {
+            p.swap(1, 2);
+            turn = -turn;
+        }
+        let ends = |a: usize| (p.iter().map(|q| q[a]).fold(f32::MAX, f32::min).floor() as i32, p.iter().map(|q| q[a]).fold(f32::MIN, f32::max).ceil() as i32);
+        let ((x0, x1), (z0, z1)) = (ends(0), ends(2));
+        for z in z0..z1 {
+            for x in x0..x1 {
+                for dz in AT {
+                    for dx in AT {
+                        let (on_x, on_z) = (dx == 0. || dx == 1., dz == 0. || dz == 1.);
+                        // (the 25 points and the four corners, not the rest of the rim)
+                        if on_x != on_z {
+                            continue;
+                        }
+                        let q = [x as f32 + dx, z as f32 + dz];
+                        let w = [side(p[1], p[2], q), side(p[2], p[0], q), side(p[0], p[1], q)];
+                        if w.iter().any(|w| *w < -1e-4) {
+                            continue;
+                        }
+                        let y = (w[0] * p[0][1] + w[1] * p[1][1] + w[2] * p[2][1]) / turn;
+                        lows.entry((x, z)).and_modify(|h| lower(h, y)).or_insert(y);
+                        if on_x {
+                            corners.entry((x + i32::from(dx == 1.), z + i32::from(dz == 1.))).and_modify(|h| lower(h, y)).or_insert(y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (corners, lows)
+}
+
 /// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
 pub(super) fn foam_file(path: &str) -> Option<&str> {
     path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?.strip_suffix("_foam")
@@ -1681,33 +1731,56 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
-        // (only a sheet placed by the world runs on past its zone's edge with no line)
-        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))).filter(|(_, _, m)| m.extension.p.glass_edge.w > 0.5) {
-            note_zone_water(&mut made, zone, h, m.extension.p.kind);
-            // the sheet's height and the cells it covers, for the sea laid past the zone's edge
+        if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))) {
+            // (only a sheet placed by the world runs on past its zone's edge with no line)
+            let placed_sea = m.extension.p.glass_edge.w > 0.5;
+            if placed_sea {
+                note_zone_water(&mut made, zone, h, m.extension.p.kind);
+            }
+            // the sheet's heights and the cells it covers, for the sea laid past the zone's edge and the bed under it (which also
+            // stays under the zone's other water: a river, a fall)
             let name = zone.split(' ').next().unwrap_or_default();
             let shape = shapes.get(entity).ok().and_then(|shape| meshes.as_ref()?.get(&shape.0));
             let points = shape.and_then(|shape| shape.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3());
             if m.extension.p.kind == KIND_WATER
+                && (placed_sea || at_zone_origin(zone))
                 && let (Some(shape), Some(points), Ok(seen), Ok(root)) = (shape, points, places.get(entity), places.get(at))
             {
                 let world: Vec<Vec3> = points.iter().map(|p| seen.transform_point(Vec3::from(*p))).collect();
                 let file = root.affine().inverse();
                 let own: Vec<[f32; 3]> = world.iter().map(|p| file.transform_point3(*p).to_array()).collect();
                 let triangles: Vec<u32> = shape.indices().map_or_else(|| (0..own.len() as u32).collect(), |i| i.iter().map(|i| i as u32).collect());
-                note_zone_level(&mut made, name, &world, &triangles);
-                made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
+                // (the file's x and z, the world's height)
+                let laid: Vec<[f32; 3]> = own.iter().zip(&world).map(|(own, world)| [own[0], world.y, own[2]]).collect();
+                let (corners, lows) = water_under(&laid, &triangles);
+                let low = made.low.entry(name.to_string()).or_default();
+                for (cell, y) in lows {
+                    low.entry(cell).and_modify(|h| *h = h.min(y)).or_insert(y);
+                }
+                if placed_sea {
+                    note_zone_level(&mut made, name, &world, &triangles);
+                    made.reach.entry(name.to_string()).or_default().extend(cells_under(&own, &triangles));
+                    let corner = made.corner.entry(name.to_string()).or_default();
+                    for (at, y) in corners {
+                        corner.entry(at).and_modify(|h| *h = h.min(y)).or_insert(y);
+                    }
+                }
             }
         }
     }
+}
+/// Whether the piece of this `zone_scene::Stood` key stands at its zone's origin.
+fn at_zone_origin(stood: &str) -> bool {
+    let parts: Vec<&str> = stood.split(' ').collect();
+    // (the zone's origin as the game places it: a file's 0 stands half a cell off, world_zone::placed)
+    let origin = firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}"));
+    parts.len() > 4 && parts[2..5] == origin
 }
 /// The water of a made zone's own sheet, for the sea carried past its `sea` sides. `stood` is the piece's `zone_scene::Stood` key
 /// (`<zone> <file> <x> <y> <z> ...`): the sheet is the water laid at the zone's origin; a placed thing's water is not the zone's sea.
 pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<FieldMaterial>, kind: u32) {
     let parts: Vec<&str> = stood.split(' ').collect();
-    // (the zone's origin as the game places it: a file's 0 stands half a cell off, world_zone::placed)
-    let origin = firered_native_prototype::world_zone::placed([0.; 3]).map(|v| format!("{v:.3}"));
-    if kind == KIND_WATER && parts.len() > 4 && parts[2..5] == origin {
+    if kind == KIND_WATER && at_zone_origin(stood) {
         made.sea.entry(parts[0].to_string()).or_insert_with(|| field.clone());
     }
 }
@@ -1745,19 +1818,42 @@ pub(super) fn outer_water_look(
     images: Res<Assets<Image>>,
     mut far: Query<(Entity, &super::presentation::OuterWater, Ref<super::presentation::FarSea>, &Mesh3d, &mut Transform)>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut sloped: Local<HashMap<Entity, [i64; 3]>>,
 ) {
     // The far sea lies with the zone's own sheet, and leaves out what that sheet covers.
     for (entity, water, sea, shape, mut at) in &mut far {
         if !made.is_changed() && !sea.is_added() {
             continue;
         }
-        if let Some(level) = made.level_of(&water.map) {
+        // the own water of every drawn zone, in the place's frame
+        let (mut own, mut low) = (super::zone_scene::Corners::new(), HashMap::<(i32, i32), f32>::new());
+        for (zone, by) in &sea.zones {
+            for (&(x, z), &y) in made.corner.get(zone).into_iter().flatten() {
+                own.entry((x + by.0, z + by.1)).and_modify(|h| *h = h.min(y)).or_insert(y);
+            }
+            for (&(x, z), &y) in made.low.get(zone).into_iter().flatten() {
+                low.entry((x + by.0, z + by.1)).and_modify(|h| *h = h.min(y)).or_insert(y);
+            }
+        }
+        let pins = super::zone_scene::sea_pins(&sea.carried, &own);
+        let hundredth = |y: f32| (y * 100.).round() as i64;
+        let mut heights = pins.values().map(|y| hundredth(*y));
+        let first = heights.next();
+        let mut sloping = heights.any(|y| Some(y) != first);
+        // (one pinned height, or none: as high as most of the look zone's water)
+        let flat = pins.values().next().copied().or_else(|| made.level_of(&water.map));
+        if water.bed && !sloping {
+            // ... unless water lower than that lies over one of the bed's cells
+            let under = flat.unwrap_or(sea.level);
+            sloping = sea.cells.iter().any(|&(x, z)| (z - 1..=z + 1).any(|z| (x - 1..=x + 1).any(|x| low.get(&(x, z)).is_some_and(|y| hundredth(*y) < hundredth(under)))));
+        }
+        if !sloping && let Some(level) = flat {
             // (at the zone's own height: the covered cells are left out, so the two sheets share their edge; a hair under it, a thin
             // pale line ran along that edge, BUG-5e1a7bcd)
             at.translation.y = level - sea.level;
         }
         let Some(meshes) = meshes.as_mut() else { continue };
-        if water.bed {
+        if water.bed && !sloping {
             continue;
         }
         let covered: std::collections::HashSet<(i32, i32)> = sea
@@ -1765,7 +1861,31 @@ pub(super) fn outer_water_look(
             .iter()
             .flat_map(|(zone, at)| made.reach.get(zone).into_iter().flatten().map(move |&(x, z)| (x + at.0, z + at.1)))
             .collect();
-        let cells: Vec<(i32, i32)> = sea.cells.iter().copied().filter(|cell| !covered.contains(cell)).collect();
+        // the bed stays under the covered cells too
+        let cells: Vec<(i32, i32)> = sea.cells.iter().copied().filter(|cell| water.bed || !covered.contains(cell)).collect();
+        if sloping {
+            // two heights or more: each corner its own, made again only when the water noted has changed
+            let sum = |ys: &mut dyn Iterator<Item = &f32>| ys.map(|y| hundredth(*y)).sum::<i64>();
+            let seen = [(pins.len() + low.len() + cells.len()) as i64, sum(&mut pins.values()), sum(&mut low.values())];
+            if cells.is_empty() {
+                c.entity(entity).try_insert(Visibility::Hidden);
+            } else if sloped.insert(entity, seen) != Some(seen) {
+                at.translation.y = 0.;
+                let mut surface = super::zone_scene::sea_heights(&cells, &pins, flat.unwrap_or(sea.level));
+                let mesh = if water.bed {
+                    for (corner, y) in &own {
+                        if let Some(h) = surface.get_mut(corner) {
+                            *h = *y;
+                        }
+                    }
+                    super::presentation::far_bed_at(&cells, &super::zone_scene::bed_heights(&cells, &surface, &low))
+                } else {
+                    super::presentation::far_sheet_at(&cells, &surface)
+                };
+                let _ = meshes.insert(shape.0.id(), mesh);
+            }
+            continue;
+        }
         let laid = meshes.get(&shape.0).map_or(0, |m| m.count_vertices() / 4);
         if cells.len() < laid {
             if cells.is_empty() {

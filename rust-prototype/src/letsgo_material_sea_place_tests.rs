@@ -39,7 +39,7 @@ fn the_far_sea_lies_with_the_zone_s_own_sheet() {
         app.world_mut()
             .spawn((
                 crate::presentation::OuterWater { map: map.into(), bed: false },
-                crate::presentation::FarSea { level, cells: vec![(0, 0)], zones: vec![] },
+                crate::presentation::FarSea { level, cells: vec![(0, 0)], zones: vec![], carried: [].into() },
                 Mesh3d(mesh),
                 Transform::default(),
             ))
@@ -71,7 +71,7 @@ fn the_far_sheet_leaves_out_what_the_zone_s_own_sheet_covers() {
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(crate::presentation::far_sheet(0., &cells));
     app.world_mut().spawn((
         crate::presentation::OuterWater { map: "z".into(), bed: false },
-        crate::presentation::FarSea { level: 0., cells, zones: vec![("z".into(), firered_native_prototype::Cell(0, 0))] },
+        crate::presentation::FarSea { level: 0., cells, zones: vec![("z".into(), firered_native_prototype::Cell(0, 0))], carried: [].into() },
         Mesh3d(mesh.clone()),
         Transform::default(),
     ));
@@ -93,7 +93,7 @@ fn the_far_sea_meets_the_zone_s_sheet_at_one_height_along_their_edge() {
         .world_mut()
         .spawn((
             crate::presentation::OuterWater { map: "isle".into(), bed: false },
-            crate::presentation::FarSea { level: 1.5, cells, zones: vec![("isle".into(), firered_native_prototype::Cell(0, 0))] },
+            crate::presentation::FarSea { level: 1.5, cells, zones: vec![("isle".into(), firered_native_prototype::Cell(0, 0))], carried: [].into() },
             Mesh3d(mesh.clone()),
             Transform::default(),
         ))
