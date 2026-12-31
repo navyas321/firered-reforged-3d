@@ -145,9 +145,9 @@ fn spin(world: &World, at: At, moving: Cell, balls: &mut Option<&mut Passed>) ->
 
 /// Game::arrive and update_elevation: a step going `d` onto a warp tile takes the player to its warp, a directional stairs only its own way
 /// (BUG-d65a974e, `Map::warp_taken_by`). A warp event fires on arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106):
-/// where a hole drops him is floor.
+/// where a hole drops him is floor. A step north onto the cell before a laid door stays there (`Map::door_step`); the next takes him in.
 fn arrive(world: &World, map: String, cell: Cell, elevation: u8, d: Cell) -> At {
-    match world.map(&map).warp_taken_by(cell, d) {
+    match world.map(&map).warp_taken_by(cell, d).filter(|_| !(d == NORTH && world.map(&map).door_step(cell))) {
         Some(w) => warped(world, &map, w, elevation),
         None => at_cell(world, map, cell, elevation),
     }
