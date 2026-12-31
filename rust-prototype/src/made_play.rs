@@ -2238,7 +2238,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
         let stated = crate::made_material::file_blend(s.blend, s.screen).is_some();
         let second = s.second.filter(|_| stated || matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
         // (a soft particle's thinning is the own material's work too, whatever its blend: a plain one is cut hard by the floor)
-        let soft = emitter.soft.filter(|d| fades && *d > 0.).unwrap_or(0.);
+        // (a dissolve's program is the same with and without the soft word: it takes none)
+        let soft = emitter.soft.filter(|d| fades && *d > 0. && s.combine != Combine::Dissolve).unwrap_or(0.);
         // (a part whose program reads a picture at its second places is the own material's work)
         let places: &[u32] = emitter.mesh.as_ref().map_or(&[][..], |_| &emitter.second_places[..]);
         let coloured = emitter.mesh.as_ref().is_some_and(|m| !m.colour.is_empty());
@@ -4117,6 +4118,32 @@ mod tests {
         let (_, worn) = twos.iter().next().expect("the own material");
         assert!(worn.worn.is_some() && worn.last.is_some());
         assert_eq!((worn.particle.added.y, worn.particle.second.w, worn.particle.dis), (5., 10., Vec4::new(0.9, 1.84, 1., 0.75)));
+    }
+
+    /// BUG-5e1a7c4e (D-2348): the game's dissolve program is the same with and without the material's soft word, so a dissolving
+    /// part is not thinned where something solid is close behind it; a plain soft part still is.
+    #[test]
+    fn a_dissolve_part_is_given_no_soft_edge() {
+        use bevy::ecs::system::RunSystemOnce;
+        let soft_of = |combine: Combine| {
+            let (mut app, depth) = lay_app();
+            app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture: made_move::Picture = serde_json::from_str(r#"{"file":"fire.png","across":1,"down":1,"frames":1,
+                    "second":{"file":"noise.png","across":1,"down":1,"frames":1},"third":{"file":"wave.png","across":1,"down":1,"frames":1}}"#).unwrap();
+                let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), soft: Some(40.), ..Default::default() }])]);
+                let sprite = made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.42], cell: 0, turn: 0., blend: Blend::Over,
+                    second: Some([0.29, 0.2, 0.14]), combine, screen: true, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: Some([[1., 1., 0., 0.]; 2]), apart: Some(([1., 1., 0., 0.], [0.; 3])), bend: 1., plus: [0.; 4], dissolve: (combine == Combine::Dissolve).then_some(([0.9, 1.84, 1.], 10., 0.75)) };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, true, false));
+            }).unwrap();
+            let twos = app.world().resource::<Assets<TwoColour>>();
+            let soft = twos.iter().next().expect("the own material").1.particle.soft.x;
+            soft
+        };
+        assert!(soft_of(Combine::Product) > 0., "a plain soft part keeps its soft edge");
+        assert_eq!(soft_of(Combine::Dissolve), 0.);
     }
 
     /// BUG-c6de142b (step 11): a dissolving mesh that adds its light (FLAME WHEEL's hit rings) is laid on arm five as light.
