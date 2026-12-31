@@ -5943,7 +5943,29 @@ mod tests {
         assert_eq!(at(55.)[1], 0.);
     }
 
-    /// WITHDRAW: the user jumps over the shell with no `float`, and the view placed at the top of the jump is that much higher.
+    /// WITHDRAW's own steps (BUG-5e1a7c58): the user is floated 150 cm up and the view placed there by its ground point aims 100 cm
+    /// under that point: from the ground it looked into the floor and lost the shell. It is counted from where the body stands at the
+    /// cut and does not come down with it. A view that aims over the point (SURF's) and a body that sinks move none.
+    #[test]
+    fn a_view_that_aims_under_a_raised_user_s_point_is_counted_from_where_it_is_raised() {
+        let of = |up: f32, look: f32| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":135,"steps":[
+                    {{"at":22,"to":22,"do":"float","who":0,"on":1}},
+                    {{"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,{up},0]}},
+                    {{"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,{look},0],"by_size":1}},
+                    {{"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]}}]}},"files":{{}}}}"#
+            );
+            Made::parse(&text).expect("the made-up move reads")
+        };
+        let lift = |up: f32, look: f32, at: f32| of(up, look).camera(at).lift[1];
+        assert!((lift(150., -100., 50.) - 1.5).abs() < 0.05, "{}", lift(150., -100., 50.));
+        assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
+        assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
+        assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
+    }
+
+    /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
     #[test]
     fn a_move_to_that_says_a_height_jumps_there_and_the_view_goes_with_it() {
         let m = Made::parse(
