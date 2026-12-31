@@ -211,7 +211,7 @@ mod tests {
     fn the_egg_is_an_egg_narrower_at_the_top_and_stands_on_its_foot() {
         let (at, indices) = rule_egg();
         let widest = |a: f32, b: f32| at.iter().filter(|p| p[1] >= a * EGG_TALL && p[1] <= b * EGG_TALL).map(|p| p[0].hypot(p[2])).fold(0., f32::max);
-        assert!(widest(0.74, 0.76) < widest(0.24, 0.26) - 0.01, "narrower at the top");
+        assert!(widest(0.70, 0.80) < widest(0.20, 0.30) - 0.01, "narrower at the top");
         assert!((widest(0., 1.) - EGG_HALF_WIDE).abs() < 0.01);
         assert!(at.iter().any(|p| p[1].abs() < 1e-5) && at.iter().any(|p| (p[1] - EGG_TALL).abs() < 1e-5));
         let shell = shell_mesh(&at, &indices);
