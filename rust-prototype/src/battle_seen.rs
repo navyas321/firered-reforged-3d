@@ -152,7 +152,8 @@ pub struct Row<'a> {
 }
 
 /// The eye `back` metres level from the near spot, `off` degrees off the row on the player's right, looking so that the far one
-/// stands at `across`, and as far up as the near one's middle and the far one's feet still clear the text box.
+/// stands at `across`, and as far up as the near one's middle and the far one's feet still clear the text box (one body alone: its
+/// feet, as the picture must show it whole).
 fn from(row: &Row, off: f32, back: f32, height: f32, across: f32, safe: Safe) -> View {
     let along = unit([row.near_spot[0] - row.far_spot[0], 0., row.near_spot[2] - row.far_spot[2]]);
     // (the player's right, facing the foe)
@@ -170,7 +171,8 @@ fn from(row: &Row, off: f32, back: f32, height: f32, across: f32, safe: Safe) ->
     // The tilt: how far under the eye's own height each thing that must clear the box lies, against the box's own line.
     let under = |p: V| (eye[1] - p[1]).atan2(((p[0] - eye[0]).powi(2) + (p[2] - eye[2]).powi(2)).sqrt());
     let line = ((safe.bottom - 0.5 - 0.005) * 2. * half).atan();
-    let low = row.near.map(|b| under(b.at(0.5))).into_iter().chain(row.far.map(|b| under(b.feet))).fold(f32::MIN, f32::max);
+    let near = row.near.map(|b| under(if row.far.is_some() { b.at(0.5) } else { b.feet }));
+    let low = near.into_iter().chain(row.far.map(|b| under(b.feet))).fold(f32::MIN, f32::max);
     let pitch = LOOKS_UP.to_radians().min(line - low.max(0.));
     let (sp, cp) = pitch.sin_cos();
     View { eye, forward: [yaw.sin() * cp, sp, -yaw.cos() * cp], fov: HOME_FOV }

@@ -514,7 +514,6 @@ const MEGA_SOUNDS: [(f32, &str); 2] = [(0., "stat.up"), (0.12, "ghost.teleport")
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MomentKind {
     Crit,
-    Faint,
     Ending,
 }
 
@@ -1464,6 +1463,8 @@ pub(super) struct Player {
     pub answered: Vec<firered_native_prototype::battle_camera::Cue>,
     /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
+    /// The one falling, for the faint's camera (`light_view`): who, and seconds since the fall began; off again when it is gone.
+    fall: Option<(usize, f32)>,
     /// The battle's ending has been told (its `Return` is among the beats): no waiting view plays again (BUG-5e1a7c5a).
     over_told: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
@@ -2087,6 +2088,11 @@ impl Player {
     /// about, the track and where it stands in it.
     pub fn light_view(&self) -> Option<(usize, &'static firered_native_prototype::battle_waiting::Clip, f32)> {
         use firered_native_prototype::big_moments::Scenes;
+        // A fall (V4): the faint's camera, from the fall's first step until the faller is gone, standing on its last frame.
+        if let Some((side, t)) = self.fall.filter(|_| self.scenes) {
+            let view = self.light_file("ee620").filter(|_| self.battle_scenes == Scenes::Full).and_then(|m| m.view.as_ref());
+            return view.map(|view| (side, view, (t * view.fps).min(view.position.len().saturating_sub(1) as f32)));
+        }
         let look = self.look.as_ref().filter(|_| self.scenes)?;
         // A return's own camera is BATTLE SCENES FULL's; a move's plays wherever the move's made file does.
         let file = match ["ee610", "ee620"].into_iter().find(|id| *id == look.move_id) {
@@ -2104,7 +2110,7 @@ impl Player {
     }
     /// Whether the view `light_view` gives is a move's own camera file.
     pub fn moves_view(&self) -> bool {
-        self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
+        self.fall.is_none() && self.light_view().is_some() && self.look.as_ref().is_some_and(|l| !matches!(l.move_id.as_str(), "ee610" | "ee620"))
     }
     fn light_file(&self, id: &'static str) -> Option<&'static firered_native_prototype::made_move::Made> {
         match self.light_files {
@@ -2267,8 +2273,6 @@ impl Player {
                 MomentKind::Crit => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -big_moments::moment("crit").map_or(0.1, |c| c.push), up: 0., tilt: 0. }], 1.),
                 // Holds on the target.
                 MomentKind::Ending => ([0., 1. - k, k], [wide, wide, ShotMod { pick: Pick::Side, back: -0.15, up: 0., tilt: 0. }], 1.),
-                // Wide and a little low.
-                MomentKind::Faint => ([0., 1., 0.], [wide, ShotMod { pick: Pick::Wide, back: 0., up: -0.3, tilt: 0. }, wide], k),
             };
             self.shot = Some(Shot { weights, mods, amount, side, target, swing: 0. });
         }
@@ -2399,7 +2403,6 @@ impl Player {
                         self.clock.arm(m.hold, m.slow_secs);
                         self.moment = Some(MomentRun { kind, t: 0., secs: m.added.max(0.3), side });
                     }
-                    MomentKind::Faint => {}
                 }
             }
             Beat::Away { side, away } => self.held_gone[side] = away,
@@ -2425,14 +2428,17 @@ impl Player {
                     }
                     Act::Faint { side } => {
                         // A trainer's Pokemon and the player's own go back in Let's Go's light as they fall; a wild one has no ball.
-                        let lit = !(self.wild && *side & 1 == 1) && self.start_light("ee620", *side);
+                        if !(self.wild && *side & 1 == 1) {
+                            self.start_light("ee620", *side);
+                        }
                         self.faints_shown[*side] += 1;
                         self.down[*side] = true;
                         self.view = Some(View::Main);
                         self.held_gone[*side] = false;
-                        // MO-22: wide and a little low; no hold. No ring under it as it falls: its marks are cleared.
+                        // The faint's own camera looks at the faller, a wild one (which has no light) as well, and no shot of ours (V4).
+                        self.fall = Some((*side, 0.));
+                        // No ring under it as it falls: its marks are cleared.
                         if self.battle_scenes == firered_native_prototype::big_moments::Scenes::Full {
-                            self.moment = (!lit).then_some(MomentRun { kind: MomentKind::Faint, t: 0., secs: 0.9, side: *side });
                             self.clear_marks(*side);
                         }
                     }
@@ -2462,6 +2468,8 @@ impl Player {
             }
             Beat::Engine(side, id) => self.engine_effect(id, side),
             Beat::Gone(side) => {
+                // The faller is gone: its camera's cut back.
+                self.fall = self.fall.filter(|(b, _)| *b != side);
                 self.gone[side] = true;
                 self.held_gone[side] = false;
             }
@@ -2657,6 +2665,9 @@ impl Player {
         }
         if self.look.is_none() {
             self.big = None;
+        }
+        if let Some((_, t)) = self.fall.as_mut() {
+            *t += dt;
         }
         if let Some(m) = self.moment.as_mut() {
             m.t += dt;
