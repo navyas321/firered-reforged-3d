@@ -177,13 +177,17 @@ pub(super) fn shine(
     zone: Option<Res<super::zone_scene::ZoneSun>>,
     indoors: Res<Indoors>,
     battle: Option<Res<battle_screen::Screen>>,
+    fog: Option<Res<super::zone_scene::ZoneFog>>,
 ) {
     // A made room is lit evenly (daynight::room_light).
     let l = &if zone.as_ref().is_some_and(|z| z.1) { daynight::room_light(look.0) } else { look.0 };
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
     // A made zone's place may be dimmer than daylight (a cave): its sun and ambient light times the game's level for it.
-    let arena = battle.is_some_and(|b| b.active) && !super::battle_strip::world_battle();
-    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0, arena) * dim.0;
+    let fought = battle.is_some_and(|b| b.active);
+    let arena = fought && !super::battle_strip::world_battle();
+    // (the black haze is off in a battle, as `zone_scene::zone_fog` has it: the level with it)
+    let hazed = !fought && fog.is_some_and(|f| f.0.is_some_and(|f| f.colour == [0.; 3]));
+    let level = daynight::place_level(zone.as_ref().and_then(|z| z.2), indoors.0, arena, hazed) * dim.0;
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;

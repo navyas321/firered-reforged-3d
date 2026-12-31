@@ -958,9 +958,12 @@ fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone:
 
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
 pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
-    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>) {
+    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>,
+    (sun, indoors): (Option<Res<ZoneSun>>, Option<Res<super::daynight_scene::Indoors>>)) {
+    // A black haze belongs to the dark: on no place that is not dimmed (a summit under the sky keeps its view).
+    let dim = || firered_native_prototype::daynight::place_level(sun.as_ref().and_then(|s| s.2), indoors.as_ref().is_some_and(|i| i.0), false, false) < 1.;
     // (a battle's own stage has its own distances: battle_stage sets them)
-    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active));
+    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active)).filter(|f| f.colour != [0.; 3] || dim());
     for (e, now) in &camera {
         match fog {
             Some(f) => {
@@ -1787,6 +1790,42 @@ mod tests {
         let level = firered_native_prototype::daynight::CAVE_LEVEL;
         assert!(full.0 > 0. && (cave.0 - full.0 * level).abs() < 0.5, "the sun: {cave:?} against {full:?}");
         assert!(full.1 > 0. && (cave.1 - full.1 * level).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
+    }
+
+    /// BUG-5e1a7c86: a dim cave under a black haze is lit at CAVE_CLEAR and wears the haze, the two in the same picture; the haze
+    /// goes on no place that is not dimmed, and in a battle it is off.
+    #[test]
+    fn a_dim_cave_under_a_black_haze_is_lit_clear_and_wears_it() {
+        use crate::{battle_screen, daynight_scene, presentation};
+        use bevy::pbr::{DistanceFog, FogFalloff};
+        const BLACK: &str = r#"{"light_level": 0.3, "fog": {"colour": [0,0,0], "near": 8, "far": 17, "box": {"at": [0,0,0], "half": [1000,1000,1000]}}}"#;
+        const PALE: &str = r#"{"light_level": 0.3, "fog": {"colour": [0.5,0.4,0.3], "near": 8, "far": 17, "box": {"at": [0,0,0], "half": [1000,1000,1000]}}}"#;
+        let seen = |zone: &'static str, inside: bool, battle: bool| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.insert_resource(daynight_scene::Indoors(inside));
+            let mut screen = battle_screen::Screen::new(true);
+            screen.active = battle;
+            app.insert_resource(screen);
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine, zone_fog).chain());
+            let camera = app.world_mut().spawn(super::super::SceneCamera).id();
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.get::<DistanceFog>(camera).map(|f| format!("{:?}", f.falloff)))
+        };
+        let (clear, level) = (firered_native_prototype::daynight::CAVE_CLEAR, firered_native_prototype::daynight::CAVE_LEVEL);
+        let want = Some(format!("{:?}", FogFalloff::Linear { start: 8., end: 17. }));
+        let full = seen("{}", true, false).0;
+        let cave = seen(BLACK, true, false);
+        assert!((cave.0 - full * clear).abs() < 0.5 && cave.1 == want, "{cave:?} against {full}");
+        let pale = seen(PALE, true, false);
+        assert!((pale.0 - full * level).abs() < 0.5 && pale.1 == want, "a pale haze leaves the level: {pale:?}");
+        let out = seen(BLACK, false, false);
+        assert!(out.1.is_none() && (out.0 - seen("{}", false, false).0).abs() < 0.5, "under the sky: {out:?}");
+        assert!(seen(BLACK, true, true).1.is_none(), "a battle");
     }
 
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table

@@ -16,12 +16,15 @@ def rows():
         return json.load(fh)['zones']
 
 
-def zone_fog(own, zone, width, height, table):
+def zone_fog(own, zone, width, height, table, donor=None):
     """The `fog` of a zone file: Let's Go's own volume `own` where it places one, else the haze row of `zone` over the whole of it, else
-    None. Ours reaches all it hides at its end, so the end is put where the row's density is reached at the row's far."""
+    the row of `donor` (the Let's Go zone an added place is dressed from) where that row says `dress`, else None. Ours reaches all it
+    hides at its end, so the end is put where the row's density is reached at the row's far."""
     if own:
         return own
     row = table.get(zone)
+    if row is None and table.get(donor, {}).get('dress'):
+        row = table[donor]
     if not row or any(row.get(k) is None for k in ('colour', 'near', 'far', 'density')):
         return None
     end = row['near'] + (row['far'] - row['near']) / row['density']
