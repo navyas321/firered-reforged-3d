@@ -2455,10 +2455,6 @@ def behind_closed(world, name, zone, hid):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
-WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
-SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
-
-
 def dark_on_the_way(zone, door):
     """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
     shut cell north of it (BUG-5e1a7c5c: Icefall Cave (10,21), Lost Cave's rooms, the summit path's; a ladder or a pit is no such way)."""
@@ -2469,7 +2465,7 @@ def dark_on_the_way(zone, door):
 
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
-    at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
+    at a side way a black opening lying in the face of the rock cell beyond (made_gates.Opening), the rock not cut;
     a south way, which the camera looks away from, takes Let's Go's light on its floor (way_sheets)."""
     rows, files = [], set()
     heights = zone.get('heights')
@@ -2492,10 +2488,6 @@ def cave_ways(zone, pieces, log=print):
             height = heights[z][x] / UNITS if heights else 0.0
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
             rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + 0.02, 4), z + 0.5], turn=turn, scale=[1, 1, 1], way=door['id']))
-            face = x if dx < 0 else x + 1
-            low, high = sorted((face + dx, face - dx * WAY_IN))
-            jamb = (1 - SIDE_WIDE) / 2
-            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SIDE_HIGH, 4), round(z + jamb + 0.02, 4), round(z + 1 - jamb, 4)])
     return rows, files, set()
 
 
@@ -5560,9 +5552,8 @@ def made_piece(world, model, donor, zone):
 
 
 def clear_of_gates(model, zone):
-    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`) or a cave room's side way (its
-    `side_boxes`, both from buildings())."""
-    boxes = [*zone.get('mouth_boxes', ()), *zone.get('side_boxes', ())]
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, from buildings())."""
+    boxes = zone.get('mouth_boxes', ())
     if not boxes:
         return model
     return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
