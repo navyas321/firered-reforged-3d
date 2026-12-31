@@ -28,39 +28,55 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>: caves and rock walls are tidier
+### What's new in <version>: quicker doors, a steadier battle camera, tidier caves
 
-The light at a cave's way out, boulders, ledges and rock walls look as they should. The list below is everything that changed since the last release.
+The game waits less in the black between places, the battle camera holds still while nobody acts, and caves, rock walls and some twenty moves look as they should. The list below is everything that changed since the last release.
 
+- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
+- In battle the camera no longer switches between a near and a far view while nobody is acting.
+- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
+- Turn the camera round in a room and the near side opens up, so walls no longer hide you; rooms now have all four walls.
 - The light at a cave's way out lies flat on the floor, with nothing standing up at its corners.
-- Navel Rock's and the Dotted Hole's boulders are white, as in FireRed.
-- In caves the walls' tops stay level to where they join the rock, and ledges and the sides of pits and pools show real stone in place of smeared stripes.
+- Navel Rock's walls and boulders and the Dotted Hole's boulders are white, as in FireRed, and loose rubble in caves is small stones.
+- The Dotted Hole's, Icefall Cave's and Tanoby Key's rock walls are lighter, close to FireRed's.
+- In caves, ledges and the sides of pits and pools show real stone in place of smeared stripes.
 - The Sevii Islands' rock walls have fewer pits and notches, beside stairs and under buildings too.
 - The sea round the S.S. Anne runs on when you turn the camera.
 - Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.
 - Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
 - The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
 - At Mt. Ember the sand meets the grass in a soft leafy edge, not a straight seam.
-- Raised ground beside water, as in the Safari Zone, has clean corners and edges, and Mt. Ember has no odd points of rock among its flat tops.
+- Raised ground beside water, as in the Safari Zone, has clean corners, with nothing sticking out over the water.
 - Icefall Cave's small heaps of ice pebbles are drawn.
 - In the Sevii Islands' woods, the firs' boughs reach the ground, so you no longer look under them.
 - Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
 - In Icefall Cave the snow lies on the rocks' own tops, on the high ground too, and heaps of snow have an outline.
 - Lost Cave's sand patches are yellow, and Ruby Path's lowest floors have their pale ground with Brilliant Diamond's look.
 - Setup keeps more memory free while it makes the maps, so your PC should stay easier to use meanwhile.
-- Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
+- Past Route 12 and Cerulean City, no strips of brown ground run out over the sea.
 - On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
 - LEECH LIFE shows its fangs, and in WITHDRAW the Pokémon jumps into its shell.
-- When a stat goes down, the rings sink through the curtain, and effects fit the Pokémon they are on.
-- A big or small Pokémon fills as much of a move's close view as in Let's Go.
-- What glows in a move, like HYDRO PUMP's ball, fades out softly.
-- People watching a battle keep out of a move's view.
-- With the camera turned, no line runs across the sea at Route 13, and Route 18 shows no sky at the sea's corner.
+- When a stat goes down, the curtain and its sinking rings are as big as the Pokémon they are on.
+- HYDRO PUMP's ball and other glowing things in moves fade out softly at their edges.
+- With the camera turned, Route 18 shows no sky at the sea's corner.
 - Going into a house, its door opens as you step in.
 - After a battle, nobody starts talking until the field has lit up again.
-- After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
-- Turn the camera round in a room and the near side opens up, so walls no longer hide you.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
-- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
+- Sparks and dust fly out as a spray, not along one line; PSYBEAM's and SIGNAL BEAM's white burst opens toward the attacker.
+- With Brilliant Diamond's files, GIGA IMPACT, MOONLIGHT, WEATHER BALL and THROAT CHOP show their own effects again.
+- VINE WHIP's vine and other things a move brings no longer flash up stiff before they move.
+- AGILITY's thin lines stay where the Pokémon passed.
+- WATERFALL's splash is left as high as the Pokémon has risen, not down on the ground.
+- JUMP KICK's foot is as long as in Let's Go.
+- FIRE PUNCH and ICE PUNCH burst out all round, not only upward.
+- WRAP's swirls circle level round the foe.
+- With Brilliant Diamond's files, FLAME WHEEL's fire is no longer striped, and EARTH POWER's slabs stand evenly round, lean in and no longer turn.
+- PERISH SONG darkens both Pokémon, with small red lights.
+- With DIG, the Pokémon sinks where it stands, into an evenly round heap of earth.
+- TOXIC's drops fall on the foe.
+- SUPERPOWER draws thin jagged bolts, and the Pokémon keeps its own colour.
+- FIRE SPIN's bands glow white-hot at their edges, with no thin wires hanging above them.
+- Many moves are drawn closer to Let's Go's.
+- With Let's Go's files, the S.S. Anne no longer leaves behind a hard white net; the water sheets at her waterline fade upward from the sea.

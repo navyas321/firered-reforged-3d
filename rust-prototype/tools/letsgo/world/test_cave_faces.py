@@ -8,6 +8,7 @@ import struct
 import pytest
 
 import made_ground
+import make_zone
 
 ROW = lambda role: 'cave'
 ROWS = [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
@@ -223,3 +224,26 @@ def test_every_edge_of_a_cave_s_coursed_rock_is_shared(monkeypatch):
         if left:
             bad.append((n, left[:3]))
     assert not bad, (len(bad), bad[:4])
+
+
+def test_a_wall_face_on_firered_s_slate_keeps_its_grey():
+    """BUG-5e1a7c4c, rule W3: a wall face whose rock cell FireRed draws slate is laid in the twin material; the tops stay."""
+    zone = _cave('.....', '.#.#.', '.....')
+    shapes = made_ground.faces(zone, {'r': 1.0}, ROW)
+    wear = dict(WEAR)
+    for role in shapes:
+        wear.setdefault(role, (0, None, 1.0))
+    donor = dict(textures=[], materials=[dict(name='wall', maps=[]), dict(name='wall_slate', maps=[])])
+    model = made_ground.model_of(shapes, wear, donor)
+    for slate, want in (({(1, 1)}, {1}), (set(), {0})):
+        got = make_zone.on_slate(model, {0: 1}, slate)
+        upright, level = {1: set(), 3: set()}, set()
+        for mesh, poly, face, middle, _, _, (a, b, c), _ in make_zone.made_edges.faced(got, lambda bone, p, normal=False: list(p) if normal else [v / made_ground.UNITS for v in p], ''):
+            material = got['meshes'][mesh]['polys'][poly]['material']
+            high = max(p[1] for p in (a, b, c)) - min(p[1] for p in (a, b, c))
+            if high > 0.01:
+                upright[1 if middle[0] < 2.5 else 3].add(material)
+            else:
+                level.add(material)
+        assert upright[1] == want and upright[3] == {0}, (slate, upright)
+        assert level == {0}, level

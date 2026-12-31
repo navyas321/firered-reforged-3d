@@ -172,6 +172,30 @@ mod tests {
         dir
     }
 
+    /// The mask her sheets' program multiplies in (BUG-5e1a7bb5): born half round, a card lays its half turned third picture as it is
+    /// stored, so its first row, nothing, is at the card's upper edge.
+    #[test]
+    fn a_card_born_half_round_lays_its_half_turned_third_picture_with_nothing_at_its_upper_edge() {
+        let one = r#"{"file":"pictures/p.png","across":1,"down":1,"frames":1,"second":{"file":"pictures/q.png","across":1,"down":1,"frames":1},"third":{"file":"pictures/m.png","across":1,"down":1,"frames":1}}"#;
+        let row = format!(
+            r#"{{"name":"teri_Back","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":[880,500,200],"draw":"own","rotation":3.1416,"path":[[0,2120,-60,0]],"tilt":[0.6632,1.5708,0],"plane":[0.6632,1.5708,0],"endless":true,"places":[{{"slide":[0.01,0]}},{{"slide":[0,0.01]}},{{"turn":[0,3.1416,0]}}],"picture":{one}}}"#
+        );
+        let made = parse(&format!(r#"{{"effects":{{"a":{{"emitters":[{row}]}}}}}}"#));
+        let place = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: 0., water: None };
+        let card = sprites(&made["a"], 0.1, &place).remove(0);
+        let (_, turns) = card.apart.expect("the mask");
+        assert!((turns[2] - 3.1416).abs() < 1e-3, "{turns:?}");
+        // (z, then x, then y, as above; the picture's v = 0 is at the card's +y)
+        let [ax, ay, az] = card.turn3.unwrap_or([0., 0., card.turn]);
+        let (s, c) = az.sin_cos();
+        let [x, y] = [-card.size[1] / 2. * s, card.size[1] / 2. * c];
+        let (s, c) = ax.sin_cos();
+        let [y, z] = [y * c, y * s];
+        let (s, c) = ay.sin_cos();
+        let corner = [x * c + z * s, y, z * c - x * s];
+        assert!(corner[1] < 0., "the corner where the picture's first row lies is below the card's middle: {corner:?}");
+    }
+
     /// The leaving ship's three sheets as the maker writes them: each card stands in its emitter's plane, whose turn is said by
     /// `plane` alone (BUG-5e1a7bb5; said again as its own turn at birth it was laid twice and the stern's stood upright).
     #[test]

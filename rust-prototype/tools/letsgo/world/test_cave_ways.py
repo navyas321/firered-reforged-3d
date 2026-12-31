@@ -80,6 +80,37 @@ def test_a_south_way_s_light_stands_nowhere_and_fills_the_way_from_side_to_side(
         assert min(c[2] for c in stood) == pytest.approx(1.0, abs=0.01), 'its inner rim two cells north of the wall\'s cell'
 
 
+def tipped_mouth():
+    """mouth(), with two flat points at its inner end as Let's Go's own sheet has them, stood away from the model's origin by its bone."""
+    model, settings = mouth()
+    tips = [((0, 0.5, 0), (-100, 0.5, 50), (0, 0.5, 50)), ((200, 0.5, 0), (300, 0.5, 50), (200, 0.5, 50))]
+    rock = model['meshes'][0]
+    rock['data'] += b''.join(struct.pack('<3f2f', *c, 0.25, 0.75) for tri in tips for c in tri)
+    rock['polys'][0]['faces'] = list(range(18))
+    model['bones'] = [dict(model['bones'][0], trans=(1650, 0, 3750))]
+    return model, settings
+
+
+def test_a_south_way_s_light_is_no_wider_than_its_way(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c, rule L5: the points Let's Go runs out beside the mouth lay past the way's sides as barbs."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', light=(255, 235, 214, 255))
+    model, settings = tipped_mouth()
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    assert pieces.way_sheet()[2:] == (2.0, 2.0)
+    zone = room()
+    zone['heights'] = [[50] * 10 for _ in range(4)]
+    for cells, west, east in (([[4, 2]], 4.0, 5.0), ([[4, 2], [5, 2]], 4.0, 6.0)):
+        zone['doors'][2]['cells'] = cells
+        (row,), _ = make_zone.way_sheets(zone, pieces)
+        stood = [[v * s + a for v, s, a in zip(c, row['scale'], row['at'])] for t in pieces.triangles(row['model']) if len(t) for c in t.reshape(-1, 3)]
+        assert (min(c[0] for c in stood), max(c[0] for c in stood)) == pytest.approx((west, east), abs=0.01)
+        assert max(c[1] for c in stood) <= 0.52
+        assert min(c[2] for c in stood) == pytest.approx(1.0, abs=0.01)
+
+
 @pytest.mark.skipif(not os.environ.get('FIRERED_LG_ROMFS'), reason="Let's Go's own files")
 def test_mt_moon_s_way_light_cut_flat_is_its_floor_soft_at_its_inner_rim():
     """BUG-5e1a7c4c: the real sheet. 30 of its 220 faces are floor; its inner rim is clear, so the light fades into the floor."""
@@ -90,7 +121,9 @@ def test_mt_moon_s_way_light_cut_flat_is_its_floor_soft_at_its_inner_rim():
         pieces = make_zone.Pieces(os.environ['FIRERED_LG_ROMFS'], tmp, tmp)
         uri, _, wide, deep = pieces.way_sheet()
         corners = [c for t in pieces.triangles(uri) if len(t) for c in t.reshape(-1, 3).tolist()]
-        assert len(corners) == 30 * 3
+        across = [c[0] for c in corners]
+        middle = (max(across) + min(across)) / 2
+        assert max(abs(x - middle) for x in across) <= wide / 2 + 0.001 and max(across) - min(across) >= wide - 0.001
         assert max(c[1] for c in corners) - min(c[1] for c in corners) <= 0.001
         assert (wide, deep) == (pytest.approx(2.748, abs=0.005), pytest.approx(2.549, abs=0.005))
         with open(os.path.join(tmp, uri), 'rb') as f:

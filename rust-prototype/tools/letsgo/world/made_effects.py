@@ -287,17 +287,23 @@ def shapes_elsewhere(particles, data, r, out_dir):
 
 
 def of_slot(particles, data, r, out_dir, number):
-    """The picture in slot `number` of each emitter that names one lying in another particle file (`lg_particle`'s `unnamed`), saved in
-    `out_dir`: ({emitter's number: its slot, with its `file`}, {picture name: its row})."""
+    """The picture in slot `number` of each emitter that names one its file's table lacks (`lg_particle`'s `unnamed`), saved in
+    `out_dir`: ({emitter's number: its slot, with its `file`}, {picture name: its row}). Its name is found in another file's table,
+    the field's effects' or a scene's (the S.S. Anne's mask, BUG-5e1a7bb5); the picture is taken from the asking file's own
+    archive where that holds one of the name."""
     import lg_particle
     import import_letsgo_effects
     from moves import made
     ids = {i for e in r['emitters'] for k, i in e.get('unnamed', ()) if k == number}
     held, rows = {}, {}
-    for i, (path, picture) in made.holders(particles, ids).items() if ids else ():
-        with open(path, 'rb') as f:
-            other = f.read()
-        reading = lg_particle.read(other)
+    scenes = os.path.normpath(os.path.join(particles, '..', '..', '..', 'demo', 'res', 'effect'))
+    for i, (path, picture) in made.holders(particles, ids, scenes).items() if ids else ():
+        if picture in r['pictures'] and r['bntx']:
+            other, reading = data, r
+        else:
+            with open(path, 'rb') as f:
+                other = f.read()
+            reading = lg_particle.read(other)
         if picture in reading['pictures'] and reading['bntx']:
             held[picture] = (other, reading)
             rows[i] = (picture, reading['pictures'][picture])
@@ -583,7 +589,7 @@ def make(romfs, world, log=print):
                     if told[i].get('soft'):      # the game fades this card by the scene behind it
                         e['soft'] = told[i]['soft']
                     slots = sorted(told[i]['slots'] + [shapes[i]], key=lambda s: s.get('slot', 0)) if i in shapes else told[i]['slots']
-                    if i in thirds and slots and slots[0].get('wrap') == ['clamp', 'clamp']:      # a shape drawn once
+                    if i in thirds:      # its program multiplies it in, however the first is wrapped (BUG-5e1a7bb5)
                         slots = slots + [thirds[i]]
                     apart = None
                     if len(slots) > 1:

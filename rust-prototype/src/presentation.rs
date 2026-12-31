@@ -4079,10 +4079,18 @@ pub(super) struct TreeSpec {
 /// How close to a border (tiles) the player has to come before the terrain of the maps beyond it is built ahead, and how far he has
 /// to be from it again before what was built is dropped.
 /// Logs the time of a system that took over 3 ms (`[SLOW]`), when it ends.
-pub(super) struct Slow(&'static str, std::time::Instant);
+pub(super) struct Slow(&'static str, std::time::Instant, String);
 impl Slow {
     pub(super) fn new(name: &'static str) -> Self {
-        Slow(name, std::time::Instant::now())
+        Slow(name, std::time::Instant::now(), String::new())
+    }
+    /// How long the call has run (ms).
+    pub(super) fn so_far(&self) -> f32 {
+        self.1.elapsed().as_secs_f32() * 1000.
+    }
+    /// What the call's time went to, said after its line.
+    pub(super) fn parts(&mut self, parts: String) {
+        self.2 = parts;
     }
 }
 impl Drop for Slow {
@@ -4090,7 +4098,7 @@ impl Drop for Slow {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
         super::title_gate::system_time(self.0, ms);
         if ms > 3. {
-            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
+            eprintln!("[SLOW] t={:.3} {} {ms:.1} ms{}", super::stutter_smoke::seconds(), self.0, self.2);
         }
     }
 }

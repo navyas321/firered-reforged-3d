@@ -28,6 +28,21 @@ def _over_life(curve):
     return [_n((curve['scalar'] + low) / 2 / RATE), _n(abs(curve['scalar'] - low) / RATE)]
 
 
+def _turn_keys(curve):
+    """A turn over life given as a curve (state 1) or between two (2): (the keys, the lower curve's or None) as shares of its
+    number, at shares of the life; 'nothing' where the curves are nothing everywhere; None where the file gives numbers
+    (BUG-5e1a7c35: EARTH POWER's slabs turn for a quarter of their life and then stand)."""
+    if not curve or curve.get('minMaxState') not in (1, 2):
+        return None
+    ends = [curve.get('maxCurve')] + ([curve.get('minCurve')] if curve['minMaxState'] == 2 else [])
+    keys = [[list(k) for k in _curve({'scalar': 1.0, 'maxCurve': end or {}})] for end in ends]
+    if not keys[0]:
+        return None
+    if not any(v for one in keys for _t, v in one):
+        return 'nothing'
+    return keys[0], keys[1] if len(keys) > 1 and keys[1] else None
+
+
 def _curve(module_curve):
     top = module_curve['scalar']
     keys = module_curve.get('maxCurve', {}).get('m_Curve') or []
@@ -853,21 +868,45 @@ def dissolved(e, combiner, keys, both):
     return True
 
 
-def dissolve_pictures(bundles, material, tree, controller, images):
+UNBOUND = 'unbound-white'                               # the picture an empty texture slot reads
+
+
+def white():
+    from PIL import Image
+    return Image.new('RGBA', (4, 4), (255, 255, 255, 255))
+
+
+def per_card(scale, sheet):
+    """A further picture's material scale where the first picture is a sheet (`sheet`: the particle's UVModule): Unity's coordinates
+    are the cell's there, so a scale of as many times as the sheet's cells draws it once a card (FLAME WHEEL's fire, BUG-5e1a7c56:
+    read at the card's own coordinates it was combed into as many stripes)."""
+    cells = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
+    return tuple(s / n if n > 1 and abs(s) >= n and not s % n else s for s, n in zip(scale, cells))
+
+
+def dissolve_pictures(bundles, material, tree, controller, images, sheet=None):
     """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
     they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
-    place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
+    place its controller's slot gives it. All three are read at the sheet's places (a reading). A slot the material leaves empty
+    reads the shader's own default, white (`FxSystem/Particle`: `_Texture0` to `_Texture2`). None where it has no controller."""
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
-    if controller is None or not (bound(0) and bound(1) and bound(2)):
+    if controller is None:
         return None
     names, wraps = [], []
     for k in (0, 1, 2):
+        if not bound(k):
+            wraps.append([WRAP_WORDS[0]] * 2)
+            if k:
+                images.setdefault(UNBOUND, white())
+                names.append([UNBOUND, 0, 0, False])
+            continue
         env = envs['_Texture%d' % k]
         held = bundles.ref(material, env['m_Texture']).read()
         scale, offset, wrap = placing(env, held)
         wraps.append([WRAP_WORDS[w] for w in wrap])
         if k:
+            scale = per_card(scale, sheet or {})
             name, image = held.m_Name + '-read', picture_held(held)
             if scale != (1, 1) or offset != (0, 0):
                 image = placed(image, scale, offset, wrap)
@@ -997,6 +1036,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     spin = t.get('RotationModule') or {}
     if spin.get('enabled'):
         turns, by_chance = _over_life(spin['curve'])
+        curved = _turn_keys(spin['curve'])
+        if curved == 'nothing':
+            turns, by_chance = 0.0, 0.0
+        elif curved and (abs(turns) >= 0.001 or by_chance >= 0.001):
+            e['spin_keys'] = curved[0]
+            if curved[1]:
+                e['spin_keys_low'] = curved[1]
         if abs(turns) >= 0.001 or by_chance >= 0.001:
             e['spin'] = turns
             if by_chance:
@@ -1004,9 +1050,15 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if start.get('randomizeRotationDirection'):         # that share of them turns the other way
         e['spin_flip'] = _n(start['randomizeRotationDirection'])
     if spin.get('enabled') and spin.get('separateAxes'):    # about its own x and y too (a mesh's: a band rolling about its axle)
-        across = [_over_life(spin.get(k)) for k in ('x', 'y')]
+        curved = [_turn_keys(spin.get(k)) for k in ('x', 'y')]
+        across = [[0.0, 0.0] if keys == 'nothing' else _over_life(spin.get(k)) for k, keys in zip(('x', 'y'), curved)]
         if any(abs(v) >= 0.001 for pair in across for v in pair):
             e['spin_across'] = across
+            keys = [k if isinstance(k, tuple) else None for k in curved]
+            if any(keys):
+                e['spin_across_keys'] = [k[0] if k else [] for k in keys]
+                if any(k and k[1] for k in keys):
+                    e['spin_across_keys_low'] = [(k and k[1]) or [] for k in keys]
     size_over = t.get('SizeModule') or {}
     if size_over.get('enabled'):
         keys = _curve(size_over['curve'])
@@ -1079,6 +1131,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             e['shape'] = 'disc'
         if 0 < arc < 360:
             e['arc'] = _n(arc * 3.14159265 / 180)
+        # Unity's arc mode 3, BurstSpread: a burst's particles stand evenly round (BUG-5e1a7c35, EARTH POWER's ring of slabs)
+        if shape.get('arc', {}).get('mode') == 3 and e['shape'] in ('circle', 'disc') and bursts:
+            sizes = {b['countCurve']['scalar'] for b in bursts}
+            if len(sizes) == 1 and min(sizes) > 1:
+                e['parts'] = int(min(sizes))
+            elif max(sizes) > 1:
+                unread.add('arc spread')
         r = shape['radius']['value'] * UNIT
         e['radius'] = [_n(r * shape['m_Scale'][a]) for a in 'xyz']
         if shape.get('type') in (5, 15, 16):    # a box: the unit cube by the scale, its radius no part of it
@@ -1521,6 +1580,7 @@ def children(systems):
                 out[place[child]][2]['born_of'] = {'emitter': place[i], 'at': 1.0 if hit else EVENTS[s.get('type', 0)],
                                                    **({'hit': True} if hit else {}),
                                                    'inherit': [what for bit, what in INHERITS if s.get('properties', 0) & bit]}
+                sized_by_parent(out[place[child]][2], made)
         if whole and 'sub-emitter' in made.get('unread', ()):
             made['unread'].remove('sub-emitter')
             if not made['unread']:
@@ -1534,6 +1594,14 @@ def children(systems):
             if 'born_of' in made:
                 made['born_of']['emitter'] = moved[made['born_of']['emitter']]
     return kept
+
+
+def sized_by_parent(child, parent):
+    """Unity multiplies a sub-emitter's start size by its parent particle's where it inherits size (PERISH SONG's red chips,
+    BUG-5e1a7c55: a chip of 50 borne by a note of 40 is 20, not 50). The player still follows the parent's size over its life."""
+    size = parent.get('size')
+    if 'size' in child['born_of']['inherit'] and size and child.get('size'):
+        child['size'] = [_n(c * p / UNIT) for c, p in zip(child['size'], size)]
 
 
 def grid_said(grids, picture, t, renderer):
@@ -1674,6 +1742,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             continue
         if t.get('_UvRotation') and t.get('_UvScale0'):
             controllers[t['m_GameObject']['m_PathID']] = t
+    sheets = {t['m_GameObject']['m_PathID']: t.get('UVModule') for t in map(bundles.typetree, bundles.of_type('ParticleSystem'))}
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
@@ -1753,9 +1822,13 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             wraps[picture] = own_wrap
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
+        elif images is not None and not bound and combiner_of(floats) == 'dissolve_tex01_col_multi' and 'dissolve' in lg_particles.ON:
+            picture, image = picture_of(white(), floats)      # its first slot is empty: white, as the others are
+            picture = UNBOUND + picture
+            images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
-            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images, sheets.get(t['m_GameObject']['m_PathID']))
             if held_three:
                 dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':
