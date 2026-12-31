@@ -3380,13 +3380,15 @@ def viewed_over_walls(world, name, zone, log):
     bodies = layer.get('bodies')
     if not bodies:
         return zone
-    rows = room_views.of_room(zone['cameras'], zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
+    ours = room_views.raised_rows(zone['cameras'])      # made again from Let's Go's own rows: an earlier row of ours is none of them
+    theirs = [row for row in zone['cameras'] if row not in ours]
+    rows = room_views.of_room(theirs, zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
                               log=lambda line: log('world: %s: %s' % (name, line)),
                               people=[c for who, c in layer.get('cells', {}).items() if who.startswith('npc:')])
     new = [row for row in rows if row not in zone['cameras']]
-    if not new:
+    if theirs + rows == zone['cameras']:
         return zone
-    out = dict(zone, cameras=zone['cameras'] + new)
+    out = dict(zone, cameras=theirs + rows)
     write(os.path.join(world, 'zones', name + '.json'), json.dumps(out).encode())
     log('world: %s: the view rises in %d places for one behind a wall' % (name, len(new)))
     return out
@@ -4585,9 +4587,12 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
     the kind's own (dress.json `lone`) where x + z is even, one farther in where x and z both are, sunk a tenth into its top; none where
     `taken`, nor on a cell of `marks` (marks_of(): FireRed draws a flat thing there, which keeps its cell, R15)."""
     with open(DRESS, encoding='utf-8') as f:
-        lone = json.load(f)['kinds'].get(kind, {}).get('lone')
+        row = json.load(f)['kinds'].get(kind, {})
+    lone = row.get('lone')
     if not lone or zone.get('kind') != 'cave':
         return [], set()
+    # a top's boulder wears the walls' rock where the kind takes it brighter than Let's Go's own (it stood black, BUG-5e1a7c4c)
+    walls = [s for s in [(row.get('rock') or {}).get('skin')] if s]
     cells = zone['cells']
     walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
     half = made_ground.surface(zone, tops)
@@ -4612,7 +4617,7 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
             # in the snow a lump stands on a whole top: the slope to lower ground beside takes half the cell, and the lump hung in the air
             if snowy and any(half.get((2 * a, 2 * b), (own,))[0] < own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                 continue
-            made = pieces.boulder(lone['from'], len(out), *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
+            made = pieces.boulder(lone['from'], len(out), *(rock_skin(lone, (x, z) in slate) or walls)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:
                 continue
             uri, used, wide, _ = made
