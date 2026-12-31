@@ -6,7 +6,7 @@ import os
 import pytest
 
 import lg_timeline as timeline
-from moves import lg, wwise
+from moves import lg, made, wwise
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
 SEQUENCES = os.path.join(ROMFS, 'bin', 'battle', 'waza', 'sequence')
@@ -34,3 +34,18 @@ def test_every_effect_model_and_sound_a_move_names_is_in_the_games_files():
         if banks:
             gone += [(number, 'a sound') for s in lg.read(data, number)['steps'] if s['do'] == 'sound' and not banks.waves(s['cue'])]
     assert not gone, 'moves naming what the files do not hold under that spelling: %s' % sorted(set(gone))[:20]
+
+
+@pytest.mark.skipif(not (ROMFS and os.path.isdir(SEQUENCES)), reason="needs the player's Let's Go files")
+def test_solar_beams_sky_shot_is_one_track_with_its_beam_tipped():
+    with open(os.path.join(SEQUENCES, 'ew076_attack.bseq'), 'rb') as f:
+        move = lg.read(f.read(), 76)
+    turns = sorted(s.get('turn') for s in move['steps'] if s['do'] == 'particle_follow_model' and s.get('handle') == 8)
+    made.far_cameras(move)
+    shot = next(s for s in move['steps'] if s['do'].startswith('camera') and s['at'] == 92)
+    assert (shot['node'], shot['pos'], shot['look']) == (5, [200.0, 20.0, 450.0], [0.0, 280.0, 50.0])
+    ball = next(s for s in move['steps'] if s['do'] == 'model_place' and s['at'] == 92)
+    assert (ball['node'], ball['pos']) == (5, [0.0, 400.0, -50.0])
+    assert turns == [[40.0, -10.0, 0.0], [40.0, 10.0, 0.0]]
+    assert next(s for s in move['steps'] if s['do'].startswith('camera') and s['at'] == 190)['pos'] == [200.0, 200.0, 350.0]
+    assert not [s for s in move['steps'] if s.get('variant') in (111, 113)]

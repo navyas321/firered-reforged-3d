@@ -351,7 +351,7 @@ mod tests {
         let nodes: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         let mut player = AnimationPlayer::default();
         player.play(nodes[current]);
-        app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0. }));
+        app.world_mut().spawn((player, Playback { owner: root, clips: nodes, current, named: Vec::new(), riding: None, phase: 0., home: Default::default() }));
         (0..frames)
             .map(|_| {
                 app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
@@ -417,7 +417,7 @@ mod tests {
             let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
             let mut player = AnimationPlayer::default();
             player.play(clips[0]);
-            let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0. })).id();
+            let actor = app.world_mut().spawn((player, Playback { owner: root, clips, current: 0, named: Vec::new(), riding: None, phase: 0., home: Default::default() })).id();
             (part, actor, clips[4])
         };
         let (own, foe) = (side(0), side(1));
@@ -592,7 +592,7 @@ mod tests {
         let mut player = AnimationPlayer::default();
         let clips: [AnimationNodeIndex; 17] = std::array::from_fn(AnimationNodeIndex::new);
         player.play(clips[4]).seek_to(2. / 30.);
-        let playback = Playback { owner: root, clips, current: 4, named: Vec::new(), riding: None, phase: 0. };
+        let playback = Playback { owner: root, clips, current: 4, named: Vec::new(), riding: None, phase: 0., home: Default::default() };
         let actor = app.world_mut().spawn((player, playback)).id();
         app.update();
         let shown = app.world().get::<Mesh3d>(part).unwrap().0.clone();

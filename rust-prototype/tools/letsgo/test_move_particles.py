@@ -2340,6 +2340,17 @@ def test_a_ground_stop_is_read_whole():
     assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
 
 
+def test_a_ball_cut_by_a_table_bears_one_at_each_of_its_points():
+    # EXPLOSION's rays (BUG-5e1a7c36): volume kind 5, tables 2, 2 and 3 are 4, 4 and 6 rays; ours bore one card for each emitter.
+    for table, parts in ((0, 2), (2, 4), (3, 6), (4, 8), (5, 12), (6, 20), (7, 32)):
+        e = lg_particles.emitter('line', block(floats=[(0x800, 1.0), (0x85c, 10.0), (0x860, 10.0), (0x864, 10.0)], bytes_=[(0x838, 5), (0x83c, table)]))
+        assert (e['shape'], e['count'], e['sphere_parts'], len(e['points'])) == ('points', parts, parts, parts), table
+        assert e['radius'] == [10.0, 10.0, 10.0]
+        for x, y, z, *way in e['points']:
+            assert abs(x * x + y * y + z * z - 1) < 1e-4 and way == [x, y, z]
+        assert len({tuple(p) for p in e['points']}) == parts
+
+
 def test_an_emitter_whose_blending_is_off_is_a_solid_thing_lying_over():
     """CELEBRATE's ground sheet, FISSURE's dome, stones, coins and horns: 0x898 is nothing, so the blend word beside it says nothing."""
     off = lg_particles.emitter('made', block(bytes_=[(0x898, 0), (0x89e, 1)]))
@@ -2509,3 +2520,15 @@ def test_superpowers_bands_lie_as_modelled_round_the_feet():
     found = real_emitters('ew276', 'ew276_muzzle_under.ptcl')
     for name in ('zimen_Copy1', 'zimen_Copy1_Copy1', 'zimen_Copy1_Copy2'):
         assert 'turn_random' not in found[name] and not any(v for v, _ in found[name].get('turn3', [])), name
+
+
+def test_a_child_born_on_a_turning_meshs_points_turns_with_it():
+    """SURF's spray (BUG-5e1a7c43) is born on the rolling crest's own vertices: the crest's turn keys are the spray's birth turn,
+    its own 20 degrees added; a child born of anything else takes none."""
+    crest = {'mesh': {}, 'tilt_frame': True, 'tilt_over': [[0.0, 1.2217, 0.0, 0.0], [220.0, 6.2832, 0.0, 0.0]]}
+    spray = {'shape': 'points', 'tilt': [0.3491, 0.0, 0.0]}
+    lg_particles.child(spray, block(), 0, 300, [1.0, 1.0, 1.0], crest)
+    assert spray['tilt_over'] == [[0.0, 1.5708, 0.0, 0.0], [220.0, 6.6323, 0.0, 0.0]] and 'tilt_frame' not in spray
+    for e, of in ((dict(shape='circle'), crest), (dict(shape='points'), {'mesh': {}, 'tilt_over': crest['tilt_over']}), (dict(shape='points'), None)):
+        lg_particles.child(e, block(), 0, 300, [1.0, 1.0, 1.0], of)
+        assert 'tilt_over' not in e, e

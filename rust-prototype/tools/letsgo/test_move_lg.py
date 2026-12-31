@@ -240,6 +240,14 @@ def test_a_follow_record_names_its_pokemon():
     assert (step['do'], step['whom'], step['node'], step['offset']) == ('particle_follow', 1, 15, [0.0, 0.0, 5.0])
 
 
+def test_a_follow_of_a_model_brings_its_own_turn():
+    """Words 15 to 17 of 0x44 are the follower's own turn beside its model, in degrees (SOLAR BEAM's beam, 40 and -10); none is nothing."""
+    words = lambda *turn: (19,) + (0,) * 8 + (1, 1, 0, f(0), f(0), f(0)) + tuple(map(f, turn))
+    turned = lg.read(timeline(record(10, 10, 8, 0x44, words(40, -10, 0))), 76)['steps'][0]
+    assert (turned['do'], turned['model'], turned['on_turn'], turned['turn']) == ('particle_follow_model', 19, 1, [40.0, -10.0, 0.0])
+    assert 'turn' not in lg.read(timeline(record(10, 10, 8, 0x44, words(0, 0, 0))), 76)['steps'][0]
+
+
 def test_record_0x6e_shakes_a_model():
     move = lg.read(timeline(record(24, 39, 10, 0x6e, (f(150), f(150), f(0), f(0.5), 1))), 7)
     assert move['steps'] == [{'at': 24, 'to': 39, 'do': 'model_shake', 'handle': 10, 'srate': 150.0, 'erate': 150.0, 'sdec': 0.0,
