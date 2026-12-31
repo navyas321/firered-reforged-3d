@@ -320,6 +320,14 @@ def test_the_yellow_patch_of_the_lost_cave_s_reward_rooms_is_sand():
     assert [kind_of(got, x, 0) for x in range(11)] == ['cave'] + ['sand'] * 9 + ['cave']
 
 
+def test_altering_cave_s_sand_patch_is_fire_red_s_own_sand():
+    """BUG-5e1a7c2c: FireRed draws one patch of rippled sand in Altering Cave with the Rock Tunnel tiles; unnamed, it was plain floor and three
+    muddy rectangles of litter stood about where it lies."""
+    made = place(['.....'], {}, {(x, 0): (0x281, 0x2F4, 0x2FC, 0x300, 0x281)[x] for x in range(5)}, tilesets=('primary/general', 'secondary/rock_tunnel'))
+    got = added_cells.table(dict(made, id='altering_cave'), zone(['.....'], 'cave'))
+    assert [kind_of(got, x, 0) for x in range(5)] == ['cave', 'sand', 'sand', 'sand', 'cave']
+
+
 def test_icefall_s_growth_tiles_are_a_floor_kind_of_their_own():
     """BUG-5e1a7c4b: FireRed draws a yellow-green growth on Icefall 1F's floor (Seafoam's tiles), walked as the rest: laid as plain ice it was lost."""
     made = place(['.....'], {}, {(x, 0): (0x281, 0x2F3, 0x2FC, 0x305, 0x281)[x] for x in range(5)}, tilesets=('primary/general', 'secondary/seafoam_islands'))

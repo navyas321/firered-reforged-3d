@@ -3529,7 +3529,10 @@ def litter(zone, pieces, open_, kept, height):
     shut = lambda c: any(0 <= c[1] + dz < len(cells) and 0 <= c[0] + dx < len(cells[0]) and cells[c[1] + dz][c[0] + dx] == '#'
                          for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
     number = lambda x, z: int(hashlib.sha256(b'litter %d %d' % (x, z)).hexdigest()[:8], 16)
-    inner = {c for c in open_ - kept if not shut(c)}
+    # where FireRed draws a ground of its own apart, a patch of another floor reads as more of it, cut in pieces (BUG-5e1a7c2c)
+    kinds = zone.get('floor_kinds', {})
+    apart = any(kinds.get(c) in ('sand', 'pale') for row in zone.get('floor', ()) for c in row)
+    inner = set() if apart else {c for c in open_ - kept if not shut(c)}
     lain = set()
     for x, z in sorted(open_ - kept, key=lambda c: (c[1], c[0])):
         n = number(x, z)

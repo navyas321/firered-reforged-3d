@@ -25,7 +25,9 @@ PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
 SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
-              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))}      # Lost Cave's yellow patch
+              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305)),      # Lost Cave's yellow patch
+              # Altering Cave's patch of rippled sand, in Rock Tunnel's tiles (BUG-5e1a7c2c)
+              'secondary/rock_tunnel': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}
 # The yellow-green growth FireRed draws on an icy cave's floor, in Seafoam's tiles: walked and met as the floor, another ground to the eye
 # (BUG-5e1a7c4b).
 GROWTH_TILES = {'secondary/seafoam_islands': frozenset((0x2F3, 0x2F8, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}

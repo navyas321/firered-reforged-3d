@@ -3551,6 +3551,17 @@ def test_a_cave_of_our_own_wears_let_s_go_s_litter_on_free_cells():
     assert [p for p in out if p['model'] not in ('pieces/spot.glb', 'pieces/patch.glb')] == make_zone.dressed(zone, bare_dress)
 
 
+def test_a_cave_where_fire_red_draws_a_second_ground_takes_no_patch_of_litter():
+    """BUG-5e1a7c2c: a litter patch is a rectangle of another floor; beside FireRed's own patch of sand it read as more sand, cut in three."""
+    cells = ['#' * 16] + ['#' + '.' * 14 + '#'] * 10 + ['#' * 16]
+    zone = dict(zone='isle_cave', kind='cave', width=16, height=12, cells=cells, floor=['c' * 16] * 5 + ['c' * 7 + 'ss' + 'c' * 7] + ['c' * 16] * 6,
+                floor_kinds={'c': 'cave', 's': 'sand'})
+    litter = dict(spot=('pieces/spot.glb', 0.01), patch=('pieces/patch.glb', 0.01, (4, 2)))
+    out = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb', litter=litter))
+    models = [p['model'] for p in out]
+    assert 'pieces/patch.glb' not in models and 'pieces/spot.glb' in models
+
+
 def test_the_cave_dress_names_let_s_go_s_litter():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
