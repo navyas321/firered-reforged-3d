@@ -485,7 +485,11 @@ fn take_read(reads: &mut Reads, folder: &std::path::Path, zone: &str, offset: Ce
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
     standing: &mut std::collections::HashMap<String, Vec<Entity>>, ahead: &std::collections::HashSet<Entity>, at: Cell, ready: Option<&mut ZonesAhead>) {
     let Some((folder, name)) = &zones.0 else { return };
-    let _slow = super::presentation::Slow::new("zone_spawn");
+    let mut slow = super::presentation::Slow::new("zone_spawn");
+    // (card black-between-places: what of the call is the zones' reads and the asks of the pieces' files' heads)
+    let mut heads = std::time::Duration::ZERO;
+    // ... and the asks of the asset server for files (it takes a lock the loading threads hold)
+    let mut loads = std::time::Duration::ZERO;
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
@@ -563,7 +567,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                             root
                         }
                         None => {
+                            let from = std::time::Instant::now();
                             let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
+                            loads += from.elapsed();
                             let mut root = c.spawn((super::presentation::geo(), tag, Stood(key), at, Visibility::default()));
                             // What stands on his own place is given at once; a neighbour's waits its turn (`give_zone_scenes`).
                             if beside {
@@ -599,14 +605,23 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
-                        if let Some(i) = firered_native_prototype::world_zone::motions(&folder.join(&p.file)).iter().position(|m| m == "start") {
+                        let from = std::time::Instant::now();
+                        let motions = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
+                        heads += from.elapsed();
+                        if let Some(i) = motions.iter().position(|m| m == "start") {
+                            let from = std::time::Instant::now();
                             let clip = server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)));
+                            loads += from.elapsed();
                             root.insert(GateMotion(clip)).observe(gate_ready);
                         }
                     }
                     if p.file != model && healers.iter().any(|at| Vec3::from(*at).distance(Vec3::from(p.at)) < 0.01) {
+                        let from = std::time::Instant::now();
                         let steps = firered_native_prototype::world_zone::motions(&folder.join(&p.file));
+                        heads += from.elapsed();
+                        let from = std::time::Instant::now();
                         let steps = (0..steps.len()).map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(format!("{name}/{}", p.file)))).collect();
+                        loads += from.elapsed();
                         root.insert(ZoneMachine(steps)).observe(machine_ready);
                     }
                     if let Some(heal) = heals.iter().find(|h| p.file != model && Vec3::from(h.at).distance(Vec3::from(p.at)) < 0.01) {
@@ -623,8 +638,12 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
                     if let Some((_, cells)) = door {
-                        let motion = firered_native_prototype::world_zone::animated(&folder.join(&p.file))
-                            .then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
+                        let from = std::time::Instant::now();
+                        let animated = firered_native_prototype::world_zone::animated(&folder.join(&p.file));
+                        heads += from.elapsed();
+                        let from = std::time::Instant::now();
+                        let motion = animated.then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
+                        loads += from.elapsed();
                         root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
                     }
                 }
@@ -635,6 +654,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     if ms > 3. {
         eprintln!("[SLOW] t={:.3} zone_reads {ms:.1} ms", super::stutter_smoke::seconds());
     }
+    let heads = heads.as_secs_f32() * 1000.;
+    let loads = loads.as_secs_f32() * 1000.;
+    slow.parts(format!(" (zones' reads {ms:.1}, pieces' heads {heads:.1}, file asks {loads:.1}, rest {:.1})", (slow.so_far() - ms - heads - loads).max(0.)));
 }
 
 use firered_native_prototype::Cell;
