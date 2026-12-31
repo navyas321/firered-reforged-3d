@@ -534,10 +534,13 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
     // (whom the file's own view has whole, another view must have whole and unhidden too)
     let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
-    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, bodies, floor));
-    // (which view a cut got: a film's picture alone does not say)
+    // (whom the shot is placed by is counted against no view of it, held whole or not: design/own-shot-refused-design-1231.md)
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
+    // (which view a cut got, and who refused the file's own: a film's picture alone does not say)
     let eye = clip.last().map_or(about, |v| v.eye);
-    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
+    let by = others.iter().find(|o| clip.iter().any(|v| battle_sight::crowded(*v, own, std::slice::from_ref(*o), battle_sight::CROWD)));
+    let by = by.map_or(String::new(), |o| format!(", crowded by the body at {:.1} {:.1}, {:.1} high", o.feet.x, o.feet.z, o.height));
+    info!("move camera: {taken:?}{by}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
     taken
 }
 
@@ -756,6 +759,22 @@ mod moves_stage_tests {
         assert!(stage_drawn(true, true, &mut since, card), "drawn");
         assert!(!stage_drawn(false, true, &mut since, card), "gone: the next look counts again");
         assert_eq!(since, None);
+    }
+
+    /// BUG-5e1a7bb2 (design/own-shot-refused-design-1231.md): a close-up does not hold its subject whole, and every turned view then
+    /// counted the subject against itself: SKY ATTACK's charge fell to the home view. It takes the smallest turn that clears the
+    /// other body; a body across every turn still sends it home.
+    #[test]
+    fn a_close_up_refused_as_it_stands_is_turned_not_sent_home() {
+        let own = Stand { feet: Vec3::ZERO, height: 1.9, radius: 1.3 };
+        let view = View { eye: Vec3::new(0., 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
+        let about = Vec3::Y * 0.95;
+        assert!(!battle_sight::holds_whole(view, own) && battle_sight::share(view, own.feet, own.radius, own.height) > battle_sight::CROWD, "a close-up");
+        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, 0.);
+        let between = Stand { feet: Vec3::new(0., 0., 2.5), height: 1.9, radius: 0.15 };
+        assert_eq!(take(&[between]), Taken::Turned(8.));
+        let every: Vec<Stand> = battle_sight::turns().map(|d| Stand { feet: battle_sight::turned(&[view], about, d)[0].eye * Vec3::new(0.5, 0., 0.5), ..between }).collect();
+        assert_eq!(take(&every), Taken::Home, "another body still refuses it");
     }
 }
 
