@@ -27,6 +27,7 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 ### Report a problem
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
+- Tanoby Key has a sand floor again with Brilliant Diamond's look, and Ruby Path's two pools are round.
 
 ### What's new in <version>: caves and rock walls are tidier
 
@@ -39,6 +40,8 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - The sea round the S.S. Anne runs on when you turn the camera.
 - Going through a door, stairs, a ladder or a cave mouth, the game no longer takes your steps while the screen is black.
 - Slanting rock walls, as beside the Trainer Tower, run in one line, not in square steps.
+- The falling water at Cape Brink, Icefall Cave and Ember Spa has its own pale, see-through bands of light.
+- Past Routes 12 and 13 and Cerulean City, no strips of brown ground run out over the sea.
 - On Cinnabar Gym's stage and Celadon Gym's paved way, RED stays in the picture.
 - Item balls no longer sit inside boxes and lockers.
 - At Birth Island's tip, whoever walks past the tree is drawn over it, not through its trunk.
@@ -48,3 +51,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - A big or small Pokémon fills as much of a move's close view as in Let's Go.
 - What glows in a move, like HYDRO PUMP's ball, fades out softly.
 - People watching a battle keep out of a move's view.
+- With the camera turned, the sea meets in one piece: no line across the water, no sea bed showing through and no sky at its corner.

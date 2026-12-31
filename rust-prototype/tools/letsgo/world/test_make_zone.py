@@ -7826,8 +7826,12 @@ def test_a_wall_pool_lies_half_round_at_the_wall_with_its_thread_of_water_up_it(
     assert {n for n, _ in parts} == {'pool', 'pool_light'}
     flat = [b for _, b in parts if b[3] <= 0.03]
     assert min(b[0] for b in flat) <= -0.9 and max(b[1] for b in flat) >= 0.9 and min(b[4] for b in flat) >= 0 and max(b[5] for b in flat) <= 0.6
-    widths = [b[1] - b[0] for b in sorted(flat, key=lambda b: b[4]) if b[2] == 0.0]
-    assert widths == sorted(widths, reverse=True) and widths[0] > 2 * widths[-1], 'half round: widest at the wall'
+    for name, b in parts:
+        if b[3] <= 0.03:      # a smooth half round, no square steps: every corner but the middle lies on the half ellipse of its own ring
+            rim = [c for _, four in b.quads for c in four[1:]]
+            assert all(abs((x / b[1]) ** 2 + (z / b[5]) ** 2 - 1) < 1e-6 for x, _, z in rim), name
+            assert len({round(x, 3) for x, _, _ in rim}) >= 16, name
+    assert [b[1] for n, b in parts if n == 'pool_light'] == [0.6], 'the paler ring inside'
     assert [b for _, b in parts if b[3] >= 0.9 and b[5] <= 0.1], 'the thread on the wall'
     class Pieces:
         low = {}
@@ -7896,6 +7900,24 @@ def test_a_scripted_walk_across_a_lone_tree_is_given_the_tree_s_top():
     assert make_zone.walked_over(zone, [], firs, cone) == []
 
 
+def test_icefall_s_ice_pebbles_stand_as_five_round_heaps_over_their_two_by_two_cells():
+    """BUG-5e1a7c34: a block is one piece; two blocks a cell apart are two."""
+    class Pieces:
+        low = {}
+
+        def by_rule(self, kind):
+            return 'pieces/%s.glb' % kind, [], 0, True
+
+    zone = dict(zone='ice', kind='cave', width=8, height=4, cells=['........'] * 4)
+    marks = [[x, z, 'pebble_heap'] for x in (1, 2, 4, 5) for z in (1, 2)]
+    rows, _ = make_zone.ground_marks(zone, marks, {'r': 1.0}, Pieces())
+    assert [(r['at'][0], r['scale']) for r in rows] == [(2.0, [2, 1, 2]), (5.0, [2, 1, 2])]
+    parts = make_zone.made_gates.parts('pebble_heap', 1)
+    heaps = [box for name, box in parts if name == 'pebble']
+    assert len(heaps) == 5 and all(-0.5 <= box[0] < box[1] <= 0.5 and -0.5 <= box[4] < box[5] <= 0.5 for box in heaps)
+    assert all(name in make_zone.made_gates.OWN for name, _ in parts)
+
+
 def test_a_rock_of_icefall_wears_one_round_cap_no_wider_than_itself():
     """BUG-5e1a7c4b: the caps were stacks of crossed blocks, as wide on every rock."""
     parts = make_zone.made_gates.parts('snow_cap', 1)
@@ -7939,6 +7961,21 @@ def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp
     assert out[0]['at'] == desk and out[2]['at'] == east, 'the man\'s chair stands under him'
     x, z = out[1]['at'][0], out[1]['at'][2]
     assert abs(x - desk[0]) >= (0.77 + 1.76) / 2 - 0.05 or abs(z - desk[2]) >= (0.91 + 0.94) / 2 - 0.05, ('a seat in the table', (x, z), rows)
+
+
+def test_the_mountain_s_sand_wears_the_lawn_s_leaf_rim_and_the_second_dress_keeps_it(tmp_path, monkeypatch):
+    """BUG-5e1a7c39: the mountain's dress named no sand-under-lawn, so sand and lawn met in one ruled line; and a piece that wears the lawn's
+    rim is no floor the second dress takes out."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['mountain'].get('beach') == kinds['route']['beach']
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): dict(meshes=[], roles=sorted(shapes)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model=' '.join(model['roles'])), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    zone = dict(kind='route', cells=['..', '..'], floor=['gg', 'ss'], floor_kinds={'g': 'grass', 's': 'sand'}, heights=[[150, 150], [150, 150]])
+    dress = dict(ground=[(('floor',), dict(grass='g', sand='s')), (('road',), dict(beach='b'))])
+    pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, dress)
+    assert {p['model']: p['dress'] for p in pieces}['beach'] is True, pieces
 
 
 def test_a_ledge_s_end_tile_lays_no_rock():

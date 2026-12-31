@@ -23,6 +23,12 @@ fn the_sea_s_picture_is_placed_by_the_world_on_both_sides_of_an_edge() {
     assert!(!sea_placed(KIND_WATER, &serde_json::json!({}), true), "the older maps' water");
 }
 
+/// One flat face of a zone's sheet at `y`, noted.
+fn flat_at(app: &mut App, zone: &str, y: f32) {
+    let face = [Vec3::new(0., y, 0.), Vec3::new(1., y, 0.), Vec3::new(0., y, 1.)];
+    note_zone_level(&mut app.world_mut().resource_mut::<MadeWater>(), zone, &face, &[0, 1, 2]);
+}
+
 /// The far sea lay at the height one surfs on less a figure of the game's; a zone's own sheet says where it lies.
 #[test]
 fn the_far_sea_lies_with_the_zone_s_own_sheet() {
@@ -40,9 +46,9 @@ fn the_far_sea_lies_with_the_zone_s_own_sheet() {
             .id()
     };
     let (cape, isle) = (far(&mut app, "cape", 1.5), far(&mut app, "isle", 0.));
-    note_zone_level(&mut app.world_mut().resource_mut::<MadeWater>(), "cape", 1.5);
+    flat_at(&mut app, "cape", 1.5);
     for y in [-0.12, 0.0, 0.5] {
-        note_zone_level(&mut app.world_mut().resource_mut::<MadeWater>(), "isle", y);
+        flat_at(&mut app, "isle", y);
     }
     app.update();
     let height = |e: Entity, laid: f32| laid + app.world().get::<Transform>(e).unwrap().translation.y;
@@ -54,7 +60,10 @@ fn the_far_sea_lies_with_the_zone_s_own_sheet() {
 #[test]
 fn the_far_sheet_leaves_out_what_the_zone_s_own_sheet_covers() {
     assert_eq!(cells_under(&[[0., 0., 0.], [2., 0., 0.], [0., 0., 2.]], &[0, 1, 2]), [(0, 0)].into_iter().collect());
-    // a cell's two triangles: its middle is on their shared edge, and one of them has it
+    // BUG-5e1a7c5e, a stepped or slanted edge: a cell the sheet covers only in part keeps the far sea under it, so no point is under neither
+    assert_eq!(cells_under(&[[0., 0., 0.], [0., 0., 1.], [1.5, 0., 1.], [1.5, 0., 0.]], &[0, 1, 2, 0, 2, 3]), [(0, 0)].into_iter().collect());
+    assert!(cells_under(&[[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]], &[0, 1, 2]).is_empty(), "half a cell");
+    // a cell's two triangles cover it whole
     assert_eq!(cells_under(&[[0., 0., 0.], [0., 0., 1.], [1., 0., 1.], [1., 0., 0.]], &[0, 1, 2, 0, 2, 3]), [(0, 0)].into_iter().collect());
     let mut app = App::new();
     app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().init_resource::<Assets<Mesh>>().add_systems(Update, outer_water_look);
@@ -90,7 +99,7 @@ fn the_far_sea_meets_the_zone_s_sheet_at_one_height_along_their_edge() {
         ))
         .id();
     let zone_level = 1.5;
-    note_zone_level(&mut app.world_mut().resource_mut::<MadeWater>(), "isle", zone_level);
+    flat_at(&mut app, "isle", zone_level);
     app.world_mut().resource_mut::<MadeWater>().reach.insert("isle".into(), [(0, 0)].into_iter().collect());
     app.update();
     let moved = app.world().get::<Transform>(far).unwrap().translation.y;

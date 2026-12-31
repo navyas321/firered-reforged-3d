@@ -4263,7 +4263,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
     return out, files
 
 
-STRETCHED_MARKS = ('door_mat', 'blue_carpet', 'floor_blot')      # one piece over a run of cells; every other mark is one a cell
+STRETCHED_MARKS = ('door_mat', 'blue_carpet', 'floor_blot', 'pebble_heap')      # one piece over a run of cells; every other mark is one a cell
 ON_WALL = ('way_light',)      # laid on the wall north of its cell's edge, not on the cell's floor: never fitted into a level face
 
 
@@ -4360,7 +4360,7 @@ def ground_marks(zone, marks, tops, pieces):
                     walled = {z for x, z in run if 0 < z < rows and floor[z][x] == '#' and floor[z - 1][x] != '#'}
                     laid |= {(x, z - 1 if z in walled else z) for x, z in run}
                 cells = laid
-            if mark != 'floor_blot':      # two blotches a cell apart are two
+            if mark not in ('floor_blot', 'pebble_heap'):      # two blotches (or heaps of pebbles) a cell apart are two
                 cells = filled(cells)
             runs = made_tiled._touching(cells)
         else:
@@ -5778,8 +5778,9 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     lawn = {'grass'} if dress.get('lawn') else set()      # the lawn under grass cells stands on a second dress's floor: the tufts grow from it
     for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
         parts = {}
-        for r, w in wear.items():      # a ground apart in a piece of its own: a second dress keeps it (sinnoh_dress.APART)
-            parts.setdefault('wall' if standing(r) else True if r in lawn else 'apart' if r in apart else FLOOR, {})[r] = w
+        for r, w in wear.items():      # a ground apart in a piece of its own: a second dress keeps it (sinnoh_dress.APART); so it keeps the
+            # sand under the lawn's leaf rim, which is a lawn's edge and no floor of its own (BUG-5e1a7c39)
+            parts.setdefault('wall' if standing(r) else True if r in lawn or r == 'beach' else 'apart' if r in apart else FLOOR, {})[r] = w
         for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, 'apart', True).index(p[0])):      # walls first
             mark = FLOOR if mark == 'apart' else mark
             if not part:
