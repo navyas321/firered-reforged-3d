@@ -137,6 +137,19 @@ def plane(tris, names, side, edge):
     return max(found.values(), key=lambda p: p['area']) if found else None
 
 
+def depth(tris, names, side, wall):
+    """How far past its face a side wall's own top reaches, out of the room, at its south end; None where it shows no top there."""
+    out = 1 if side == 'e' else -1
+    found = []
+    for material, t in tris:
+        if not usable(names, material, t) or not all(c['NORMAL'][1] > 0.7 and c['POSITION'][1] >= wall['top'] - 0.6 for c in t):
+            continue
+        past = [out * (c['POSITION'][0] - wall['at']) for c in t]
+        if -1.0 <= min(past) and 0.05 < max(past) <= 1.5 and max(c['POSITION'][2] for c in t) >= wall['hi'] - 1 and min(c['POSITION'][2] for c in t) <= wall['hi'] + 1:
+            found.append(max(past))
+    return max(found) if found else None
+
+
 def covered(faces, top):
     """The share of one cell's length by `top` that the faces fill."""
     wide, tall = 10, max(1, int(round(top / 0.1)))
@@ -444,10 +457,13 @@ def add(data, zone, door_tall=DOOR):
             continue
         line = lines[first if side == 'w' else last]
         z, sign, at = wall['hi'], 1 if side == 'w' else -1, wall['at']
+        deep = depth(tris, names, side, wall)      # the piece turned to the side is no deeper than this wall (BUG-5e1a7c5d: a loose plate)
         while z < line + over - 1e-6:
             step = min(1.0, length, line + over - z)
             for material, tri in piece:
                 poly = clipped(on(material, tri, z - wall['hi']), 0, step, -1)
+                if deep and len(poly) >= 3:
+                    poly = clipped(poly, 2, deep, -1)
                 for t in fan(poly) if len(poly) >= 3 else ():
                     out = [dict(c, POSITION=(at - sign * c['POSITION'][2], c['POSITION'][1], z + c['POSITION'][0]),
                                 NORMAL=(-sign * c['NORMAL'][2], c['NORMAL'][1], c['NORMAL'][0])) for c in t]

@@ -4647,6 +4647,8 @@ pub(crate) mod friendship_tests {
         let mut out = Vec::new();
         // Inside a test item: its brace depth, and whether its body has opened yet.
         let mut skipping: Option<(i32, bool)> = None;
+        // Inside a raw string of a test item: the `#`s that close it. Its braces and quotes are text.
+        let mut raw = None;
         for (n, line) in text.lines().enumerate() {
             let Some((depth, opened)) = skipping else {
                 if line.trim() == "#[cfg(test)]" {
@@ -4656,22 +4658,33 @@ pub(crate) mod friendship_tests {
                 }
                 continue;
             };
-            let depth = depth + braces(line);
+            let depth = depth + braces(line, &mut raw);
             let opened = opened || line.contains('{');
             // A body that closed, or an item with no body (`use ..;`), ends the test item.
-            let ended = (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';'));
+            let ended = raw.is_none() && ((opened && depth <= 0) || (!opened && line.trim_end().ends_with(';')));
             skipping = (!ended).then_some((depth, opened));
         }
         out
     }
 
-    /// The braces a line opens less those it closes, outside string and character literals and after no `//`.
-    fn braces(line: &str) -> i32 {
+    /// The braces a line opens less those it closes, outside string and character literals and after no `//`. `raw`: the raw
+    /// string open from a line before, by the count of its `#`s, and left so for the next.
+    fn braces(line: &str, raw: &mut Option<usize>) -> i32 {
         let chars: Vec<char> = line.chars().collect();
         let (mut depth, mut in_str, mut i) = (0, false, 0);
         while i < chars.len() {
             let c = chars[i];
-            if in_str {
+            if let Some(hashes) = *raw {
+                if c == '"' && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) {
+                    *raw = None;
+                    i += hashes;
+                }
+            } else if !in_str && c == 'r' && (i == 0 || chars[i - 1] == 'b' || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_'))
+                && chars[i + 1..].iter().find(|c| **c != '#') == Some(&'"') {
+                let hashes = chars[i + 1..].iter().take_while(|c| **c == '#').count();
+                *raw = Some(hashes);
+                i += hashes + 1;
+            } else if in_str {
                 if c == '\\' {
                     i += 1;
                 } else if c == '"' {
@@ -4696,9 +4709,9 @@ pub(crate) mod friendship_tests {
     /// The search sees game code after a test item, and none of the test item itself.
     #[test]
     fn the_search_covers_the_whole_file_outside_its_tests() {
-        let text = "fn a() {}\n#[cfg(test)]\nfn helper() {\n    let s = \"}\";\n    x.friendship = 1;\n}\nfn b() { y.friendship = 2; }\n#[cfg(test)]\nuse z;\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() { '{'; }\n}\nfn d() {}\n";
+        let text = "fn a() {}\n#[cfg(test)]\nfn helper() {\n    let s = \"}\";\n    x.friendship = 1;\n}\nfn b() { y.friendship = 2; }\n#[cfg(test)]\nuse z;\nfn c() {}\n#[cfg(test)]\nmod tests {\n    fn t() { '{'; }\n}\nfn d() {}\n#[cfg(test)]\nmod more {\n    const J: &str = r#\"{\"a\":1,\n        \"b\":[2]}}\"#;\n    fn t() {}\n}\nfn e() {}\n";
         let kept: Vec<&str> = outside_tests(text).into_iter().map(|(_, l)| l).collect();
-        assert_eq!(kept, ["fn a() {}", "fn b() { y.friendship = 2; }", "fn c() {}", "fn d() {}"]);
+        assert_eq!(kept, ["fn a() {}", "fn b() { y.friendship = 2; }", "fn c() {}", "fn d() {}", "fn e() {}"]);
     }
 }
 
