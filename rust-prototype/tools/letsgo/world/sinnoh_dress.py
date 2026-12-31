@@ -111,7 +111,7 @@ def repeat_of(surface, positions, triangles):
     return sorted(said)[len(said) // 2] if said else 1.0
 
 
-def floor_of(zone, pieces, mesh_of, band=True):
+def floor_of(zone, pieces, mesh_of):
     """(material, repeat) of the set's floor: its first floor piece with a picture, and in an icy place the made pale ice."""
     found = None
     for p in pieces:
@@ -122,8 +122,6 @@ def floor_of(zone, pieces, mesh_of, band=True):
                 if triangles and pictured(material) is not None:
                     found = material, repeat_of(surface, positions, triangles)
                     break
-    if band and made_ground.pale_floor(zone):      # FireRed's pale cave: what is left of its floor is the darker band (BUG-5e1a7c22)
-        return dict(name='pale_band', made_band=True, pictures={}), made_ice.REPEAT
     if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed draws its plain floor icy (no behaviour says so): a pale ice made by rule
         return dict(name='ice_floor', made_ice=True), made_ice.REPEAT
     if not found:
@@ -290,8 +288,6 @@ def whole_columns(picture):
 
 def shown(material, picture_of):
     """(a set's picture as it is laid, how many times over u, whether it goes twice over v) of the material `material`."""
-    if material.get('made_band'):      # the made pale stone, darker (made_ice.BAND)
-        return made_ice.pale_picture(made_ice.BAND), 1, False
     picture, times = picture_of(pictured(material)), 1
     panel = whole_columns(picture) if material.get('ground') else None
     if panel:      # as large on the floor as before: the picture goes over more cells less often
@@ -394,7 +390,7 @@ def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
         if floor:
             return make_zone.lifted_walls(world, rows, floor, sand)
     try:
-        material, _ = floor_of(zone, pieces, mesh_of, band=False)      # the walls against the set's floor
+        material, _ = floor_of(zone, pieces, mesh_of)      # the walls against the set's floor
     except ValueError:      # no floor to measure the walls against: they stay (never a stop)
         return {}
     light = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
@@ -552,8 +548,29 @@ def own_ground(world, name, zone):
     import unseen
     lain = [{(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
              for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)} for row in rows]
+    # walked cells only: at a round turn the ground runs on into the rock's cell (BUG-5e1a7c34)
+    walked = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c != '#'}
+    lain = [under & walked for under in lain]
     out = [kind for kind, cells in held.items() if cells and cells <= set().union(*(under for under in lain if under <= cells))]
     return tuple(out)
+
+
+def run_in(world, name, zone, cells):
+    """The rock's cells a ground apart's own piece runs into (the ground at a round turn): they are kept with it, or the set drew its floor there."""
+    listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
+    if not listed or not cells:
+        return set()
+    with open(listed, encoding='utf-8') as f:
+        rows = [p for p in json.load(f)['pieces'] if p.get('dress') == make_zone.FLOOR and not state(p)]
+    import unseen
+    rock = {(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c == '#'}
+    out = set()
+    for row in rows:
+        under = {(math.floor(sum(q[0] for q in t) / 3), math.floor(sum(q[2] for q in t) / 3))
+                 for _, part in unseen.parts(os.path.join(world, row['model'])) if len(part) for t in unseen.stood(part, row)}
+        if under - rock and under - rock <= set(cells):
+            out |= under & rock
+    return out
 
 
 def apart_cells(zone, floored=(), things=()):
@@ -780,11 +797,16 @@ def make(world, name, scene, log=print):
         put_back(world, name)
         log('world: %s: the Sinnoh dress: %s lays brown earth, and FireRed draws stone here: Let\'s Go\'s floor stays' % (name, asked['set']))
         return False
+    if made_ground.pale_floor(zone):      # the band and its edge are one material and one picture only on the first dress's floor (BUG-5e1a7c4c)
+        put_back(world, name)
+        log('world: %s: the Sinnoh dress: a pale cave\'s floor and its darker band stay the first dress\'s' % name)
+        return False
     pieces, mesh_of, picture_of = scene(bundle)
     zone = dict(zone, own_ground=own_ground(world, name, zone))
     facade, shell = None, False
     floored, things = floored_by(world, name), stood_by(world, name, zone)
     cells = apart_cells(zone, floored, things)      # one set for the floor the set lays, the piece that stays and the picture on it
+    cells |= run_in(world, name, zone, cells)
     covered = covered_cells(world, name, cells)
     if door:
         drawn, facade = front(zone, door, pieces, mesh_of)

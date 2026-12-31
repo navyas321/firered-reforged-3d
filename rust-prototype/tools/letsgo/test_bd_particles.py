@@ -848,3 +848,64 @@ def test_rapid_spin_s_pictures_run(tmp_path):
     assert max(alpha(0.0, uv, own) for uv, own in points) == 0
     assert max(alpha(0.69, uv, own) for uv, own in points) > 250
     assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6
+
+
+def _animated(monkeypatch, on=True):
+    """`read` over one made-up emitter whose own object an Animator's clip lowers: y 0 at 0 and 0.5 s, -3 at 1 s."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    ptr = lambda i: dict(m_FileID=0, m_PathID=i)
+    zero, one = dict(x=0.0, y=0.0, z=0.0, w=1.0), dict(x=1.0, y=1.0, z=1.0)
+    place = lambda go, father, at: dict(m_GameObject=ptr(go), m_Father=ptr(father), m_LocalPosition=at, m_LocalRotation=zero, m_LocalScale=one)
+    dense = dict(m_CurveCount=3, m_FrameCount=3, m_SampleRate=2.0, m_BeginTime=0.0, m_SampleArray=[0, 0, 0, 0, 0, 0, 0, -3, 0])
+    clip = dict(m_Name='sink', m_SampleRate=60.0, m_ClipBindingConstant=dict(genericBindings=[dict(typeID=4, attribute=1, path=0)]),
+                m_MuscleClip=dict(m_StartTime=0.0, m_StopTime=1.0, m_LoopTime=False, m_Clip=dict(data=dict(
+                    m_StreamedClip=dict(curveCount=0, data=[]), m_DenseClip=dense, m_ConstantClip=dict(data=[])))))
+    held = {'GameObject': [obj(1, dict(m_Name='root', m_IsActive=True)), obj(2, dict(m_Name='pillar', m_IsActive=True))],
+            'Transform': [obj(11, place(1, 0, dict(x=0.0, y=0.0, z=0.0))), obj(12, place(2, 11, dict(x=0.0, y=0.0, z=0.0)))],
+            'Animator': [obj(20, dict(m_GameObject=ptr(2), m_Enabled=int(on), m_Controller=ptr(30)))],
+            'MonoBehaviour': [], 'ParticleSystemRenderer': [], 'ParticleSystem': [obj(40, dict(m_GameObject=ptr(2)))]}
+    others = {30: obj(30, dict(m_AnimationClips=[ptr(31)])), 31: obj(31, clip)}
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            return others.get(pointer['m_PathID'])
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'delay': 2, 'path': [[0, 0.0, 5.0, 0.0]]})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    return bd_particles.read(b'prefab')[0]
+
+
+def test_an_emitter_is_where_its_animator_s_clip_puts_it(monkeypatch):
+    """BUG-5e1a7c35, EARTH POWER: Diamond sinks its slabs by an Animator on each emitter's object. A key a frame (30 a second), counted
+    from the emitter's start (its delay, 2, taken off), in the move's centimetres over the part's own place."""
+    path = {k[0]: k[1:] for k in _animated(monkeypatch)['path']}
+    assert path[0] == [0.0, 5.0, 0.0] and path[13] == [0.0, 5.0, 0.0], 'frames 2 to 15: still'
+    assert path[18] == [0.0, -95.0, 0.0] and path[28] == [0.0, -295.0, 0.0], (path[18], path[28])      # frames 20 and 30
+    assert _animated(monkeypatch, on=False)['path'] == [[0, 0.0, 5.0, 0.0]]
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_earth_powers_slabs_sink_by_diamonds_own_clip(tmp_path):
+    """BUG-5e1a7c35 on Brilliant Diamond's own files: still to frame 14 of the set, then down; keyed at the frame less the delay, 1."""
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(414,))
+    with open(tmp_path / 'made' / '414.json', encoding='utf-8') as f:
+        held = json.load(f)
+    rows = {e['name']: e for emitters in held['files'].values() for e in emitters}
+    for name in ('gloundpillar', 'gloundpillar_Copy1'):
+        path = {k[0]: k[1:] for k in rows[name]['path']}
+        rest = rows[name]['path'][0][2]
+        got = [round(path[f - rows[name]['delay']][1] - rest, 1) for f in (14, 24, 32, 36, 40, 44)]
+        assert all(abs(a - b) <= 0.5 for a, b in zip(got, (0, -7.4, -30.7, -50.4, -76.7, -110.3))), (name, rows[name]['delay'], got)

@@ -194,9 +194,9 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest).
 
-## Known problems
+## Something wrong?
 
-Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.
+Press F8 in the game to [report it](SUPPORT.md).
 
 ## Credits and legal
 

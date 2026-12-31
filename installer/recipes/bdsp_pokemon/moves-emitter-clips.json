@@ -1,0 +1,7 @@
+{
+  "id": "moves-emitter-clips",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond move's emitter goes where its own animation clip carries it",
+  "gains": "Earth Power's and Stone Edge's slabs sink into the ground when they are done, and Frenzy Plant's roots",
+  "at": "2.3.2"
+}

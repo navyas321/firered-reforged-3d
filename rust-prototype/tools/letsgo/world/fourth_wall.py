@@ -342,6 +342,18 @@ def running(piece):
     return {material: sorted(all_)[len(all_) // 2] for material, all_ in found.items()}
 
 
+def repeating(tris):
+    """The materials whose own faces in the room read their picture to its edge or past it, or nearly the whole of it: a picture that
+    repeats. The rest wear a part cut from a sheet (the Centers' window frames), which keeps its place in every cell."""
+    spans = {}
+    for material, tri in tris:
+        us = [c['TEXCOORD_0'][0] for c in tri if 'TEXCOORD_0' in c]
+        if us:
+            low, high = spans.get(material, (us[0], us[0]))
+            spans[material] = min(low, *us), max(high, *us)
+    return {material for material, (low, high) in spans.items() if low <= 0.01 or high >= 0.99 or high - low >= 0.9}
+
+
 def add(data, zone, door_tall=DOOR):
     """`data` (models/<zone>.glb) with the room's fourth wall, or as it is: no room or gate house, under the sky, water to the south, or no box
     (no black sheet, no wall to copy). The fourth wall is the plainest wall the room has: a plain cell of the west wall, of the east, of the
@@ -418,7 +430,8 @@ def add(data, zone, door_tall=DOOR):
     # the wall's face may stand behind its own line (a panel in its frame): the side walls and the south wall run that far past their
     # meeting, or each stops short of the other's face and a slit shows the dark up the corner
     over = max([c['POSITION'][2] for _, t in piece for c in t if all(v['NORMAL'][2] < -0.7 for v in t) and c['POSITION'][2] <= 0.1] + [0.0]) if source != 'whole' else 0.0      # (rough rock is thick and uneven: left as it was)
-    run = running(piece)
+    wraps = repeating(tris)
+    run = {material: du for material, du in running(piece).items() if material in wraps}
 
     def on(material, tri, k):
         """The piece's picture `k` cells further along the wall, so that the laid lengths show one run of it."""
@@ -491,17 +504,37 @@ def add(data, zone, door_tall=DOOR):
         lay(black, [four[0], four[1], four[2]])
         lay(black, [four[0], four[2], four[3]])
 
+    # (the doorway's dark begins at the wall's own face, not before it, and its sides stand a hair into the opening, before the cut
+    # edge: BUG-5e1a7c5d, RED's HOME, a dotted pale line)
     for x, line in sorted(doors):
-        tall = door_tall
+        tall, face = door_tall, line + over
         quad([(x + 1, 0, line + 1), (x, 0, line + 1), (x, tall, line + 1), (x + 1, tall, line + 1)], (0, 0, -1))
-        quad([(x, tall, line), (x + 1, tall, line), (x + 1, tall, line + 1), (x, tall, line + 1)], (0, -1, 0))
+        quad([(x, tall, face), (x + 1, tall, face), (x + 1, tall, line + 1), (x, tall, line + 1)], (0, -1, 0))
         if (x - 1, line) not in doors:
-            quad([(x, 0, line + 1), (x, 0, line), (x, tall, line), (x, tall, line + 1)], (1, 0, 0))
+            quad([(x + UNDER, 0, line + 1), (x + UNDER, 0, face), (x + UNDER, tall, face), (x + UNDER, tall, line + 1)], (1, 0, 0))
         if (x + 1, line) not in doors:
-            quad([(x + 1, 0, line), (x + 1, 0, line + 1), (x + 1, tall, line + 1), (x + 1, tall, line)], (-1, 0, 0))
+            end = x + 1 - UNDER
+            quad([(end, 0, face), (end, 0, line + 1), (end, tall, line + 1), (end, tall, face)], (-1, 0, 0))
+    # the black over the wall begins behind the wall's own top, which showed through it where the two lay 0.004 apart
+    caps = [t for material, tris_ in new.items() if material != black for t in tris_
+            if all(c['NORMAL'][1] > 0.7 and c['POSITION'][1] >= height - 0.05 for c in t)]
+
+    def behind(x0, x1, z):
+        """How far past the line `z` the added wall's top covers [x0, x1]; 0 where it does not cover it."""
+        part = []
+        for t in caps:
+            poly = clipped(clipped(t, 0, x0, 1), 0, x1, -1)
+            for f in fan(poly) if len(poly) >= 3 else ():
+                part.append([dict(POSITION=((c['POSITION'][0] - x0) / (x1 - x0), c['POSITION'][2] - z)) for c in f])
+        deep = max((c['POSITION'][1] for t in part for c in t), default=0)
+        return deep if deep > 0 and covered(part, deep) >= 0.9 else 0
+
     for x in range(math.floor(left + 1e-4) - made_rooms.ROUND, math.ceil(right - 1e-4) + made_rooms.ROUND):
         z = line_of(x)
-        quad([(x, height, z + made_rooms.ROUND), (x + 1, height, z + made_rooms.ROUND), (x + 1, height, z), (x, height, z)], (0, 1, 0))
+        ends = sorted({x, x + 1, *(e for e in (left - over, right + over) if x + 1e-4 < e < x + 1 - 1e-4)})
+        for x0, x1 in zip(ends, ends[1:]):
+            start = z + behind(x0, x1, z)
+            quad([(x0, height, z + made_rooms.ROUND), (x1, height, z + made_rooms.ROUND), (x1, height, start), (x0, height, start)], (0, 1, 0))
     # the room's own top and the wall's in one plane fought as a torn pale patch (BUG-5e1a7c5d, SILPH CO.): the added one gives way
     for material, tris_ in new.items():
         if material != black:

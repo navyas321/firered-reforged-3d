@@ -430,3 +430,14 @@ def test_a_room_of_two_depths_has_two_straight_walls_and_the_short_one_between()
     assert {z for cell, z in south if cell[0] < 3} == {5} and {z for cell, z in south if cell[0] >= 3} == {2}
     between = [c for _, _, c, n in quads if n[0]]
     assert between and all(p[0] == 3 and 2 <= p[2] <= 5 for c in between for p, _ in c)
+
+
+def test_the_center_s_made_wall_wears_the_orange_half_of_let_s_go_s_sheet():
+    """BUG-5e1a7ca3: Let's Go's own walls read v 0.5 (foot) to 1 (top); the lower half of the sheet holds red panels and a grey block
+    (ONE ISLAND's Center). `repeat`: the sheet's, as the made piece showed it."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    row = table['kinds']['room_center']
+    quads = made_rooms.walls(['###', '#.#', '###'], row['rock']['tall'], table['room_pitch'], 1 / 6, bands=row.get('wall_bands') or ())
+    v = [uv[1] for _, kind, corners, _ in quads if kind == 'wall' for _, uv in corners]
+    assert v and 0.5 - 1e-6 <= min(v) and max(v) <= 1.0 + 1e-6, (min(v), max(v))

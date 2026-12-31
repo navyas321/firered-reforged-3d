@@ -631,17 +631,22 @@ def test_a_cave_s_walls_under_fire_red_s_ratio_of_its_second_floor_are_lifted(tm
     assert sinnoh_dress.lit_walls(str(tmp_path), 'room', dict(zone, tileset='none'), [], None, None) == {}
 
 
-def test_a_pale_cave_s_floor_round_its_pale_stone_is_the_darker_band_in_the_second_dress():
-    """BUG-5e1a7c22: the set laid its brown earth where FireRed draws the darker band of a pale floor (Ruby Path B4F)."""
-    zone = dict(zone='z', kind='cave', floor=['eeeee', 'eccce', 'eeeee'], floor_kinds={'e': 'pale', 'c': 'cave'})
-    material, _ = sinnoh_dress.floor_of(zone, [], None)
-    band = sinnoh_dress.shown(dict(material, ground=True), None)[0].convert('RGB')
-    pale = sinnoh_dress.made_ice.pale_picture().convert('RGB')
-    mean = lambda picture: [sum(i * n for i, n in enumerate(picture.getchannel(c).histogram())) / (picture.width * picture.height) for c in 'RGB']
-    got = [a / b for a, b in zip(mean(band), mean(pale))]
-    assert got == pytest.approx(sinnoh_dress.made_ice.BAND, abs=0.01), got
-    with pytest.raises(ValueError):      # no pale floor: the set's own floor, which this empty set has none of
-        sinnoh_dress.floor_of(dict(zone, floor=['ccccc', 'cceec', 'ccccc']), [], None)
+def test_a_pale_cave_keeps_the_first_dress_s_floor_and_band(tmp_path):
+    """BUG-5e1a7c22 asked for FireRed's darker band, not the set's brown earth; BUG-5e1a7c4c: the set's own flat sheet of it showed as a hard
+    bar, so a pale cave keeps Let's Go's floor under both dresses, and a list an older Setup dressed is put back."""
+    zone = dict(zone='chamber', kind='cave', tileset='cave', width=5, height=3, origin=[0, 0], cells=['.....'] * 3, floor=['eeeee', 'eccce', 'eeeee'],
+                floor_kinds={'e': 'pale', 'c': 'cave'})
+    kept = dict(pieces=[dict(model='pieces/floor.glb', at=[1.5, 0.0, 1.5], turn=0, scale=[1, 1, 1], dress='floor')])
+    for folder in ('models', 'zones', 'layers'):
+        (tmp_path / folder).mkdir()
+    (tmp_path / 'models' / 'chamber.letsgo.json').write_text(json.dumps(kept))
+    (tmp_path / 'models' / 'chamber.json').write_text(json.dumps(dict(pieces=[])))
+    (tmp_path / 'models' / 'chamber.glb').write_bytes(b'the set')
+    (tmp_path / 'zones' / 'chamber.json').write_text(json.dumps(zone))
+    (tmp_path / 'layers' / 'chamber.json').write_text(json.dumps(dict(dress2=dict(set='ruin_hall', grade='B'))))
+    said = []
+    assert not sinnoh_dress.make(str(tmp_path), 'chamber', lambda bundle: 1 / 0, said.append) and len(said) == 1, said
+    assert json.loads((tmp_path / 'models' / 'chamber.json').read_text()) == kept and not (tmp_path / 'models' / 'chamber.glb').exists()
 
 
 def lg_wall(tmp_path, name, grey):

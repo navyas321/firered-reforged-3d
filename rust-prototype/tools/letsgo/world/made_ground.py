@@ -468,7 +468,45 @@ def own_tops(zone, rock):
     for patch in components({(x, z) for x, z in rock if marked[z][x] == 'T'}):
         high = round(max(heights[z][x] for x, z in patch) / 100 + TOP, 4)
         tops.update({cell: high for cell in patch})
-    return tops
+    return one_terrace(zone, rock, tops)
+
+
+def one_terrace(zone, rock, tops):
+    """`tops` with a terrace that turns by a corner at one height (MT. EMBER, BUG-5e1a7bc1). Two patches that meet by a corner, rock on both
+    other cells, are one terrace; a patch whose height came from a walk at the head of its face stands a course over the walk at its foot,
+    where that makes the two level. A walk is reached straight through bare rock; the head is one way, the foot the other."""
+    heights = zone.get('heights')
+    if not heights:
+        return tops
+    cells = zone['cells']
+    walk = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ '
+
+    def reached(patch, dx, dz):
+        out = set()
+        for x, z in patch:
+            a, b = x + dx, z + dz
+            while (a, b) in rock and (a, b) not in tops:
+                a, b = a + dx, b + dz
+            if walk(a, b):
+                out.add(round(heights[b][a] / 100 + TOP, 4))
+        return out
+
+    out = dict(tops)
+    for patch in components(set(tops)):
+        high = tops[min(patch)]
+        meets = {tops[x + a, z + b] for x, z in patch for a, b in ((1, 1), (1, -1), (-1, 1), (-1, -1))
+                 if (x + a, z + b) in tops and (x + a, z + b) not in patch and (x + a, z) in rock and (x, z + b) in rock
+                 and (x + a, z) not in tops and (x, z + b) not in tops}
+        got = {way: reached(patch, *way) for way in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        heads = [way for way in got if high in got[way]]
+        # its height came from one side's walk alone, the head of its face: east, west or north (FireRed draws no face to climb southward)
+        if len(heads) != 1 or heads[0] == (0, 1):
+            continue
+        (dx, dz), = heads
+        feet = {low for low in got[-dx, -dz] if low < high}
+        if feet and max(feet) in meets:
+            out.update({cell: max(feet) for cell in patch})
+    return out
 
 
 def risen(zone):
