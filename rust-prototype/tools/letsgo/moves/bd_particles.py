@@ -845,7 +845,15 @@ def dissolved(e, combiner, keys, both):
     return True
 
 
-def dissolve_pictures(bundles, material, tree, controller, images):
+def per_card(scale, sheet):
+    """A further picture's material scale where the first picture is a sheet (`sheet`: the particle's UVModule): Unity's coordinates
+    are the cell's there, so a scale of as many times as the sheet's cells draws it once a card (FLAME WHEEL's fire, BUG-5e1a7c56:
+    read at the card's own coordinates it was combed into as many stripes)."""
+    cells = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
+    return tuple(s / n if n > 1 and abs(s) >= n and not s % n else s for s, n in zip(scale, cells))
+
+
+def dissolve_pictures(bundles, material, tree, controller, images, sheet=None):
     """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
     they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
     place its controller's slot gives it. All three are read at the sheet's places (a reading). None where one is not bound."""
@@ -860,6 +868,7 @@ def dissolve_pictures(bundles, material, tree, controller, images):
         scale, offset, wrap = placing(env, held)
         wraps.append([WRAP_WORDS[w] for w in wrap])
         if k:
+            scale = per_card(scale, sheet or {})
             name, image = held.m_Name + '-read', picture_held(held)
             if scale != (1, 1) or offset != (0, 0):
                 image = placed(image, scale, offset, wrap)
@@ -1665,6 +1674,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             continue
         if t.get('_UvRotation') and t.get('_UvScale0'):
             controllers[t['m_GameObject']['m_PathID']] = t
+    sheets = {t['m_GameObject']['m_PathID']: t.get('UVModule') for t in map(bundles.typetree, bundles.of_type('ParticleSystem'))}
     for o in bundles.of_type('ParticleSystemRenderer'):
         t = bundles.typetree(o)
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
@@ -1744,7 +1754,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
-            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images, sheets.get(t['m_GameObject']['m_PathID']))
             if held_three:
                 dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':

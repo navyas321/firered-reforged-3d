@@ -386,6 +386,48 @@ def test_a_noise_remap_is_said_and_its_field_still_drifts():
     assert 'noise' in made and 'noise remap' in made.get('unread', ()) and not bd_particles.holds('noise remap')
 
 
+
+
+def test_a_dissolve_on_a_sheet_reads_its_further_pictures_once_a_card(monkeypatch):
+    """FLAME WHEEL's `fire_plus` (BUG-5e1a7c56): the first picture is a sheet of 8 cells and the material draws the others 8 times
+    across. Unity's coordinates are the cell's there, so 8 times is once a card; read at the card's own they combed it into stripes."""
+    from types import SimpleNamespace
+    import bdsp_unity
+    from PIL import Image
+    go = dict(m_PathID=2)
+    xyzw = lambda x=0.0, y=0.0: dict(x=x, y=y, z=0.0, w=0.0)
+    envs = [['_Texture%d' % i, dict(m_Texture=dict(m_PathID=i + 1, name=n), m_Scale=dict(x=8 if i else 1, y=1))] for i, n in enumerate(('water', 'cloud', 'flow'))]
+    numbers = dict(_MultiTextureMode=6, _ColorTextureExpression=1)
+    obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
+    held = {'GameObject': [obj(2, dict(m_Name='fire_plus'))], 'Transform': [],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(8, 1), xyzw(8, 1)],
+                                          _UvScroll1=[xyzw(), xyzw(), xyzw(0, 1.0)]))],
+            'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
+            'ParticleSystem': [obj(22, dict(m_GameObject=go, UVModule=dict(enabled=True, tilesX=8, tilesY=1)))]}
+    worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'], m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=[])))
+
+    class Bundles:
+        def __init__(self, files):
+            pass
+
+        def of_type(self, kind):
+            return held.get(kind, [])
+
+        def typetree(self, o):
+            return o.tree
+
+        def ref(self, holder, pointer):
+            if pointer == 'worn':
+                return worn
+            return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
+
+    monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
+    monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
+    images = {}
+    part = bd_particles.read(b'prefab', images=images)[0]
+    assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read'), part
 def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     """`dissolve_tex01_col_multi` reads three pictures: the second's colours and the third's red as they are stored, each at its
     controller slot's place."""
