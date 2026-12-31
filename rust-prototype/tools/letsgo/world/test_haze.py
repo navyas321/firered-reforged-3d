@@ -79,5 +79,8 @@ def test_diglett_s_cave_has_its_pale_sand_haze():
     red, green, blue = fog['colour']
     assert 0.4 < red and red > green > blue, fog
     assert fog['near'] < 11 < fog['far']
-    share = (18.0 - fog['near']) / (fog['far'] - fog['near'])
-    assert abs(share - 0.5) < 0.01, 'half at the picture\'s top, at 18.0 cells: %s' % share
+    # (BUG-5e1a7c88: the sand's own light is 0.19 or more, its hue kept; it is whole at the picture's top, 18 cells of depth)
+    linear = [((c + 0.055) / 1.055) ** 2.4 for c in (red, green, blue)]
+    assert 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] >= 0.19, fog
+    assert abs(linear[1] / linear[0] - 0.695) < 0.01 and abs(linear[2] / linear[0] - 0.269) < 0.01, 'the hue: %s' % linear
+    assert abs(fog['far'] - 18.0) < 0.05, fog

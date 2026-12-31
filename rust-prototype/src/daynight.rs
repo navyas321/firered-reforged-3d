@@ -651,7 +651,22 @@ mod place_tests {
                 assert!((low * 0.9..=high * 1.1).contains(&light), "{zone} at {depth}: {light}");
             }
         }
-        for zone in ["r020d0101", "r011d0101", "tanoby_key", "navel_rock_1f", "dotted_hole_1f", "r004d0101"] {
+        // BUG-5e1a7c88: DIGLETT'S CAVE is at full light under a pale sand haze of light 0.19 or more (ours 0.032 at 0.3 with the haze off).
+        for zone in ["r011d0101", "r011d0102", "r011d0103"] {
+            assert_eq!(place_level(Some(cave_level(zone)), true, false, false), 1., "{zone}");
+        }
+        let row = &rows["zones"]["r011d0101"];
+        let figure = |k: &str| row[k].as_f64().expect("a figure") as f32;
+        let (near, far, density) = (figure("near"), figure("far"), figure("density"));
+        let linear = |i: usize| (row["colour"][i].as_f64().expect("a colour") as f32 + 0.055).powf(2.4) / 1.055_f32.powf(2.4);
+        let haze = 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+        assert!(haze >= 0.19, "the sand's own light: {haze}");
+        for (depth, theirs) in [(10., 0.124), (11.8, 0.140), (14., 0.160), (15.2, 0.189)] {
+            let k = ((depth - near) / ((far - near) / density)).clamp(0., 1.);
+            let light = 0.032 / CAVE_LEVEL * (1. - k) + haze * k;
+            assert!((theirs * 0.9..=theirs * 1.1).contains(&light), "DIGLETT'S CAVE at {depth}: {light} against {theirs}");
+        }
+        for zone in ["r020d0101", "tanoby_key", "navel_rock_1f", "dotted_hole_1f", "r004d0101"] {
             assert_eq!(cave_level(zone), CAVE_LEVEL, "{zone}");
         }
         assert_eq!(place_level(Some(cave_level("t004d0101")), false, false, false), 1., "under the sky");
