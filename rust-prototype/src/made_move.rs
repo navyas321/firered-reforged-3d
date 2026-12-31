@@ -1930,7 +1930,7 @@ impl Made {
                 _ => continue,
             };
             let high = match to {
-                Some(t) if t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at),
+                Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
                 _ => 0.,
             };
             now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high] };
@@ -1938,13 +1938,14 @@ impl Made {
         now
     }
 
-    /// The metres the user has jumped at `frame` by a `move_to` of its own height, in a move that never floats it (a floated one's
-    /// views are counted from the ground, as they are). WITHDRAW's jump (BUG-5e1a7c58).
-    fn hop(&self, frame: f32) -> f32 {
-        if self.steps.iter().any(|s| s.what == "float" && s.who == 0) {
+    /// The metres the user stands raised at `frame` by a `move_to` of its own height (never under the ground: a body that sinks takes
+    /// no view with it). In a move that floats the user a view is counted from the ground, as told, unless it aims `under` its point:
+    /// from the ground that looks into the floor, so it is told from the raised body (a reading: WITHDRAW, BUG-5e1a7c58).
+    fn hop(&self, frame: f32, under: bool) -> f32 {
+        if !under && self.steps.iter().any(|s| s.what == "float" && s.who == 0) {
             return 0.;
         }
-        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[0][1]
+        self.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[0][1].max(0.)
     }
 
     /// The screen's feedback at `frame`; None while it is off (or the move has none). A setting glides from what stood before it
