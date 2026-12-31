@@ -4912,6 +4912,32 @@ mod tests {
         assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(1, 0), (9, 0)]), "a wall and a neighbour's tree, not a counter");
     }
 
+    /// BUG-5e1a7c47: a cell with only a ceiling light over it is free to a battle's stage; a wall's is not.
+    #[test]
+    fn a_cell_under_a_ceiling_light_is_free_to_a_battle_s_stage() {
+        use firered_native_prototype::Cell;
+        let mut map = firered_native_prototype::Map::empty("gym", vec!["...".into()], Cell(0, 0));
+        map.heights = vec![0., 0., 0.];
+        let level = |x: f32, y: f32| [[[x - 0.5, y, -0.5], [x - 0.5, y, 0.5], [x + 0.5, y, 0.5]], [[x - 0.5, y, -0.5], [x + 0.5, y, 0.5], [x + 0.5, y, -0.5]]];
+        let mut faces = level(1., 0.).to_vec();
+        faces.extend(level(1., 4.6)); // the light
+        faces.extend(level(2., 0.));
+        faces.push([[1.5, 0., 0.5], [2.5, 0., 0.5], [2.5, 4.6, 0.5]]); // the wall's front
+        faces.extend(level(2., 4.6));
+        let mut tops = HashMap::from([(Cell(1, 0), 4.6), (Cell(2, 0), 4.6)]);
+        firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+        assert_eq!(tall_cells(&map, &tops), std::collections::HashSet::from([(2, 0)]));
+        // two made cells of the standing world with only a hung thing over the floor: Saffron Gym (32,22), Viridian Gym (13,16)
+        for (from, to) in [(52., 54.), (1.96, 3.3)] {
+            let mut faces = level(1., 0.).to_vec();
+            faces.extend(level(1., from));
+            faces.extend(level(1., to));
+            let mut tops = HashMap::from([(Cell(1, 0), to)]);
+            firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+            assert!(tall_cells(&map, &tops).is_empty(), "hung from {from} to {to}");
+        }
+    }
+
     /// A battle out of doors, wild or a trainer's (the place alone is asked), takes the arena with nothing set; the switch stands it on
     /// the spot; a cave's takes the arena either way.
     #[test]

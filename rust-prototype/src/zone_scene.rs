@@ -699,6 +699,15 @@ pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut
         let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &map.joined, own));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
+    // indoors, what hangs is no column from the floor (the field camera, the talk camera and the battle's stage all ask these)
+    if let Some(folder) = folder.filter(|_| map.indoor) {
+        // (a neighbouring part's cell stands off this map: against the floor of the nearest cell of it)
+        let floor = |c: Cell| map.heights.get(c.1.clamp(0, map.height() as i32 - 1) as usize * map.width() + c.0.clamp(0, map.width() as i32 - 1) as usize).copied();
+        let own = (map.width() as i32, map.height() as i32);
+        let about = |joined: &[(String, Cell)], size: (i32, i32)| s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, joined, size));
+        firered_native_prototype::world_zone::unhang(&mut solid.tops, &firered_native_prototype::world_zone::solid_triangles(folder, &about(&[], (0, 0))), floor);
+        firered_native_prototype::world_zone::unhang(&mut solid.beside, &firered_native_prototype::world_zone::solid_triangles(folder, &about(&map.joined, own)), floor);
+    }
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
     solid.read = place;
 }
