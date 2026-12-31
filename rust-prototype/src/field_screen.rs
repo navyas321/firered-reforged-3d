@@ -13962,7 +13962,7 @@ mod pc_back_out_tests {
     use super::*;
     use bevy::input::gamepad::GamepadButton as Gb;
     use super::super::team_screen::Team;
-    use firered_native_prototype::{core::{OtId, Pokemon}, Game, Input};
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
 
     /// D-2156 (the owner: "I don't like how the camera is locked like let's go so revert it and open it up"): on a made zone the
     /// turn is whole and stays where the player leaves it, in the middle of a zone, at its bare edge and in a room.
