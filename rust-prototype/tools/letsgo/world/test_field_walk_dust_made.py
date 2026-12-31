@@ -11,6 +11,7 @@ NAME = 'ef_chara_walk_soil_smoke'
 
 
 def test_the_walking_dust_is_a_scenes_effect(tmp_path):
+    (tmp_path / 'zones').mkdir()
     assert NAME in made_effects.all_effects(str(tmp_path)), 'the walking dust is not made'
 
 
@@ -18,6 +19,7 @@ def test_the_made_set_holds_the_dust_with_the_files_own_soft_picture(tmp_path):
     romfs = os.environ.get('FIRERED_LG_ROMFS', '')
     if not os.path.isfile(os.path.join(romfs, *made_effects.PARTICLES.split('/'), 'chara_walk_soil', NAME + '.ptcl')):
         pytest.skip("needs Let's Go's own files")
+    (tmp_path / 'zones').mkdir()
     world = str(tmp_path)
     made_effects.make(romfs, world, log=lambda line: None)
     with open(os.path.join(world, 'effects.json'), encoding='utf-8') as f:
