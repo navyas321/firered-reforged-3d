@@ -485,6 +485,14 @@ mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
 
+    #[test]
+    fn a_model_before_the_lens_stands_ahead_of_the_camera() {
+        let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(3., 2., 0.), Vec3::Y);
+        let fang = || made_move::Model { handle: 9, file: "t".into(), pos: [0., 0., 0.1], rot: [0., std::f32::consts::PI, 0.], scale: [1.; 3], clip: 0, secs: None, light: None, lens: true };
+        assert!(model_place(&fang(), &camera).translation.distance(Vec3::new(3., 2., 4.9)) < 1e-4);
+        assert_eq!(model_place(&made_move::Model { lens: false, ..fang() }, &camera).translation, Vec3::new(0., 0., 0.1));
+    }
+
     /// BUG-5e1a7c58: BLIZZARD's offset (50 cm up, 2 m on) from our nearer view ran the eye into LAPRAS.
     #[test]
     fn an_offset_shot_that_loses_the_one_who_acts_is_not_taken() {
@@ -830,6 +838,17 @@ fn through_lens(pos: &mut [f32; 3], along: &mut Option<[f32; 3]>, strip: &mut [(
 fn laid_along(way: Vec3) -> Quat {
     let side = way.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
     Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
+}
+
+/// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
+fn model_place(m: &made_move::Model, camera: &Transform) -> Transform {
+    let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
+    let [x, y, z] = m.pos;
+    let (translation, rotation) = match m.lens {
+        true => (camera.translation + camera.rotation * Vec3::new(x, y, -z), camera.rotation * Quat::from_rotation_y(std::f32::consts::PI) * turn),
+        false => (Vec3::from(m.pos), turn),
+    };
+    Transform { translation, rotation, scale: Vec3::from(m.scale) }
 }
 
 fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
@@ -1181,7 +1200,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut left, look.serial);
     for s in standing {
-        let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
+        let place = model_place(&s, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));

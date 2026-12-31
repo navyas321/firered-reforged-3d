@@ -977,6 +977,8 @@ pub struct Model {
     /// The move's own light on it: the ways the main and the second light travel in the world (all nothing: that one is off).
     /// `None`: the scene's light, as on every model.
     pub light: Option<[[f32; 3]; 2]>,
+    /// Its place is the lens's own, as a screen particle's is (x right, y up, z ahead of the camera).
+    pub lens: bool,
 }
 
 /// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
@@ -2381,7 +2383,11 @@ impl Made {
                     (clip, began) = (index, p.at);
                 }
             }
-            let (mut pos, mut yaw) = self.placed("model", s.handle, frame, stood, &anchor);
+            // LEECH LIFE's fangs (BUG-5e1a7c57): a model nothing places, followed by particles drawn on the screen, is on it too.
+            let lens = !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "model_place" | "model_spot" | "model_follow"))
+                && self.steps.iter().any(|p| p.what == "particle_follow_model" && p.model == s.handle as i32 && self.steps.iter().any(|q| q.what == "particle" && q.handle == p.handle && q.draw_type == 1));
+            let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+            let (mut pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
             // A shaken model goes from side to side of its place, as a shaken particle does.
             for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
                 pos = Anchor { pos, yaw }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
@@ -2418,6 +2424,7 @@ impl Made {
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
+                lens,
                 pos,
                 rot: [tip + x, yaw + y, z],
                 scale: {
@@ -5263,6 +5270,19 @@ mod tests {
             let got = at(spot);
             assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-4), "{spot}: {got:?}");
         }
+    }
+
+    /// LEECH LIFE: the fangs' model has a place of no Pokemon's, and the flash that follows it is drawn on the screen.
+    #[test]
+    fn a_model_a_screen_particle_follows_is_before_the_lens() {
+        let of = |steps: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":90,"steps":[{{"at":30,"to":60,"do":"model","handle":9,"file":"tooth"}},{{"at":30,"to":30,"do":"model_move","handle":9,"pos":[0,0,10.6]}}{steps}]}},"files":{{}},"models":{{"tooth":"models/tooth.glb"}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").models(40., anchor).remove(0)
+        };
+        let followed = of(r#",{"at":57,"to":80,"do":"particle","handle":1,"file":"f","draw_type":1},{"at":57,"to":57,"do":"particle_follow_model","handle":1,"model":9,"on_pos":1,"offset":[0,0,0]}"#);
+        assert!(followed.lens);
+        assert!((0..3).all(|i| (followed.pos[i] - [0., 0., 0.106][i]).abs() < 1e-5), "{:?}", followed.pos);
+        assert!(!of("").lens, "with no screen particle on it, it stands in the world");
     }
 
     #[test]
