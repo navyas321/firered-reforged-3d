@@ -5558,7 +5558,7 @@ def test_a_white_boulder_s_picture_is_paler_than_the_floor_it_stands_on(tmp_path
         rock = light(at('cliff002_%02d_t004d01' % n))
         assert rock >= 217.7 and rock >= 1.125 * max(ground), (n, rock, max(ground))
     at = painted('pale', 'grey')      # the slate boulders and the walls
-    assert at('cliff002_03_t004d01') == at('cliff001_01_t004d01') == (114, 117, 122, 255)
+    assert at('cliff002_03_t004d01') == (114, 117, 122, 255) and at('cliff001_01_t004d01') == (176, 176, 167, 255)
     # every place that names a skin for a boulder is of FireRed's Navel Rock tiles
     for kind, dress in table['kinds'].items():
         if dress.get('lone', {}).get('skin') in ('white', 'pale'):
@@ -5605,7 +5605,7 @@ def test_navel_rock_wears_the_cave_s_pieces_under_a_grey_stone_s_picture(tmp_pat
         table = json.load(f)
     kind, cerulean = table['kinds']['cave_navel'], table['kinds']['cave_cerulean']
     assert kind['skin'] == kind['rock']['skin'] == kind['lone']['slate'] == 'pale' and kind['lone']['skin'] == 'white'
-    assert {k: v for k, v in kind['rock'].items() if k != 'skin'} == cerulean['rock']
+    assert {k: v for k, v in kind['rock'].items() if k not in ('skin', 'slate')} == cerulean['rock']
     for d in ('world/zones', 'cave', 'grey'):
         (tmp_path / d).mkdir(parents=True)
     (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
@@ -8376,3 +8376,97 @@ def test_no_lone_rock_stands_where_a_cave_s_ledge_turns():
     assert rows == [] and taken == set()
     assert len(mounds(['....', '.#..', '....'])[0]) == 1, 'a lone mound with no ledge keeps its rock'
     assert len(mounds(['.<..', '.#vv', '....'], boulders=[[1, 1, 1, 1]])[0]) == 1, "FireRed's own boulder stands"
+
+
+def test_navel_rock_s_wall_face_is_as_light_as_its_floor(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c: the walls wore Pewter's cliff with no gain, 0.69 of their floor; FireRed's white face is 0.99 of its floor."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    kind = table['kinds']['cave_navel']
+    named = kind['rock']['skin']
+    (tmp_path / 'world/zones').mkdir(parents=True)
+    (tmp_path / 'world/zones/town003.json').write_text(json.dumps(dict(source=dict(pack='a/town003'))))
+    donor = folder(tmp_path / 'pewter', cliff01_01_area03=(114, 117, 122, 255), rock01_02_area03=(113, 113, 113, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (None, None, donor))
+    over = [name for row in table['skins'][named] for name in row['over']]
+    cave = folder(tmp_path / 'cave', **{name: (10, 20, 60, 255) for name in over})
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), cave, named)
+    at = lambda name: make_zone.Image.open(os.path.join(cave, name + '.png')).getpixel((0, 0))
+    light = lambda name: (lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])(at(name))
+    ground = [n for n in over if not n.startswith('cliff')]
+    for n in (1, 2, 3):
+        wall = light('cliff001_%02d_t004d01' % n)
+        assert all(0.94 * light(g) <= wall <= 1.05 * light(g) for g in ground), (n, wall, [light(g) for g in ground])
+    assert at('cliff002_03_t004d01') == (114, 117, 122, 255)
+    assert at(kind['rock']['slate']) == (114, 117, 122, 255)
+    white = folder(tmp_path / 'white', cliff002_03_t004d01=(10, 20, 60, 255))
+    make_zone.skinned('romfs', str(tmp_path / 'world'), str(tmp_path), white, kind['lone']['skin'])
+    assert make_zone.Image.open(os.path.join(white, 'cliff002_03_t004d01.png')).getpixel((0, 0))[0] > at('cliff001_01_t004d01')[0]
+
+
+def test_a_wall_s_materials_have_a_twin_for_firered_s_slate(monkeypatch):
+    """BUG-5e1a7c4c, rule W3: every material of the rock's donor that reads the wall's picture is written once more with the slate's."""
+    names = ('cliff_a', 'cliff_b', 'top')
+    pictures = ('wall', 'wall', 'grass')
+    materials = [dict(name=n, maps=[('CliffTex01', i), ('GroundTex01', 2)]) for i, n in enumerate(names)]
+    settings = [dict(name=n, maps=[dict(slot='CliffTex01', picture=p), dict(slot='GroundTex01', picture='grass')]) for n, p in zip(names, pictures)]
+    donor = (dict(textures=list(pictures), materials=materials), settings, 'pictures')
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: ({}, settings, 'textures', None) if 'material' in asked and asked['material'] == 'cliff' else None)
+    monkeypatch.setattr(make_zone, 'material_of', lambda model, name: 0)
+    monkeypatch.setattr(make_zone, 'worn_of', lambda world, model, settings, texdir, found: (donor, 0, 1.0))
+    monkeypatch.setattr(make_zone, 'kind_ground', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    monkeypatch.setattr(make_zone.made_land, 'sample', lambda model, wanted: None)
+    monkeypatch.setattr(make_zone.made_edges, 'profile', lambda *a, **k: None)
+    monkeypatch.setattr(make_zone, 'top_of', lambda model, name: None)
+    model = dict(materials=materials)
+    monkeypatch.setattr(make_zone, 'edge_source', lambda r, w, k, asked: (model, settings, 'textures', None) if asked.get('material') == 'cliff' else None)
+    rock = {'from': 'x', 'material': 'cliff', 'slate': 'cliff_slate'}
+    entry = {'from': 'a', 'floor': 'f', 'rock': rock}
+    (worn_donor, wear), = [(d, w) for d, w in make_zone.ground_wear('r', 'w', 'k', entry, {}) if 'wall' in w]
+    twins = wear['slate_twins'][0]
+    assert sorted(twins) == [0, 1], twins
+    again, told = worn_donor[0], worn_donor[1]
+    for own, number in twins.items():
+        assert told[number]['name'] == names[own] + '_slate'
+        said = {m['slot']: m['picture'] for m in told[number]['maps']}
+        assert said == {'CliffTex01': 'cliff_slate', 'GroundTex01': 'grass'}
+        assert again['textures'][dict(again['materials'][number]['maps'])['CliffTex01']] == 'cliff_slate'
+    plain = dict(entry, rock={'from': 'x', 'material': 'cliff'})
+    assert not [w for _, w in make_zone.ground_wear('r', 'w', 'k', plain, {}) if 'slate_twins' in w]
+
+
+def test_firered_s_rubble_is_four_small_stones_of_the_place_s_own_rock():
+    """BUG-5e1a7c4c, rule R: only the Dotted Hole's dress laid four stones; every other rubble cell stood as one big boulder."""
+    asked = []
+
+    class Pieces:
+        low = {}
+
+        def boulder(self, zone, which, skin=None, small=False):
+            asked.append((zone, skin, small))
+            return 'pieces/rock.glb', [], 1.0, False
+
+        def part(self, zone, word):
+            return 'pieces/rock.glb', [], 1.0, False
+
+    cells = ['#######', '#.....#', '#.#.#.#', '#.....#', '#.#...#', '#.....#', '#######']
+    for kind, tileset in (('cave_navel', 'navel_rock'), ('cave', 'rock_tunnel'), ('mountain', 'mt_ember')):
+        asked.clear()
+        zone = dict(zone='made', kind='cave', tileset=tileset, cells=cells, boulders=[[2, 2, 1, 1], [4, 2, 1, 1], [2, 4, 1, 1]],
+                    rubble=[[4, 2], [2, 4]], slate=[[2, 4]])
+        rows, _, _ = make_zone.mounds(zone, kind, Pieces(), lambda line: None)
+        per = {}
+        for r in rows:
+            cell = (int(r['at'][0]), int(r['at'][2]))
+            per[cell] = per.get(cell, 0) + 1
+            assert cell == (2, 2) or r['scale'][0] <= 0.7, r
+        assert per == {(2, 2): 1, (4, 2): 4, (2, 4): 4}, (kind, per)
+        small = [a for a in asked if a[2]]
+        with open(make_zone.DRESS, encoding='utf-8') as f:
+            donor = json.load(f)['kinds'][kind]['lone']['from']
+        if kind == 'cave_navel':
+            assert set(small) == {(donor, 'white', True), (donor, 'pale', True)}, small
+        else:
+            assert set(small) == {(donor, None, True)}, small
+        assert len(small) == 8, small
