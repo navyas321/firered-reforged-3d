@@ -83,12 +83,12 @@ impl SceneryLoaded {
 
 /// An asset the asset server has asked for, still on its way: not in the store and its load state is Loading (a handle never asked for,
 /// one that failed and one made by hand are not waited for: they would never arrive, and a fault is named by `failed`).
-fn in_flight<A: Asset>(assets: &Assets<A>, server: &AssetServer, handle: &Handle<A>) -> bool {
+pub(super) fn in_flight<A: Asset>(assets: &Assets<A>, server: &AssetServer, handle: &Handle<A>) -> bool {
     assets.get(handle).is_none() && server.load_state(handle).is_loading()
 }
 
 /// The pictures a standard material draws with.
-fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
+pub(super) fn standard_pictures(m: &StandardMaterial) -> impl Iterator<Item = &Handle<Image>> {
     [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten()
 }
 
