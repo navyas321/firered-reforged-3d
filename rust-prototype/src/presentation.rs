@@ -6878,10 +6878,13 @@ pub(super) fn rebuild(
         let mut reach: Vec<(String, Cell)> = Vec::new();
         // the water the far sea wears: a zone's own where its model holds it and names a side, else the first such zone's donor
         let (mut own_look, mut donor_look): (Option<String>, Option<String>) = (None, None);
-        // The box of every zone drawn here, in the place's cells: the far sea is carried past all of them.
-        let around = std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).fold([0, 0, 0, 0], |a: [i32; 4], (id, at)| {
-            let zone = s.world.map(&id);
-            [a[0].min(at.0), a[1].min(at.1), a[2].max(at.0 + zone.width() as i32), a[3].max(at.1 + zone.height() as i32)]
+        // The grids of what is drawn (never of a part or neighbour that is not), and their box in the place's cells: the far sea is carried past all of them.
+        let grids = s.world.laid.as_deref().map_or_else(
+            || std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).map(|(place, at)| firered_native_prototype::world_layer::SeaGrid { place, at, part: None }).collect(),
+            |laid| laid.sea_grids(&m.id, s.game.position, &m.joined, (m.width() as i32, m.height() as i32)));
+        let around = grids.iter().fold([0, 0, 0, 0], |a: [i32; 4], g| {
+            let (w, h) = g.part.as_ref().map_or_else(|| { let z = s.world.map(&g.place); (z.width() as i32, z.height() as i32) }, |(_, _, size)| *size);
+            [a[0].min(g.at.0), a[1].min(g.at.1), a[2].max(g.at.0 + w), a[3].max(g.at.1 + h)]
         });
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
@@ -6897,20 +6900,29 @@ pub(super) fn rebuild(
             }
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &mut ahead.water, &ponds, donor, "zone");
-            // FORM.md's `sea`: the sides that end in water with nothing past them.
+            // FORM.md's `sea`: the sides that end in water with nothing past them, grid by grid.
             if let Some(folder) = folder {
-                let map = s.world.map(&id);
-                let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
-                let out = super::zone_scene::sea_out(map, &sides, [around[0] - offset.0, around[1] - offset.1, around[2] - offset.0, around[3] - offset.1]);
-                let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
-                if out.is_some() {
-                    donor_look.get_or_insert_with(|| donor.to_string());
-                    if own_look.is_none() {
-                        own_look = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty()).cloned();
+                for grid in grids.iter().filter(|g| g.place == id) {
+                    let map = match &grid.part {
+                        Some((_, by, size)) => std::borrow::Cow::Owned(super::zone_scene::part(s.world.map(&id), *by, *size)),
+                        None => std::borrow::Cow::Borrowed(s.world.map(&id)),
+                    };
+                    let shown = match &grid.part {
+                        Some((zone, _, _)) => vec![(zone.clone(), Cell::default())],
+                        None => drawn.clone(),
+                    };
+                    let sides: Vec<_> = shown.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
+                    let out = super::zone_scene::sea_out(&map, &sides, [around[0] - grid.at.0, around[1] - grid.at.1, around[2] - grid.at.0, around[3] - grid.at.1]);
+                    let own = out.as_ref().map_or_else(Vec::new, |(level, _)| super::zone_scene::water(&map).into_iter().filter(|(at, _)| at == level).flat_map(|(_, cells)| cells).collect());
+                    if out.is_some() {
+                        donor_look.get_or_insert_with(|| donor.to_string());
+                        if own_look.is_none() {
+                            own_look = shown.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty()).cloned();
+                        }
                     }
+                    reach.extend(shown.iter().map(|(zone, at)| (zone.clone(), Cell(grid.at.0 + at.0, grid.at.1 + at.1))));
+                    seas.push(super::zone_scene::SeaZone { at: grid.at, width: map.width() as i32, height: map.height() as i32, out, own, bare: super::zone_scene::bare(&map, &sides).into_iter().collect() });
                 }
-                reach.extend(drawn.iter().map(|(zone, at)| (zone.clone(), Cell(offset.0 + at.0, offset.1 + at.1))));
-                seas.push(super::zone_scene::SeaZone { at: offset, width: map.width() as i32, height: map.height() as i32, out, own, bare: super::zone_scene::bare(map, &sides).into_iter().collect() });
             }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 let foam = kept_water(&mut ahead.water, &mut meshes, (2, level.to_bits(), cells), || pond_foam_mesh(cells, *level));

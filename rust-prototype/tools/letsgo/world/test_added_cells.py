@@ -485,3 +485,14 @@ def test_a_line_of_corner_tiles_is_written_as_a_slanting_wall():
     rows = ['......', '..#..#', '.##.#.', '...#..']
     got = added_cells.applied(fm, dict(zone(rows), walls=[''.join('r' if c == '#' else ' ' for c in row) for row in rows]))
     assert sorted(got['cuts']) == [[1, 2, 1], [2, 1, 1], [3, 3, 1], [4, 2, 1]], got.get('cuts')
+
+
+@pytest.mark.parametrize('tiles, sets', [((0x117, 0x11F), ('primary/general', 'secondary/fuchsia_city')),
+                                         ((0x370, 0x372), ('primary/general', 'secondary/sevii_islands_123'))])
+def test_a_cut_corner_tile_over_water_is_a_slanting_coast_cell(tiles, sets):
+    """BUG-5e1a7c25 (rule K1): FireRed's cut corner over water was a square shut cell."""
+    rows = ['~~~~', '~##~', '~##~', '....']
+    p = place(rows, {}, metatiles={(1, 1): tiles[0], (2, 1): tiles[1]}, tilesets=sets)
+    table = added_cells.table(p, zone(rows))
+    assert sorted(table['slants']) == [[1, 1, 1], [2, 1, -1]], table.get('slants')
+

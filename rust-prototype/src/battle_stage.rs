@@ -187,6 +187,7 @@ pub(super) struct StageState {
     spawned: bool,
     /// The home view moves over when who stands changes, or a line begins or ends to be told (camera_glide, BUG-5e1a7c5a).
     home_glide: super::camera_glide::Glide<HomeSubject>,
+    home_kept: HomeKept,
     /// The battle's place was settled (at its first frame): the world where the player stands (`world`) or the far stage (BS-1).
     decided: bool,
     /// The frame of the strip of the world the battle stands on; None on the far stage.
@@ -1253,18 +1254,121 @@ fn told_from_home(made: Option<&firered_native_prototype::made_move::Made>) -> b
     made.is_some_and(|m| !m.places_camera() && m.view.is_none())
 }
 
-/// What the home view is told from: whether something is told (still) or the battle waits (turning), each Pokemon's height while it
-/// stands, and how many are left.
+/// What the drawn home view follows: whether something is told (still) or the battle waits (turning), and what it is told from (`told_from`).
 #[derive(PartialEq, Debug)]
-pub(super) struct HomeSubject(bool, [Option<i32>; 2], usize);
+pub(super) struct HomeSubject(bool, Vec<i32>);
 
-fn home_subject(telling: bool, stood: [Option<battle_seen::Body>; 2], left: usize) -> HomeSubject {
-    HomeSubject(telling, stood.map(|b| b.map(|b| (b.top * 100.).round() as i32)), left)
+/// What one picture says of a single battle to the home view: the row's two spots (the stage's frame) and where each lies in the world; the
+/// Pokemon standing on each, by its kind's own figures (`standing`) and as posed in this picture (`drawn`); RED and whether his model has
+/// shown its head; those who stand by; the picture's safe part; and the row's own view (eye, aim).
+#[derive(Clone)]
+struct HomeSaid {
+    spots: [Vec3; 2],
+    world: [Vec3; 2],
+    standing: [Option<battle_seen::Body>; 2],
+    /// (not read: the home view takes no figure from a pose; a test breathes them)
+    #[cfg_attr(not(test), allow(dead_code))]
+    drawn: [Option<battle_seen::Body>; 2],
+    red: battle_seen::Body,
+    red_seen: bool,
+    by: Vec<battle_seen::Body>,
+    safe: battle_waiting::Safe,
+    row_view: (Vec3, Vec3),
+}
+
+/// The single battle's home view, kept (Let's Go: the view of both stands until another Pokemon stands): the bodies last seen on the two
+/// spots and the view as last told from them.
+#[derive(Default)]
+pub(super) struct HomeKept {
+    last: [Option<battle_seen::Body>; 2],
+    told: Option<HomeTold>,
+}
+
+/// Home as told: what from, and the view that stands (eye, aim, lens); `turns`: it is the place home itself told, so the slow turn may
+/// start from it.
+struct HomeTold {
+    key: Vec<i32>,
+    bodies: [Option<battle_seen::Body>; 2],
+    red: battle_seen::Body,
+    by: Vec<battle_seen::Body>,
+    safe: battle_waiting::Safe,
+    still: (Vec3, Vec3, f32),
+    turns: bool,
+}
+
+/// What the home view is told from, as whole numbers: each spot's body by its kind, RED's head shown, those who stand by, the window.
+fn told_from(last: &[Option<battle_seen::Body>; 2], said: &HomeSaid) -> Vec<i32> {
+    let cm = |v: f32| (v * 100.).round() as i32;
+    let mut key = Vec::new();
+    for body in last {
+        key.extend(body.map_or([0; 3], |b| [1, cm(b.top), cm(b.reach)]));
+    }
+    key.push(i32::from(said.red_seen));
+    for body in &said.by {
+        key.extend([cm(body.feet[0]) / 10, cm(body.feet[2]) / 10]);
+    }
+    key.extend([cm(said.safe.aspect), cm(said.safe.bottom)]);
+    key
+}
+
+/// Home told anew. On a made field the view is one the field's test passed (as told, else turned by the test's own turns), or the row's
+/// own view; the grass the bodies reach into is not drawn from now on.
+fn tell_home(bodies: [Option<battle_seen::Body>; 2], said: &HomeSaid, outdoor: Option<&mut Outdoor>, frame: Frame, key: Vec<i32>) -> HomeTold {
+    let row = battle_seen::Row { near_spot: said.spots[0].to_array(), far_spot: said.spots[1].to_array(), near: bodies[0], far: bodies[1], red: Some(said.red), others: &said.by };
+    let view = battle_seen::home(&row, said.safe);
+    let place = (Vec3::from(view.eye), Vec3::from(view.eye) + Vec3::from(view.forward) * 8.);
+    let (mut still, mut turns) = ((place.0, place.1, battle_seen::HOME_FOV), true);
+    if let Some(o) = outdoor {
+        let cast: Vec<Stand> = (0..2).filter_map(|b| bodies[b].map(|body| Stand { feet: said.world[b], height: body.top, radius: body.reach * frame.scale })).collect();
+        o.clear_under(&cast);
+        match o.view_of(frame, place, battle_seen::HOME_FOV.to_degrees(), &cast, &[], &[]) {
+            Some(found) => {
+                turns = found.0.distance(place.0) < 0.05 && found.1.distance(place.1) < 0.05;
+                still = (found.0, found.1, battle_seen::HOME_FOV);
+            }
+            None => (still, turns) = ((said.row_view.0, said.row_view.1, FOV_Y_DEGREES.to_radians()), false),
+        }
+    }
+    HomeTold { key, bodies, red: said.red, by: said.by.clone(), safe: said.safe, still, turns }
+}
+
+/// The single battle's home of this picture: the shot drawn (eye, aim, lens) and the view as it stands (eye, aim). It is told anew only
+/// when what it is told from changes (a Pokemon comes to stand on a spot, RED's head shows, the window changes shape): a body that
+/// leaves, a pose, a line or the clock tells nothing. `telling`: the view stands; else the slow turn (`arc_t`, seconds) goes from it.
+#[allow(clippy::too_many_arguments)]
+fn home_step(kept: &mut HomeKept, glide: &mut super::camera_glide::Glide<HomeSubject>, said: &HomeSaid, outdoor: Option<&mut Outdoor>, frame: Frame, telling: bool, arc_t: Option<f32>, dt: f32) -> ((Vec3, Vec3, f32), (Vec3, Vec3)) {
+    for (last, now) in kept.last.iter_mut().zip(said.standing) {
+        *last = now.or(*last);
+    }
+    let key = told_from(&kept.last, said);
+    if kept.told.as_ref().is_none_or(|t| t.key != key) {
+        kept.told = Some(tell_home(kept.last, said, outdoor, frame, key.clone()));
+    }
+    let Some(told) = kept.told.as_ref() else { return ((said.row_view.0, said.row_view.1, FOV_Y_DEGREES.to_radians()), said.row_view) };
+    let turning = arc_t.filter(|_| told.turns).and_then(|t| {
+        let row = battle_seen::Row { near_spot: said.spots[0].to_array(), far_spot: said.spots[1].to_array(), near: told.bodies[0], far: told.bodies[1], red: Some(told.red), others: &told.by };
+        let view = battle_seen::home_turned(&row, battle_camera::arc_degrees(t, battle_seen::most_turn(&row, told.safe)), told.safe)?;
+        Some((Vec3::from(view.eye), Vec3::from(view.eye) + Vec3::from(view.forward) * 8., battle_seen::HOME_FOV))
+    });
+    let shot = glide.step(HomeSubject(telling, key), from_home((told.still, turning.unwrap_or(told.still)), telling), dt, false);
+    (shot, (told.still.0, told.still.1))
+}
+
+/// The arc's half second of a new table laid on the view (BC-3): the arc's own, so only where the arc's view is the one drawn (a double).
+fn arc_blend(double: bool, mix: f32, old: (Vec3, Vec3), now: (Vec3, Vec3)) -> (Vec3, Vec3) {
+    let k = mix * mix * (3. - 2. * mix);
+    if double && mix < 1. { (old.0.lerp(now.0, k), old.1.lerp(now.1, k)) } else { now }
+}
+
+/// The lens drawn: the waiting clip's, or the view's own; a shot of ours brings its lens in by the weight that brings its eye in.
+fn drawn_lens(clip: Option<f32>, own: f32, away: f32, shot: bool) -> f32 {
+    let ours = if shot { own + (FOV_Y_DEGREES.to_radians() - own) * away.clamp(0., 1.) } else { own };
+    battle_waiting::lens(clip, ours, away)
 }
 
 /// Which of home's two views shows the moment: while something is told (a line that names an act, a falling bar) home as it
 /// stands, while the battle only waits the slow turn from it.
-fn from_home((still, turning): ((Vec3, Vec3), (Vec3, Vec3)), telling: bool) -> (Vec3, Vec3) {
+fn from_home<T>((still, turning): (T, T), telling: bool) -> T {
     if telling { still } else { turning }
 }
 
@@ -2470,6 +2574,9 @@ pub(super) fn camera(
         *latched = Default::default();
         state.wait = Default::default();
         state.home_glide = Default::default();
+        if !screen.active {
+            state.home_kept = Default::default();
+        }
         if let Some((part, seen)) = state.measure.end() {
             say_measured(&state, layout.double, &part, seen);
         }
@@ -2694,31 +2801,43 @@ pub(super) fn camera(
         (one(0), one(1), red, by)
     });
     let home = stood.as_ref().map(|(near, far, red, by)| {
-        let row = battle_seen::Row { near_spot: layout.battler(0).to_array(), far_spot: layout.battler(1).to_array(), near: *near, far: *far, red: Some(*red), others: by };
-        let turn = if pin.is_none() && !holds {
-            battle_camera::arc_degrees(state.arc.t, battle_seen::most_turn(&row, home_safe()))
-        } else {
-            0.
+        let kind = |b: usize| {
+            director.player.stands(b).then(|| {
+                let key = director.player.kind_on(b, director.directing(), &screen.battle);
+                let reach = catalog.turn_envelope(&key).map_or_else(|| half_width(heights[b]), |e| e.0);
+                seen_body(layout.battler(b), reach / frame.scale, heights[b])
+            })
         };
-        let pose = |v: battle_seen::View| (Vec3::from(v.eye), Vec3::from(v.eye) + Vec3::from(v.forward) * 8.);
-        let still = pose(battle_seen::home(&row, home_safe()));
-        (still, battle_seen::home_turned(&row, turn, home_safe()).map_or(still, pose))
+        let said = HomeSaid {
+            spots: [layout.battler(0), layout.battler(1)],
+            world: [real.battler(0), real.battler(1)],
+            standing: [kind(0), kind(1)],
+            drawn: [*near, *far],
+            red: *red,
+            red_seen: heads.0[0].is_some(),
+            by: by.clone(),
+            safe: home_safe(),
+            row_view: (layout.eye(), layout.aim()),
+        };
+        let telling = !director.player.waiting_views_play() || side_down(&director.player.gone, layout.count(), screen.battle.safari.is_some());
+        let arc_t = (pin.is_none() && !holds).then_some(state.arc.t);
+        let StageState { home_kept, home_glide, outdoor, .. } = &mut *state;
+        home_step(home_kept, home_glide, &said, outdoor.as_mut(), frame, telling, arc_t, dt)
     });
-    if let Some(home) = home {
-        (eye, look) = from_home(home, !director.player.waiting_views_play());
-        // With one gone, home is told from the other alone and moves: the field's tall grass, cleared under the cast only, may
-        // stand before it (the view inside the blades at 'Wild METAPOD fainted!', BUG-5e1a7c3b).
+    if let Some(((e, l, _), _)) = home {
+        (eye, look) = (e, l);
+        // The way over is not the view that was tried for tall grass: with one gone, what stands before the winner from here is
+        // not drawn (BUG-5e1a7c3b).
         let left: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
-        (eye, look) = home_of_those_left(state.outdoor.as_mut(), frame, (eye, look), home.0, &left, layout.count());
-        let subject = home_subject(!director.player.waiting_views_play(), stood.as_ref().map(|(near, far, ..)| [*near, *far]).unwrap_or_default(), left.len());
-        (eye, look, _) = state.home_glide.step(subject, (eye, look, battle_seen::HOME_FOV), dt, false);
-        // The way over is not the view that was tried for tall grass: what stands before the winner from here is not drawn.
         if left.len() < layout.count() {
             if let Some(o) = state.outdoor.as_mut() {
                 o.clear_before(frame, eye, &left);
             }
         }
     }
+    // (home's own lens: Let's Go's, or the row's view's where the field passed no other)
+    let home_lens = home.map(|((_, _, lens), _)| lens);
+    let home = home.map(|(_, still)| still);
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
         let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
@@ -2729,24 +2848,20 @@ pub(super) fn camera(
     if state.arc.mix < 1. && !state.arc.old.dist.is_empty() {
         // A new table's distances are eased in over half a second (BC-3).
         let (old_eye, old_look) = arc_view(&state.arc.old, layout, degrees, breath, &subjects);
-        let k = state.arc.mix * state.arc.mix * (3. - 2. * state.arc.mix);
-        eye = old_eye.lerp(eye, k);
-        look = old_look.lerp(look, k);
+        (eye, look) = arc_blend(layout.double, state.arc.mix, (old_eye, old_look), (eye, look));
     }
     // A made move whose file places no camera is seen from the home view for its length (D-1725): a close waiting clip, or the
     // side view, would leave its pieces out of sight or across the lens.
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     if let (Some(_), true) = (home, told_from_home(held)) {
-        let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
-        let (eye, look) = home_on_field(state.outdoor.as_mut(), frame, (eye, look), &shown);
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
-        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: battle_seen::HOME_FOV, near: BATTLE_NEAR, far: 600., ..default() });
+        *camera.1 = Projection::Perspective(PerspectiveProjection { fov: home_lens.unwrap_or(battle_seen::HOME_FOV), near: BATTLE_NEAR, far: 600., ..default() });
         return;
     }
     if told_from_home(held) {
         let home = arc_view(&state.arc.table, layout, 0., 0., &subjects);
         let shown: Vec<(Vec3, f32)> = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(|b| (real.battler(b), heights[b])).collect();
-        let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, &shown);
+        let (mut eye, mut look) = home_on_field(state.outdoor.as_mut(), frame, home, FOV_Y_DEGREES, &shown).unwrap_or(home);
         let at_other = director.player.look.as_ref().filter(|l| !l.at_self && l.target != l.side && l.side < layout.count() && l.target < layout.count());
         if let Some(l) = at_other {
             let body = |b: usize| Body::new(layout.battler(b), heights[b], None);
@@ -3109,15 +3224,15 @@ pub(super) fn camera(
     // Last of all, whatever view it is: the eye stands in nobody's drawn body.
     let keep = to_keep(eye, look, &mons);
     // (in a single battle only a move's own shot is moved: home and the clips are clear by the rule)
-    let shot = state.side_k > 0.001 || state.path.move_k > 0.001 || big.0 > 0.001 || front_now(director.player.view);
+    let mut shot = state.side_k > 0.001 || state.path.move_k > 0.001 || big.0 > 0.001 || front_now(director.player.view);
     let (mut eye, mut look) = if state.outdoor.is_some() || (!layout.double && !shot) { (eye, look) } else { kept_held(&mut state.kept, time.delta_secs(), eye, look, &drawn, &keep, kept_cards.as_ref()) };
     // And a shot that keeps none of those who stand gives way to home.
-    if let (Some((near, far, _, by)), Some((still, _)), true) = (stood.as_ref(), home, shot) {
+    if let (Some((near, far, _, by)), Some(still), true) = (stood.as_ref(), home, shot) {
         let fov = battle_waiting::lens(clip.map(|p| p.fov), FOV_Y_DEGREES.to_radians(), 1.);
         let view = battle_seen::View { eye: eye.to_array(), forward: (look - eye).normalize_or_zero().to_array(), fov };
         let stand: Vec<battle_seen::Body> = near.iter().chain(far).copied().collect();
         if !battle_seen::may_show(view, battle_seen::Must::One, &stand, by, home_safe()) {
-            (eye, look) = still;
+            ((eye, look), shot) = (still, false);
         }
     }
     // BC-28: `--battle-camera-log <file>` writes one line a frame for the checker (hidden runs).
@@ -3162,9 +3277,9 @@ pub(super) fn camera(
     }
     *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
     let front = matches!(director.player.view, Some(super::battle_director::View::Front(_)));
-    let away = if front { 1. } else { state.side_k.max(state.path.move_k).max(big.0) };
-    let own_lens = if layout.double { FOV_Y_DEGREES.to_radians() } else { battle_seen::HOME_FOV };
-    let fov = battle_waiting::lens(clip.map(|p| p.fov), if shot { FOV_Y_DEGREES.to_radians() } else { own_lens }, away);
+    let away = if front { 1. } else if shot { state.side_k.max(state.path.move_k).max(big.0) } else { 0. };
+    let own_lens = home_lens.unwrap_or(FOV_Y_DEGREES.to_radians());
+    let fov = drawn_lens(clip.map(|p| p.fov), own_lens, away, shot);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: BATTLE_NEAR, far: 600., ..default() });
 }
 
@@ -3584,7 +3699,7 @@ struct Outdoor {
     eases: HashMap<[i32; 18], bool>,
     sight: Sight,
     floor: f32,
-    seen: HashMap<[i32; 8], Option<(Vec3, Vec3)>>,
+    seen: HashMap<[i32; 10], Option<(Vec3, Vec3)>>,
     /// The tall grass under the cast, not drawn while the battle lasts.
     cleared: Vec<Vec3>,
 }
@@ -3592,13 +3707,30 @@ impl Outdoor {
     /// `first` (eye and look, in the stage's own frame) if it sees each of `shown` (feet in the world, height) and every one of
     /// `points` (stage's frame) past the faces and `bodies`, else searched; None: no clear place.
     fn view(&mut self, frame: Frame, first: (Vec3, Vec3), lens: f32, shown: &[(Vec3, f32)], points: &[Vec3], bodies: &[(Vec3, f32)]) -> Option<(Vec3, Vec3)> {
+        let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
+        let shown: Vec<Stand> = shown.iter().map(stand).collect();
+        self.view_of(frame, first, lens, &shown, points, bodies)
+    }
+
+    /// The tall grass `cast` reaches into is not drawn from now to the battle's end (what the sight test takes away).
+    fn clear_under(&mut self, cast: &[Stand]) {
+        for piece in self.sight.grass_on(&super::battle_sight::cells_under(cast)) {
+            if self.cleared.iter().all(|p| p.distance(piece) > 0.01) {
+                self.cleared.push(piece);
+            }
+        }
+    }
+
+    /// `view`, for bodies of their own reach.
+    fn view_of(&mut self, frame: Frame, first: (Vec3, Vec3), lens: f32, shown: &[Stand], points: &[Vec3], bodies: &[(Vec3, f32)]) -> Option<(Vec3, Vec3)> {
         let near = |v: f32| (v * 10.).round() as i32;
-        let key = [near(first.0.x), near(first.0.y), near(first.0.z), near(first.1.x), near(first.1.y), near(first.1.z), shown.len() as i32, points.first().map_or(0, |p| near(p.x + p.y + p.z))];
+        let wide = shown.iter().map(|s| near(s.radius) + near(s.height) * 100).sum::<i32>();
+        let key = [near(first.0.x), near(first.0.y), near(first.0.z), near(first.1.x), near(first.1.y), near(first.1.z), shown.len() as i32, points.first().map_or(0, |p| near(p.x + p.y + p.z)), near(lens), wide];
         if let Some(found) = self.seen.get(&key) {
             return *found;
         }
         let stand = |(feet, height): &(Vec3, f32)| Stand { feet: *feet, height: *height, radius: half_width(*height) };
-        let shown: Vec<Stand> = shown.iter().map(stand).collect();
+        let shown: Vec<Stand> = shown.to_vec();
         // (the map's people who stand by are looked past as well)
         let bodies: Vec<Stand> = shown.iter().copied().chain(bodies.iter().map(stand)).chain(bystanders(&self.watching, &shown)).collect();
         let points: Vec<Vec3> = points.iter().map(|p| frame.from_stage(*p)).collect();
@@ -3743,21 +3875,13 @@ fn light_shot<P: Copy>(light: bool, own: Option<P>, waiting: Option<P>, passes: 
     (clip, light && !light_hides(light, own.filter(|_| clip.is_some()).map(|_| (0, 0.))))
 }
 
-/// The home view as it is played: on the field it passes the sight test as every other shot does (the spot was chosen by another view
-/// of the row, and the arc's start is its own place).
-fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), shown: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+/// A view of the row as it is played on the field: it passes the sight test as every other shot does, turned where it must be; None:
+/// no turn of it passes.
+fn home_on_field(outdoor: Option<&mut Outdoor>, frame: Frame, home: (Vec3, Vec3), lens: f32, shown: &[(Vec3, f32)]) -> Option<(Vec3, Vec3)> {
     match outdoor {
-        Some(o) => o.view(frame, home, FOV_Y_DEGREES, shown, &[], &[]).unwrap_or(home),
-        None => home,
+        Some(o) => o.view(frame, home, lens, shown, &[], &[]),
+        None => Some(home),
     }
-}
-
-/// `view`, the waiting one, while all `sides` stand; once one is gone, `still` as the field's sight test passes it for those left.
-fn home_of_those_left(outdoor: Option<&mut Outdoor>, frame: Frame, view: (Vec3, Vec3), still: (Vec3, Vec3), left: &[(Vec3, f32)], sides: usize) -> (Vec3, Vec3) {
-    if left.is_empty() || left.len() == sides || outdoor.is_none() {
-        return view;
-    }
-    home_on_field(outdoor, frame, still, left)
 }
 
 /// No blade of the tall grass stands higher than this over the ground, in cells.
@@ -4549,18 +4673,243 @@ mod tests {
         assert!(!side_down(&[true, false, false, false], 2, true), "the Safari Game has no Pokemon of the player's");
     }
 
+    // ---- The view after a faint (BUG-5e1a7c3b): the single battle's home is kept ----
+
+    type Drawn3 = (Vec3, Vec3, f32);
+
+    /// Made-up: a picture of a single battle with an own one and a foe of these heights standing (none: not on its spot).
+    fn said(own: Option<f32>, foe: Option<f32>) -> super::HomeSaid {
+        let layout = super::Layout::SINGLE;
+        let body = |b: usize, h: f32| super::seen_body(layout.battler(b), super::half_width(h), h);
+        let standing = [own.map(|h| body(0, h)), foe.map(|h| body(1, h))];
+        super::HomeSaid {
+            spots: [layout.battler(0), layout.battler(1)],
+            world: [layout.battler(0), layout.battler(1)],
+            standing,
+            drawn: standing,
+            red: super::seen_body(layout.person(0), super::PERSON_RADIUS, 1.6),
+            red_seen: true,
+            by: Vec::new(),
+            safe: battle_waiting::Safe { aspect: 16. / 9., bottom: 0.649, cards: [(0., 0.3, 0.17), (0.7, 1., 0.17)] },
+            row_view: (super::STAGE + Vec3::new(0., 3., 9.), super::STAGE + Vec3::new(0., 0.8, 0.)),
+        }
+    }
+
+    #[derive(Default)]
+    struct Home {
+        kept: super::HomeKept,
+        glide: crate::camera_glide::Glide<super::HomeSubject>,
+        outdoor: Option<super::Outdoor>,
+    }
+
+    impl Home {
+        fn picture(&mut self, said: &super::HomeSaid, telling: bool) -> Drawn3 {
+            super::home_step(&mut self.kept, &mut self.glide, said, self.outdoor.as_mut(), super::Frame::STAGE, telling, Some(0.), 1. / 60.).0
+        }
+        fn pictures(&mut self, n: usize, said: &super::HomeSaid, telling: bool) -> Vec<Drawn3> {
+            (0..n).map(|_| self.picture(said, telling)).collect()
+        }
+    }
+
+    fn all_as(first: Drawn3, later: &[Drawn3], what: &str) {
+        for (i, v) in later.iter().enumerate() {
+            // (the stage stands 4 km off, where one step of an f32 is a quarter of a millimetre: a millimetre is the same view)
+            assert!(v.0.distance(first.0) < 1e-3 && v.1.distance(first.1) < 1e-3 && (v.2 - first.2).abs() < 1e-5, "{what}: picture {i} is {v:?}, not {first:?}");
+        }
+    }
+
     #[test]
-    fn home_is_moved_over_to_when_who_stands_changes() {
-        let body = |top: f32| super::battle_seen::Body { feet: [0.; 3], reach: 0.3, top };
-        let both = super::home_subject(false, [Some(body(0.7)), Some(body(1.4))], 2);
-        assert_ne!(both, super::home_subject(false, [Some(body(0.7)), None], 1), "a faint");
-        assert_ne!(both, super::home_subject(true, [Some(body(0.7)), Some(body(1.4))], 2), "a line begins to be told");
-        let mut glide = crate::camera_glide::Glide::default();
-        let (from, to) = (bevy::math::Vec3::new(1., 2., 4.), bevy::math::Vec3::new(-3., 1., 2.));
-        glide.step(both, (from, from, 0.7), 1. / 60., false);
-        let gone = super::home_subject(false, [Some(body(0.7)), None], 1);
-        let first = glide.step(gone, (to, to, 0.7), 1. / 60., false);
-        assert!(first.0.distance(from) < from.distance(to) / 15., "{first:?}");
+    fn the_view_that_stood_when_the_foe_fell_is_kept() {
+        let mut home = Home::default();
+        let before = home.pictures(60, &said(Some(2.02), Some(0.53)), true);
+        all_as(before[0], &home.pictures(540, &said(Some(2.02), None), true), "the foe gone");
+    }
+
+    #[test]
+    fn a_breathing_body_moves_no_view() {
+        let mut home = Home::default();
+        let first = home.picture(&said(Some(2.02), Some(0.53)), true);
+        for gone in [false, true] {
+            for i in 0..600 {
+                let mut now = said(Some(2.02), (!gone).then_some(0.53));
+                let swing = (i as f32 / 30.).sin();
+                for body in now.drawn.iter_mut().flatten() {
+                    (body.reach, body.top) = (1.1 + 0.3 * swing, body.top + 0.05 * swing);
+                }
+                all_as(first, &[home.picture(&now, true)], "a breathing body");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_that_leaves_tells_nothing_and_one_that_stands_does() {
+        for left in [said(Some(1.0), None), said(None, Some(0.53))] {
+            let mut home = Home::default();
+            let first = home.picture(&said(Some(1.0), Some(0.53)), true);
+            all_as(first, &home.pictures(120, &left, true), "one left (a faint, a catch, a recall, an absence)");
+        }
+        let mut home = Home::default();
+        let first = home.picture(&said(Some(1.0), Some(0.53)), true);
+        home.pictures(30, &said(Some(1.0), None), true);
+        let next = home.picture(&said(Some(1.0), Some(2.4)), true);
+        let settled = home.pictures(120, &said(Some(1.0), Some(2.4)), true)[119];
+        assert!(settled.0.distance(first.0) > 0.1, "another stands: told anew, {settled:?}");
+        assert!(next.0.distance(first.0) < settled.0.distance(first.0) / 15. + 1e-4, "and moved over to: {next:?}");
+    }
+
+    fn grass(x: f32, z: f32) -> [[[f32; 3]; 3]; 2] {
+        let s = super::STAGE;
+        let at = |dx: f32, y: f32| [s.x + x + dx, s.y + y, s.z + z];
+        [[at(-0.5, 0.), at(0.5, 0.), at(0.5, 1.4)], [at(-0.5, 0.), at(0.5, 1.4), at(-0.5, 1.4)]]
+    }
+
+    /// A made field with a tuft on every cell asked for, about the stage.
+    fn meadow(tuft_on: impl Fn(i32, i32) -> bool) -> super::Outdoor {
+        let mut sight = super::Sight::default();
+        for x in -30..=30 {
+            for z in -30..=30 {
+                if tuft_on(x, z) {
+                    let at = super::STAGE + Vec3::new(x as f32, 0., z as f32);
+                    sight.add_grass(&grass(x as f32, z as f32), at, super::STAGE);
+                }
+            }
+        }
+        super::Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: super::STAGE.y, seen: Default::default(), cleared: Vec::new() }
+    }
+
+    #[test]
+    fn on_a_meadow_the_kept_view_is_one_the_field_passed() {
+        // (where home would stand on an open floor: a tuft on that very cell)
+        let open = Home::default().picture(&said(Some(1.0), Some(0.53)), true);
+        let at = open.0 - super::STAGE;
+        let mut home = Home { outdoor: Some(meadow(|x, z| (x, z) == (at.x.round() as i32, at.z.round() as i32))), ..Default::default() };
+        let now = said(Some(1.0), Some(0.53));
+        let first = home.picture(&now, true);
+        assert!(first.0.distance(open.0) > 0.3, "the eye leaves the tuft: {first:?}");
+        all_as(first, &home.pictures(120, &said(Some(1.0), None), true), "the foe gone on a meadow");
+    }
+
+    #[test]
+    fn where_no_turn_passes_the_row_s_own_view_stands() {
+        let mut home = Home { outdoor: Some(meadow(|_, _| true)), ..Default::default() };
+        let now = said(Some(1.0), Some(0.53));
+        let want = (now.row_view.0, now.row_view.1, super::FOV_Y_DEGREES.to_radians());
+        all_as(want, &[home.picture(&now, true)], "tufts all round");
+        all_as(want, &home.pictures(120, &said(Some(1.0), None), true), "and after the faint");
+    }
+
+    #[test]
+    fn the_grass_a_wide_body_reaches_into_is_not_drawn() {
+        let mut home = Home { outdoor: Some(meadow(|_, _| true)), ..Default::default() };
+        let now = said(Some(2.02), Some(0.53));
+        home.picture(&now, true);
+        let stands: Vec<super::Stand> = (0..2).filter_map(|b| now.standing[b].map(|body| super::Stand { feet: now.world[b], height: body.top, radius: body.reach })).collect();
+        let under = home.outdoor.as_ref().unwrap().sight.grass_on(&crate::battle_sight::cells_under(&stands));
+        let cleared = home.outdoor.as_ref().unwrap().cleared.clone();
+        assert!(!under.is_empty() && under.iter().all(|p| cleared.iter().any(|c| c.distance(*p) < 0.01)), "{} of {} cleared", cleared.len(), under.len());
+        home.picture(&said(Some(0.4), Some(0.53)), true);
+        let after = home.outdoor.as_ref().unwrap().cleared.clone();
+        assert!(cleared.iter().all(|p| after.contains(p)), "none stands up again");
+    }
+
+    #[test]
+    fn a_single_battle_s_home_is_not_blended_with_the_arc_s_table() {
+        let (old, now) = ((Vec3::new(0., 3., 9.), Vec3::ZERO), (Vec3::new(2., 1., 4.), Vec3::Y));
+        assert_eq!(super::arc_blend(false, 0., old, now), now, "a single battle");
+        assert_eq!(super::arc_blend(true, 0., old, now), old, "a double's blend starts at the old table's view");
+        assert_eq!(super::arc_blend(true, 1., old, now), now);
+    }
+
+    #[test]
+    fn the_lens_never_changes_alone() {
+        let own = super::battle_seen::HOME_FOV;
+        let twelve = 12_f32.to_radians();
+        let ways: Vec<f32> = (0..=20).map(|i| i as f32 / 20.).chain((0..=20).rev().map(|i| i as f32 / 20.)).collect();
+        let lens = |away: f32| super::drawn_lens(None, own, away, away > 0.001);
+        for w in ways.windows(2) {
+            assert!((lens(w[1]) - lens(w[0])).abs() <= twelve * (w[1] - w[0]).abs() + 1e-4, "eye moved {} of its way, lens {} degrees", w[1] - w[0], (lens(w[1]) - lens(w[0])).to_degrees());
+        }
+        assert!((lens(0.) - own).abs() < 1e-5 && (lens(1.) - super::FOV_Y_DEGREES.to_radians()).abs() < 1e-5);
+    }
+
+    /// The director plays `beats` to the battle's leaving (or 900 pictures); `gone`: the spot a catch or a flight empties. Every picture
+    /// of home, from the first of the choice to the last, is one view.
+    fn one_view_to_the_end(beats: Vec<super::super::battle_director::Beat>, gone: Option<usize>, what: &str) {
+        use super::super::battle_director::{Beat, Player};
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.05, false, false);
+        let mut home = Home::default();
+        let heights = [2.02, 0.53];
+        let first = home.picture(&said(Some(heights[0]), Some(heights[1])), !p.waiting_views_play());
+        p.chosen(beats);
+        for i in 0..900 {
+            let left = p.step(1. / 60., i % 90 == 89, false).is_some();
+            let stands: [Option<f32>; 2] = std::array::from_fn(|b| (p.stands(b) && !(gone == Some(b) && i > 30)).then_some(heights[b]));
+            let telling = !p.waiting_views_play() || side_down(&p.gone, 2, false);
+            all_as(first, &[home.picture(&said(stands[0], stands[1]), telling)], &format!("{what}, picture {i}, {}", p.standing_at()));
+            if left {
+                return;
+            }
+        }
+    }
+
+    fn fall(side: u8) -> Vec<super::super::battle_director::Beat> {
+        super::super::battle_director::turn_beats(&[firered_native_prototype::show::ShowEvent::FaintAnimation { side }], false, "", true)
+    }
+
+    fn then(mut beats: Vec<super::super::battle_director::Beat>, lines: &[&str], end: super::super::battle_director::Beat) -> Vec<super::super::battle_director::Beat> {
+        beats.extend(lines.iter().map(|l| super::super::battle_director::Beat::Page((*l).into(), false)));
+        beats.push(end);
+        beats
+    }
+
+    #[test]
+    fn won_wild_the_view_of_both_stands_from_the_fall_to_the_black() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(fall(1), &["Wild RATTATA fainted!", "SNORLAX gained\n24 EXP. Points!"], Beat::Return), None, "won, a wild one");
+    }
+
+    #[test]
+    fn won_trainer_the_view_of_both_stands_until_the_beaten_trainer_s_cut() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(fall(1), &["Foe's ZUBAT fainted!", "PLAYER defeated\nLASS JOCELYN!"], Beat::Return), None, "won, a trainer's last");
+    }
+
+    #[test]
+    fn between_two_of_a_trainer_s_the_view_stands_until_the_next_one_stands() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(fall(1), &["Foe's ZUBAT fainted!", "BLUE is about to use\nPIDGEOTTO."], Beat::Choose), None, "between two");
+    }
+
+    #[test]
+    fn own_faint_the_view_of_both_stands_through_the_question_and_the_list() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(fall(0), &["SNORLAX fainted!", "Use next POKéMON?"], Beat::Choose), None, "one's own");
+    }
+
+    #[test]
+    fn lost_the_view_stands_to_the_black() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(fall(0), &["SNORLAX fainted!", "PLAYER is out of\nusable POKéMON!"], Beat::Return), None, "lost");
+    }
+
+    #[test]
+    fn fled_the_view_stands_from_got_away_to_the_black() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(Vec::new(), &["Got away safely!"], Beat::Return), None, "fled");
+    }
+
+    #[test]
+    fn caught_the_view_of_both_stands_after_the_click() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(Vec::new(), &["Gotcha!\nRATTATA was caught!"], Beat::Return), Some(1), "caught");
+    }
+
+    #[test]
+    fn the_foe_fled_the_view_of_both_stands() {
+        use super::super::battle_director::Beat;
+        one_view_to_the_end(then(Vec::new(), &["Wild ABRA fled!"], Beat::Return), Some(1), "the foe fled");
     }
 
     /// BUG-5e1a7bb6 (program 98): under the move buttons RED stood alone for three seconds. A waiting clip was judged from its eye told
@@ -5730,7 +6079,7 @@ mod tests {
     /// turned past, as for every other shot.
     #[test]
     fn a_made_move_s_home_view_passes_the_field_s_sight_test() {
-        use super::{home_on_field, Frame, Outdoor, Sight, Stand, STAGE};
+        use super::{home_on_field, Frame, Outdoor, Sight, Stand, FOV_Y_DEGREES, STAGE};
         let at = |x: f32, y: f32, z: f32| [STAGE.x + x, STAGE.y + y, STAGE.z + z];
         let wall = [[at(-0.8, 0., 3.), at(0.8, 0., 3.), at(0.8, 3., 3.)], [at(-0.8, 0., 3.), at(0.8, 3., 3.), at(-0.8, 3., 3.)]];
         let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight: Sight::new(wall, STAGE), floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
@@ -5738,34 +6087,9 @@ mod tests {
         let shown = [(STAGE + Vec3::new(-0.5, 0., 0.), 1.), (STAGE + Vec3::new(0.5, 0., 0.), 1.)];
         let stands: Vec<Stand> = shown.iter().map(|(feet, height)| Stand { feet: *feet, height: *height, radius: 0.2 }).collect();
         assert!(!o.sight.sees(home.0, &stands, &[], &[], o.floor, &[]), "the wall hides them from home");
-        let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, &shown);
+        let (eye, _) = home_on_field(Some(&mut o), Frame::STAGE, home, FOV_Y_DEGREES, &shown).expect("a turn that sees them");
         assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
-        assert_eq!(home_on_field(None, Frame::STAGE, home, &shown), home, "the arena keeps its home");
-    }
-
-    /// The wild one fainted: the view of that line is told from the winner alone, and tall grass beside the cast, not cleared,
-    /// stands where it would be: the eye steps to a place that sees him (BUG-5e1a7c3b).
-    #[test]
-    fn after_a_faint_no_grass_stands_before_the_winner() {
-        use super::{home_of_those_left, Frame, Outdoor, Sight, Stand, STAGE};
-        let tuft = |x: f32, z: f32| {
-            let at = |dx: f32, y: f32| [STAGE.x + x + dx, STAGE.y + y, STAGE.z + z];
-            [[at(-0.5, 0.), at(0.5, 0.), at(0.5, 1.4)], [at(-0.5, 0.), at(0.5, 1.4), at(-0.5, 1.4)]]
-        };
-        let mut sight = Sight::default();
-        for x in -1..=1 {
-            let at = STAGE + Vec3::new(x as f32, 0., 3.);
-            sight.add_grass(&tuft(x as f32, 3.), at, STAGE);
-        }
-        let mut o = Outdoor { tall: [0.7; 2], watching: Vec::new(), eases: Default::default(), sight, floor: STAGE.y, seen: Default::default(), cleared: Vec::new() };
-        let still = (STAGE + Vec3::new(0., 0.8, 5.), STAGE + Vec3::new(0., 0.6, 0.));
-        let winner = [(STAGE, 1.)];
-        let stands = [Stand { feet: STAGE, height: 1., radius: 0.2 }];
-        assert!(!o.sight.sees(still.0, &stands, &[], &[], o.floor, &[]), "the blades hide him from home");
-        let (eye, _) = home_of_those_left(Some(&mut o), Frame::STAGE, still, still, &winner, 2);
-        assert!(o.sight.sees(eye, &stands, &[], &[], o.floor, &[]), "seen from {eye}");
-        assert_eq!(home_of_those_left(Some(&mut o), Frame::STAGE, still, still, &[winner[0], winner[0]], 2), still, "both stand: the view as it was");
-        assert_eq!(home_of_those_left(None, Frame::STAGE, still, still, &winner, 2), still, "the arena keeps its view");
+        assert_eq!(home_on_field(None, Frame::STAGE, home, FOV_Y_DEGREES, &shown), Some(home), "the arena keeps its home");
     }
 
     /// BUG-5e1a7c3b with the view's way over (BUG-5e1a7c5a): the grass is tried for the view it ends on, not for the way there,
@@ -5822,7 +6146,7 @@ mod tests {
     fn an_arena_battle_s_views_are_as_they_were() {
         use super::{big_cut, home_on_field, Frame, Stand, STAGE};
         let home = (STAGE + Vec3::new(0.9, 1.5, 5.), STAGE + Vec3::new(-0.1, 0.45, -1.));
-        assert_eq!(home_on_field(None, Frame::STAGE, home, &[(STAGE, 1.)]), home);
+        assert_eq!(home_on_field(None, Frame::STAGE, home, 42., &[(STAGE, 1.)]), Some(home));
         let asked = (STAGE + Vec3::new(0., 1.5, 4.), STAGE + Vec3::Y * 0.5);
         let one = Stand { feet: STAGE, height: 1., radius: 0.3 };
         let (eye, look) = big_cut(None, Frame::STAGE, asked, (0.5, 0.2, 0.1), 2., one, STAGE, home);

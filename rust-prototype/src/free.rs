@@ -688,7 +688,7 @@ pub struct Controller {
     /// How fast he went over the ground in the last tick, in tiles a second (0 while he stands): what his feet are
     /// played at (gait.rs).
     pub pace: f32,
-    warp_ready: bool,
+    pub(crate) warp_ready: bool,
     jump_from: [f32; 2],
 }
 impl Controller {
@@ -719,6 +719,15 @@ impl Controller {
             (self.position[1], game.position.1 as f32 + d.1 as f32 * 0.5, self.position[0] - game.position.0 as f32)
         };
         (along - edge).abs() < RADIUS + 0.06 && lateral.abs() < 0.30
+    }
+    /// North on a made place's arrow warp before a door: the door's own sequence, as the grid's step has it (`Game::try_laid_door`), never
+    /// the warp at once (BUG-5e1a7c6b).
+    fn laid_door(&mut self, game: &mut Game, world: &World) -> bool {
+        let opens = game.facing == Cell(0, -1) && game.motion.is_none() && game.try_laid_door(world);
+        if opens {
+            self.warp_ready = false;
+        }
+        opens
     }
     fn warp(&mut self, game: &mut Game, world: &World, at: Cell) {
         game.position = at;
@@ -965,6 +974,9 @@ impl Controller {
             && distance(self.position, [game.position.0 as f32, game.position.1 as f32]) < 0.30
             && m.stair_warp(game.position, game.facing).is_some()
         {
+            if self.laid_door(game, world) {
+                return;
+            }
             self.warp(game, world, game.position);
             return;
         }
@@ -1144,6 +1156,9 @@ impl Controller {
                 if let Some(at) = m.warps.iter().filter(taken).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
                     distance(self.position, [at.0 as f32, at.1 as f32]) < 0.30
                 }) {
+                    if at == game.position && self.laid_door(game, world) {
+                        return;
+                    }
                     self.warp(game, world, at);
                     return;
                 }

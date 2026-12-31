@@ -499,7 +499,7 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         faces[cell] = (high, 'rock')
 
 
-def rock_field(zone):
+def rock_field(zone, way=None):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
     cell is a face, flat too: counted outward through rock from the walked cells and the tops together, a ring at a time, it takes the height and
@@ -594,7 +594,15 @@ def rock_field(zone):
     filled_last(cells, tops, out, near, held)
     for cell in lips(cells, heights, out):      # the cliff's own rocky edge: in the way's ground the lip read as open way
         if out[cell][1] in ('path', 'sand'):      # (a lawn's bank shows its own edge)
+            if way is not None:      # `way`: {cell: the way's ground it lay in}, for the rim's own dress (rule B2)
+                way[cell] = out[cell][1]
             out[cell] = (out[cell][0], 'rock')
+    rim = {c for c in lips(cells, heights, out) if out[c][1] == 'rock'}      # the band runs on through its corner cells (rule B1)
+    for (x, z), (high, ground) in list(out.items()):
+        if ground in ('path', 'sand') and (x, z) not in rim and any(n in rim and abs(out[n][0] - high) < EDGE for n in near(x, z)):
+            if way is not None:
+                way[x, z] = ground
+            out[x, z] = (high, 'rock')
     for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
         if (x + side, z) in out:
             out[x + side, z] = (out[x + side, z][0], 'rock')
@@ -987,15 +995,12 @@ def slanted(zone, half):
         sea = next((half[q] for q in ((2 * x - 1 if east else 2 * x + 2, 2 * z + 1), (2 * x + east, 2 * z - 1)) if q in half and half[q][1] == 'bed'), None)
         if land and sea and land[1] != 'bed':
             half.update({(i, j): sea for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)})
-            half[2 * x + east, 2 * z + 1] = land
+            half[2 * x + east, 2 * z + 1] = (land[0], 'rock') if land[1] in ('path', 'sand') else land      # the rim's band by a way (rule B1)
     marked = {(x, z): side for x, z, side in zone.get('cuts', ())}
     for (x, z), ground in laid_cuts(zone, half).items():      # a slanting inland wall: all but the quarter against the rock is the ground behind
         inner = 2 * x + (marked[x, z] > 0), 2 * z + 1
         half.update({(i, j): ground for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1) if (i, j) != inner})
     return half
-
-
-TALL_CORNER = 0.8      # cells over the water's bed: a lower rock keeps its own shape
 
 
 def slant_points(zone, half):
@@ -1013,15 +1018,69 @@ def slant_points(zone, half):
     for x, z in laid_cuts(zone, half):      # and so does a laid inland wall's
         side = marked[x, z]
         out[2 * x + 1 + side, 2 * z + 1] = out[2 * x + 1, 2 * z + 2] = -0.25 * side, -0.25
-    # FireRed rounds the corner of a tall shut mass that stands out into water: it comes in a quarter on both lines (BUG-5e1a7c25)
+    return out
+
+
+def round_corners(zone, half, sides_):
+    """{lattice point: (kind, the odd half cell there, the lattice point beside it on each of its two lines, (a, b))}: the corners faces() cuts
+    across. 'wet' (rule K2, design/raised-ground-rim-corner-design-1231.md): the outer corner of a shut raised ground standing a cliff in water
+    on both its lines, inside the zone (the sea past the rim keeps the rim's own corner). 'hip' and 'valley' (rule H, BUG-5e1a7c69): the
+    plain corners, outer and inner, at the ends of a leaning flank one cell long between two rock tops (`sides_`: sides()'s). The sides
+    keep their lean."""
+    out = {}
+    if zone.get('kind') not in ('town', 'route'):
+        return out
+    cells = zone['cells']
+    inside = lambda q: 0 <= q[1] // 2 < len(cells) and 0 <= q[0] // 2 < len(cells[0])
     for (i, j), (high, role) in half.items():
-        if role not in ('rock', 'lid') or zone['cells'][j // 2][i // 2] != '#':
+        if role not in ('rock', 'lid') or not inside((i, j)) or cells[j // 2][i // 2] != '#':
             continue
         for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
-            if not (0 <= i + a < 2 * len(zone['cells'][0]) and 0 <= j + b < 2 * len(zone['cells'])):      # (the sea past the rim keeps the rim's own corner)
+            if not inside((i + a, j + b)):
                 continue
-            if all(half.get(n, (0, ''))[1] == 'bed' and high - half[n][0] >= TALL_CORNER for n in ((i + a, j), (i, j + b), (i + a, j + b))):
-                out[i + (a > 0), j + (b > 0)] = -0.25 * a, -0.25 * b
+            low = [half.get(n, (0, '')) for n in ((i + a, j), (i, j + b), (i + a, j + b))]
+            dry = [half.get(n, (None, 'bed')) for n in ((i - a, j), (i, j - b))]
+            if len({w[0] for w in low}) == 1 and all(w[1] == 'bed' for w in low) and all(d[1] != 'bed' and d[0] == high for d in dry) and cliff_in_water(high, low[0][0]):
+                v = i + (a > 0), j + (b > 0)
+                out[v] = ('wet', (i, j), (v[0] - a, v[1]), (v[0], v[1] - b), (a, b))
+    slopes = {**flights(zone), **flights(zone, 'waterfall')}
+    lines = {}
+    for s in sides_:
+        if s['rock'] and s['lean'] > 0 and s['low_role'] not in ('bed', 'out', 'pit', 'waterfall'):
+            lines.setdefault((s['turn'], s['line'], s['high']), []).append(s)
+
+    def plain(v, high):      # a corner of two heights, all four rock tops, the higher `high`: (kind, the odd half cell, (a, b)), else None
+        four = [(v[0] - 1 + di, v[1] - 1 + dj) for di in (0, 1) for dj in (0, 1)]
+        if any(g not in half or not inside(g) or half[g][1] != 'rock' or (g[0] // 2, g[1] // 2) in slopes for g in four):
+            return None
+        up = [g for g in four if abs(half[g][0] - high) < EDGE]
+        down = [g for g in four if g not in up]
+        if len(up) not in (1, 3) or len({half[g][0] for g in down}) != 1 or half[down[0]][0] > high:
+            return None
+        odd = up[0] if len(up) == 1 else down[0]
+        return 'hip' if len(up) == 1 else 'valley', odd, (1 if odd[0] < v[0] else -1, 1 if odd[1] < v[1] else -1)
+    found = {}
+    for (turn, line, high), members in lines.items():
+        members.sort(key=lambda s: s['start'])
+        run = [members[0]]
+        for s in members[1:] + [None]:
+            if s is not None and abs(s['start'] - run[-1]['start'] - 0.5) < EDGE:
+                run.append(s)
+                continue
+            if len(run) == 2:      # one cell long, from an outer corner to an inner one
+                across, start = round(2 * line), round(2 * run[0]['start'])
+                ends = [(start, across), (start + 2, across)] if turn in (0, 180) else [(across, start), (across, start + 2)]
+                ups = [sum(half.get((v[0] - 1 + di, v[1] - 1 + dj), (-math.inf, ''))[0] > high - EDGE for di in (0, 1) for dj in (0, 1)) for v in ends]
+                if sorted(ups) == [1, 3]:
+                    for v in ends:
+                        if corner := plain(v, high):
+                            kind, odd, (a, b) = corner
+                            found.setdefault(v, set()).add((kind, odd, (v[0] - a, v[1]), (v[0], v[1] - b), (a, b)))
+            run = [s]
+    taken = {v: next(iter(f)) for v, f in found.items() if len(f) == 1 and v not in out}
+    moved = {*taken, *out}
+    # a corner whose neighbour on a line is itself a moved corner keeps its place: no point hangs on another moved one
+    out.update({v: f for v, f in taken.items() if f[2] not in moved and f[3] not in moved})
     return out
 
 
@@ -1057,6 +1116,34 @@ def beach_faces(shapes, beach):
         return shapes
     out = dict(shapes, sand=keep, beach=moved)
     return {role: quads for role, quads in out.items() if quads}
+
+
+def way_rim(shapes, half, rim):
+    """(`shapes`, {role: (points, band)}): the level rock faces over the cells of `rim` ({cell: its role, 'rim_way' or 'rim_beach'}) under that
+    role, and where each role's soft band lies (rule B2): the corner points and side middles where a half cell of the rim meets a way at its
+    own height (as apart_rim())."""
+    if not rim or not shapes.get('rock'):
+        return shapes, {}
+    keep, out = [], {}
+    for q in shapes['rock']:
+        cell = tuple(math.floor((min(p[n] for p in q) + max(p[n] for p in q)) / 2) for n in (0, 2))
+        level = max(p[1] for p in q) - min(p[1] for p in q) < EDGE
+        out.setdefault(rim[cell], []).append(q) if level and cell in rim else keep.append(q)
+    points = {role: set() for role in out}
+    for (i, j), (high, role) in half.items():
+        mine = rim.get((i // 2, j // 2))
+        if role != 'rock' or mine not in points:
+            continue
+        meets = lambda n: n in half and half[n][0] == high and half[n][1] in ('path', 'sand')
+        for a in (i, i + 1):
+            for b in (j, j + 1):
+                if any(meets(n) for n in ((a - 1, b - 1), (a, b - 1), (a - 1, b), (a, b))):
+                    points[mine].add((a / 2, b / 2))
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if meets((i + di, j + dj)):
+                points[mine].add(((i + 0.5 + di / 2) / 2, (j + 0.5 + dj / 2) / 2))
+    moved = dict(shapes, rock=keep, **out)
+    return {role: quads for role, quads in moved.items() if quads}, {role: (p, made_land.SOFT_BAND) for role, p in points.items()}
 
 
 def path_rim(half, beach=()):
@@ -1532,6 +1619,10 @@ class DirtTop(tuple):
     square green tabs (SAFARI ZONE EAST, BUG-5e1a7c25)."""
 
 
+class OverWater(DirtTop):
+    """A banded side of bare ground that stands in water: no lip is turned out past its crest (rule L; Let's Go's islet ends in one outline)."""
+
+
 def faces(zone, tops, row=None):
     """{role: [four corners (x, y, z) in cells, round the face, its front the way they turn]}: the ground's roles, 'wall' and 'shore' (a wall
     that stands in water). With `row` (a high side's ground role -> its cliff row), a town's or a route's sides are not walls: they are
@@ -1611,6 +1702,7 @@ def faces(zone, tops, row=None):
         return [(a, b) for a in (v[0] - 1, v[0]) for b in (v[1] - 1, v[1])]
 
     slant = slant_points(zone, half)
+    rounded = round_corners(zone, half, listed)
 
     def at_point(vi, vj, x=None, z=None):
         """(x, z) of the lattice point (vi, vj), or of a point standing by it: a slanting coast's corners move onto its line."""
@@ -1673,6 +1765,19 @@ def faces(zone, tops, row=None):
     def flat_point(q, vi, vj):
         """The one point of quarter `q` over the lattice point: today's (base_point), but a ground's corner under a crest that goes on down to a
         lower foot stands on that lower wall's line where the piece between the two feet would be narrower than NARROW (BUG-5e1a7bc1)."""
+        if (vi, vj) in rounded and q in half:      # a corner cut across (round_corners): the middle of its two neighbours' points
+            kind, odd, va, vb, (a, b) = rounded[vi, vj]
+            h = high_of(q, (vi, vj))
+            ends = None
+            if q == odd:
+                ends = flat_point(q, *va), flat_point(q, *vb)
+            elif kind == 'wet':
+                if half[q][1] == 'bed':      # the foot
+                    ends = wall_point(*va, h), wall_point(*vb, h)
+            elif abs(h - high_of(odd, (vi, vj))) > EDGE:      # the three other half cells: the points of the half cells across each line
+                ends = flat_point((odd[0], odd[1] + b), *va), flat_point((odd[0] + a, odd[1]), *vb)
+            if ends:
+                return round((ends[0][0] + ends[1][0]) / 2, 4), h, round((ends[0][2] + ends[1][2]) / 2, 4)
         p = base_point(q, vi, vj)
         return corner_line(q, (vi, vj), p) or spine(q, (vi, vj), p) or p
 
@@ -1902,7 +2007,8 @@ def faces(zone, tops, row=None):
                 return
             coursed, role = False, ground
         if coursed:
-            side = OwnRock((left, right)) if own else DirtTop((left, right)) if ground in ('path', 'sand') or (ground == 'rock' and low[1] == 'bed') else (left, right)
+            bare = ground in ('path', 'sand') or (ground == 'rock' and low[1] == 'bed')
+            side = OwnRock((left, right)) if own else (OverWater if low[1] == 'bed' else DirtTop)((left, right)) if bare else (left, right)
             out.setdefault(role, []).append(side)
         elif len(left) == 2 and len(right) == 2:
             quad = [left[0], right[0], right[1], left[1]]
@@ -2141,7 +2247,7 @@ def course_mesh(courses, wear):
                 # (a lip lies on a level crest alone: where one line ends lower, its point was thrown out by the difference)
                 crest = (q[2][0] - q[3][0], q[2][2] - q[3][2])      # the crest's line: the lip turns out at right angles to it
                 long_ = math.hypot(*crest)
-                if (not isinstance(side, OwnRock) and role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
+                if (not isinstance(side, (OwnRock, OverWater)) and role != 'course_cave' and band['course'] == len(made) - 1 and n[2] < 0 and -n[2] >= abs(n[0])
                         and abs(q[2][1] - q[3][1]) < EDGE and long_ > EDGE and (1 - rows[0]['up']) * made[-1]['high'] <= LIP_BAND):
                     out_ = (-crest[1] / long_, crest[0] / long_)
                     if out_[0] * n[0] + out_[1] * n[2] < 0:
@@ -2208,12 +2314,13 @@ def cut_faces(cut, kept, level):
     return quads
 
 
-def model_of(shapes, wear, donor, rim=(), band=made_land.PATH_BAND):
+def model_of(shapes, wear, donor, rim=(), band=made_land.PATH_BAND, own=None):
     """A model (as gfbmdl.load gives one) of `shapes` (faces(), or some of its roles) wearing `wear` {role: (the number of a material of the
     donor model, {attribute: its two picture rows} for a flat face, or None, and the picture's repeat over a cell)}. A role of courses
     (`course_<row>`, `bank_<row>`) holds sides as their two upright lines, and is worn by the profiles of its row ({'whole', 'half'} or
     {'wall'}) in place of the picture rows. `rim` (path_rim): the corners where a road of the floor's own soil stores Let's Go's rim row; a face
-    of them wears a leaf band a hand wide inside them (rim_pieces). `band`: its rows and width (made_land.PATH_BAND, a cave's CAVE_BAND)."""
+    of them wears a leaf band a hand wide inside them (rim_pieces). `band`: its rows and width (made_land.PATH_BAND, a cave's CAVE_BAND);
+    `own`: {role: (rim, band)} for a role with an outline of its own (way_rim())."""
     courses = {role: shapes[role] for role in shapes if role.startswith(COURSED)}
     shapes = {role: quads for role, quads in shapes.items() if role not in courses}
     kinds = sorted({kind for role in shapes for kind in (wear[role][1] or {}) if kind != 7} | {3})
@@ -2229,9 +2336,10 @@ def model_of(shapes, wear, donor, rim=(), band=made_land.PATH_BAND):
             climb = (crest - stone['rows'][0]['up_value']) / stone['high']
         data, polys = buffers.setdefault(soiled, (bytearray(), {}))
         faced = []      # (a face's corners, the blend picture's row at each where it has the leaf band)
+        line, wide = (own or {}).get(role, (rim, band))
         for q in quads:
-            edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in rim for p in q]
-            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, rim))], band) if any(edged) else [(q, None)]
+            edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in line for p in q]
+            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, line))], wide) if any(edged) else [(q, None)]
         for q, rows_at in faced:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
