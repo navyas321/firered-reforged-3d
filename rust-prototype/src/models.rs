@@ -5500,6 +5500,13 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// D-2172: a person walked over a tree stands that much over its floor.
+    #[test]
+    fn a_persons_height_is_the_floor_and_what_he_is_lifted_over() {
+        assert!((super::person_height(1.81, 3.0, 0.025) - 4.835).abs() < 1e-5);
+        assert!((super::person_height(1.81, 0., 0.025) - 1.835).abs() < 1e-5);
+    }
+
     /// BUG-5e1a7b4a: three onlookers stood in the versus shot, one without his head in the picture. None is drawn in any of its frames,
     /// and all are drawn again in the frame after it.
     /// BUG-c6de142b: the route's onlooker stood on EARTHQUAKE's own floor. Only the two sides stand on a move's stage.

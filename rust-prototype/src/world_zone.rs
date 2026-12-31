@@ -1948,6 +1948,17 @@ mod tests {
         assert!(!opened.is_empty() && opened.iter().all(|p| p.starts_with(&folder)), "opened: {opened:?}");
     }
 
+    /// D-2172: the zone's `over` cells lift a scripted walker, straight between cell middles as the floor is, and nothing else.
+    #[test]
+    fn over_lifts_between_cell_middles_and_nowhere_else() {
+        let read: Zone = serde_json::from_str(r#"{"zone": "z", "kind": "route", "cells": ["....", "....", "....", "...."],
+            "heights": [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], "over": [[1, 0, 300]]}"#).unwrap();
+        let map = read.map(&[]).unwrap();
+        assert_eq!((over_at(&map, 1., 0.), over_at(&map, 1., 0.5), over_at(&map, 3., 3.)), (3., 1.5, 0.));
+        let without = zone("z", &["..", ".."]).map(&[]).unwrap();
+        assert_eq!(over_at(&without, 1., 0.), 0.);
+    }
+
     /// The walk's rule on a made-up world: two zones joined and a room, from the room's mat to the far zone's north end.
     #[test]
     fn a_made_up_room_and_two_zones_are_walked_from_the_bed_to_the_far_end() {
