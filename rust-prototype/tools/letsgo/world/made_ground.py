@@ -2131,8 +2131,10 @@ def faces(zone, tops, row=None):
         whose whole corner cell arcs() makes round. A point is read only where the four half cells round it meet at one height."""
         if not capped:
             return {}
+        # (a ladder down is a way and no mouth in a wall: only its pit's half, which is no plain half, keeps a wall square; second reader 12-31)
+        holes = {(x, z) for x, z in upright if zone.get('floor') and zone.get('floor_kinds', {}).get(zone['floor'][z][x]) == 'ladder'}
         plain = lambda q: (q in half and half[q][1] not in ('pit', 'waterfall', 'bed') and (q[0] // 2, q[1] // 2) not in slopes
-                           and (q[0] // 2, q[1] // 2) not in upright and (q[0] // 2, q[1] // 2) not in blank)
+                           and (q[0] // 2, q[1] // 2) not in upright - holes and (q[0] // 2, q[1] // 2) not in blank)
         level_at = {}
         for v in {(q[0] + dx, q[1] + dz) for q in half for dx in (0, 1) for dz in (0, 1)}:
             four = quarters(v)
