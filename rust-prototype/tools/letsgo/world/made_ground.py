@@ -521,7 +521,9 @@ def rock_field(zone, way=None):
     rock = rocks(zone)
     if not rock:
         return {}, {}
-    cells = zone['cells']
+    stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
+    # the maker hands a boulder's cell as floor, for the boulder to stand on: no walk, the rock beside takes nothing from it (BUG-5e1a7bc1)
+    cells = [''.join('#' if c == '.' and (x, z) in stones else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     marked = zone.get('tops') or [' ' * len(row) for row in cells]
     floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
