@@ -611,3 +611,16 @@ def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])
     found = wall_kinds.bouldered(place, cells, cells)[1]
     assert wall_kinds.rubble(place, cells, found) == [[8, 3], [2, 7], [9, 8]]
+
+
+def test_the_small_ice_pebbles_of_icefall_cave_s_floor_are_named_on_every_cell_that_wears_them():
+    """BUG-5e1a7c34: a 2x2 block of small pebble heaps (tiles 0x2D5, 0x2D6 over 0x2DD, 0x2DE of the Seafoam set) had nothing of ours."""
+    tiles, seen = {0x2D5, 0x2D6, 0x2DD, 0x2DE}, []
+    for name in ("icefall_cave_entrance", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f", "seafoam_islands_b4f"):
+        place = real(name)
+        assert place["tilesets"][1].endswith("/seafoam_islands"), name
+        w = len(place["tiles"][0])
+        worn = {(i % w, i // w) for i, c in enumerate(place["cells"]) if c & 0x3FF in tiles}
+        assert worn == {(x, z) for x, z, mark in make.marks_of(place) if mark == "pebble_heap"}, name
+        seen += [(name, c) for c in worn]
+    assert ("icefall_cave_entrance", (10, 22)) in seen and ("icefall_cave_b1f", (8, 9)) in seen
