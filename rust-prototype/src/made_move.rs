@@ -1891,6 +1891,11 @@ impl Made {
         Ok(made)
     }
 
+    /// The files of the move's turns: its own, and the charging turn's where it has one (`move_look::hold_look_files` holds both).
+    pub fn turns(&self) -> impl Iterator<Item = &Made> {
+        [Some(self), self.charge.as_deref()].into_iter().flatten()
+    }
+
     /// The file that plays a turn of the move: the charging turn of a two-turn move has its own, and keeps our look without one.
     pub fn turn(&self, charging: bool) -> Option<&Made> {
         if charging { self.charge.as_deref() } else { Some(self) }
@@ -4369,6 +4374,20 @@ mod tests {
         assert_eq!((fly.turn(true).map(|m| m.end), fly.turn(false).map(|m| m.end)), (Some(61.), Some(230.)));
         assert!(found["MOVE_JUMP_KICK"].turn(true).is_none());
         assert_eq!((fly.stage(10., anchor).visible, fly.stage(22., anchor).visible), ([false, true], [true, true]));
+    }
+
+    #[test]
+    fn a_two_turn_move_s_files_are_those_of_both_its_turns() {
+        // SKY ATTACK: its charge turn names a model its strike does not; the battle held the strike's files alone and the look of
+        // the charge waited for that model for good.
+        let dir = std::env::temp_dir().join(format!("made-held-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
+        std::fs::write(dir.join("letsgo_effects/made/143.json"), r#"{"format":1,"move":{"rate":60,"end":200,"steps":[]},"files":{}}"#).expect("file");
+        std::fs::write(dir.join("letsgo_effects/made/143_charge.json"), r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":9,"do":"model","handle":1,"file":"wing"}]},"files":{},"models":{"wing":"models/ew143_0_at_wing01.glb"}}"#).expect("file");
+        let found = read(&dir);
+        std::fs::remove_dir_all(&dir).expect("gone");
+        let held: Vec<&str> = found["MOVE_SKY_ATTACK"].turns().flat_map(|m| m.files_drawn().1).collect();
+        assert_eq!(held, ["models/ew143_0_at_wing01.glb"]);
     }
 
     /// A status condition's own made file, named by its sequence, is played under the name the battle asks by; a sequence
