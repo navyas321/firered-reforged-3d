@@ -1,0 +1,7 @@
+{
+  "id": "moves-sheet-places-on-sheet",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond effect that runs on a sheet of cells and turns or shifts its pictures lays them on the whole sheet, as the game does",
+  "gains": "With Brilliant Diamond's files, FLAME WHEEL's flames are no longer striped",
+  "at": "2.3.1"
+}

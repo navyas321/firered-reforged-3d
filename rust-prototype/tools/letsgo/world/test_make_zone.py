@@ -8713,3 +8713,25 @@ def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
     for mine, was in zip(theirs, white):
         assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
     assert 'cave_altering' in table['made']
+
+
+def test_a_cliff_s_sloped_stone_course_wears_the_cliff_picture_where_the_file_lays_it(tmp_path):
+    """Mt. Moon 1F's way out: the low stone course beside the light slopes 30 to 40 degrees (normal y 0.75 to 0.87) and was drawn as flat
+    soil. The file says what a face wears: a slope has its own side coordinates, a level top the set's no-side mark (u -0.2, v 1)."""
+    for side_set, level, cave, want in (((0.5, 0.5), 0.85, True, 'stones'), ((-0.2, 1.0), 0.85, True, 'soil'), ((0.5, 0.125), 1.0, True, 'soil'),
+                                        ((0.5, 0.5), 0.85, False, 'soil')):
+        data = b''
+        for x, z in ((100, 100), (100, 200), (200, 100)):
+            data += struct.pack('<3f3f2f2f', x, 0.0, z, 0.0, level, (1 - level * level) ** 0.5, 0.25, 0.75, *side_set)
+        attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+        values, maps = dict(Tex01_UV=1), [('CliffTex01', 'stones'), ('GroundTex01', 'soil')]
+        source = dict(name='cliff', shader='FieldCliffShader01', maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches={}, values=values, colors={})
+        model = dict(textures=['stones', 'soil'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                     meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='cliff', shader='FieldCliffShader01', switches={}, values=values, colors={}, render={},
+                         maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
+        pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', stones=(9, 9, 9, 255), soil=(90, 40, 9, 255)))
+        j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)}, cave=cave)[0])
+        prim, = j['meshes'][0]['primitives']
+        laid = rows(prim['attributes']['TEXCOORD_0'])[0]
+        assert (laid != (0.25, 0.75)) == (want == 'stones'), (side_set, level, laid)

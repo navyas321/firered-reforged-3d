@@ -876,19 +876,13 @@ def white():
     return Image.new('RGBA', (4, 4), (255, 255, 255, 255))
 
 
-def per_card(scale, sheet):
-    """A further picture's material scale where the first picture is a sheet (`sheet`: the particle's UVModule): Unity's coordinates
-    are the cell's there, so a scale of as many times as the sheet's cells draws it once a card (FLAME WHEEL's fire, BUG-5e1a7c56:
-    read at the card's own coordinates it was combed into as many stripes)."""
-    cells = (sheet.get('tilesX', 1), sheet.get('tilesY', 1)) if sheet.get('enabled') else (1, 1)
-    return tuple(s / n if n > 1 and abs(s) >= n and not s % n else s for s, n in zip(scale, cells))
-
-
-def dissolve_pictures(bundles, material, tree, controller, images, sheet=None):
+def dissolve_pictures(bundles, material, tree, controller, images):
     """(the second picture, the third, each picture's place, each one's wraps) of a dissolving part: `_Texture1` and `_Texture2` as
     they are stored (the program reads the second's three colours and the third's red), each laid as its own words say, with the
     place its controller's slot gives it. All three are read at the sheet's places (a reading). A slot the material leaves empty
-    reads the shader's own default, white (`FxSystem/Particle`: `_Texture0` to `_Texture2`). None where it has no controller."""
+    reads the shader's own default, white (`FxSystem/Particle`: `_Texture0` to `_Texture2`). None where it has no controller.
+    On a sheet of cells each picture keeps the material's own scale: the whole part is laid on the place in the whole sheet
+    (`places_on_sheet`)."""
     envs = dict(tree['m_SavedProperties']['m_TexEnvs'])
     bound = lambda k: (envs.get('_Texture%d' % k) or {}).get('m_Texture', {}).get('m_PathID')
     if controller is None:
@@ -906,7 +900,6 @@ def dissolve_pictures(bundles, material, tree, controller, images, sheet=None):
         scale, offset, wrap = placing(env, held)
         wraps.append([WRAP_WORDS[w] for w in wrap])
         if k:
-            scale = per_card(scale, sheet or {})
             name, image = held.m_Name + '-read', picture_held(held)
             if scale != (1, 1) or offset != (0, 0):
                 image = placed(image, scale, offset, wrap)
@@ -1901,7 +1894,7 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             images.setdefault(picture, image)
         worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
         if picture and images is not None and 'dissolve' in lg_particles.ON and combiner_of(floats) == 'dissolve_tex01_col_multi':
-            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images, sheets.get(t['m_GameObject']['m_PathID']))
+            held_three = dissolve_pictures(bundles, material, tree, controllers.get(t['m_GameObject']['m_PathID']), images)
             if held_three:
                 dissolves[t['m_GameObject']['m_PathID']] = held_three
         if images is not None and combiner_of(floats) == 'lightparam01':
@@ -1973,6 +1966,9 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
         if three and picture and fires(made):
             made['apart'], made['further'], made['places'], made['wraps'] = three
             made['places_by_life'] = True
+            grid = sheets.get(t['m_GameObject']['m_PathID']) or {}
+            if grid.get('enabled') and (grid.get('tilesX', 1), grid.get('tilesY', 1)) != (1, 1):
+                made['places_on_sheet'] = True     # (as a slid part's, `moving_forms`)
         if picture and moving and moving != 'unread' and fires(made):
             made['places'], made['wraps'], made['places_by_life'] = moving['places'], moving['wraps'], True
             if moving.get('on_sheet'):

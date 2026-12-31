@@ -827,7 +827,11 @@ def one_soil_order(j):
             m['extras'] = dict(m['extras'], lg=dict(lg, tex=[t[0], t[1], t[3], t[2], *t[4:]]))
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None):
+LEVEL_TOP = 0.99      # a face this level is a top (the shader's lawn_top)
+NO_SIDE = -0.2        # the side set's u on a face that has no side picture
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None, currents=None, cave=False):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
@@ -1132,7 +1136,14 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 loose = tri[0] in rocks and shader.startswith('FieldRockShader')
-                first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose)[0]      # the ground: the grass under every face
+                # In a cave (where Let's Go's own picture says so; out of doors not looked at) a sloped face of a cliff that the file lays by its side set wears the side picture whatever its slope: the level tops alone
+                # carry the set's no-side mark (BUG-5e1a7c86: Mt. Moon's low stone course drawn as flat soil).
+                # Out of doors (BUG-5e1a7c87) the mark is another (u -0.05 v 0.95) and a cliff's lips lie apart on its picture: a face whose side
+                # corners are not one point is laid by it. A rock's tops carry no mark out of doors, so the file does not say for them.
+                sided = up < LEVEL_TOP and 4 in cols and source['values'].get('Tex01_UV', 0) == 1
+                laid_aside = sided and (shader.startswith(('FieldCliffShader', 'FieldRockShader')) and any(abs(cols[4][v][0] - NO_SIDE) > 0.005 for v in tri)
+                                        if cave else shader.startswith('FieldCliffShader') and len({tuple(round(c, 4) for c in cols[4][v][:2]) for v in tri}) > 1)
+                first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose or laid_aside)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
                 if shape and not shape[1]:
                     first = shape[0]      # (a soft card is its own soil all over: its mask is its corners' alpha, below)
@@ -4156,11 +4167,17 @@ def boulder_blocks(zone):
     if zone.get('kind') == 'cave':      # a cave: FireRed's drawn boulders alone, one beside the wall too (BUG-5e1a7c05)
         walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
         sides = ((1, 0), (-1, 0), (0, 1), (0, -1))
-        left = [(x, z) for x, z, _, _ in zone.get('boulders', ()) if cells[z][x] == '#']
-        found = [(x, z) for x, z in left if any(walked(x + a, z + b) for a, b in sides)]
-        for x, z in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
-            found += [(x + a, z + b) for a, b in sides if (x + a, z + b) in left and (x + a, z + b) not in found]
-        return [({(x, z)}, x, z, 1) for x, z in found]
+        left = [({(x + i, z + k) for i in range(wide) for k in range(deep)}, x, z, wide)
+                for x, z, wide, deep in zone.get('boulders', ()) if cells[z][x] == '#']
+        by_cell = {c: rock for rock in left for c in rock[0]}
+        found = [rock for rock in left if any(walked(x + a, z + b) for x, z in rock[0] for a, b in sides)]
+        for rock in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
+            for a, b in sides:
+                for x, z in sorted(rock[0]):
+                    other = by_cell.get((x + a, z + b))
+                    if other and other not in found:
+                        found.append(other)
+        return found
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
@@ -4284,7 +4301,7 @@ def mounds(zone, kind, pieces, log):
     slate = {tuple(c) for c in zone.get('slate', ())}
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
-    stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
+    stones = {(b[1], b[2]): b for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else {}
     first_rock = len(out)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -4307,17 +4324,20 @@ def mounds(zone, kind, pieces, log):
                     files |= {uri, *used}
                     taken.add((x, z))
                 continue
+            group, side = stones[x, z][0::3] if (x, z) in stones else ({(x, z)}, 1)      # a block of two by two is one rock (BUG-5e1a7c44)
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
+            if side > 1 and not lone.get('boulder'):      # a great peak: the tallest of the place's rocks
+                word = max(lone['parts'], key=lambda part: pieces.tall.get((pieces.part(lone['from'], part) or [None])[0], 0))
             made = pieces.boulder(lone['from'], x + z, *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
             uri, used, wide, _ = made
-            scale = min(1, round(1 / wide, 4)) if wide else 1
+            scale = min(side, round(side / wide, 4)) if wide else side
             floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-            out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
+            out.append(dict(model=uri, at=[x + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z + side / 2], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
-            taken.add((x, z))
+            taken |= group
     lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
     snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
     out += snow
@@ -8007,7 +8027,8 @@ class Maker:
                             currents = current_rates(read_source(romfs, other, work)[1])
                         except (OSError, KeyError):
                             log('world: %s: no other half %s to read a current from' % (name, other['pack']))
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents,
+                                             cave=zones[name].get('kind') == 'cave')
                     data = fourth_wall.add(data, zone)      # a room's side to the south, which Let's Go lacks (BUG-5e1a7c5d)
                     data = sea_carried.add(data, zone)      # a sheet of water ends in sight on a side the free camera turns to (BUG-5e1a7c5e)
                     write(os.path.join(world, 'models', name + '.glb'), data)

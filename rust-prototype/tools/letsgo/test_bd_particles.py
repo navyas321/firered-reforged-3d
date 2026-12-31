@@ -1,6 +1,7 @@
 """A field effect's part takes a colour picture: a flow map (`_n`) holds how the other pictures move, red and green only, and drawn as
 the colour it makes a yellow sheet."""
 import json
+import math
 import os
 
 import pytest
@@ -393,9 +394,12 @@ def test_a_noise_remap_is_said_and_its_field_still_drifts():
 
 
 
-def test_a_dissolve_on_a_sheet_reads_its_further_pictures_once_a_card(monkeypatch):
-    """FLAME WHEEL's `fire_plus` (BUG-5e1a7c56): the first picture is a sheet of 8 cells and the material draws the others 8 times
-    across. Unity's coordinates are the cell's there, so 8 times is once a card; read at the card's own they combed it into stripes."""
+@pytest.mark.parametrize('across,down,quarter', [(8, 1, 0.0), (1, 8, math.pi / 2)])
+def test_a_dissolve_on_a_sheet_lays_no_picture_on_a_card_more_often_than_the_file(monkeypatch, across, down, quarter):
+    """FLAME WHEEL's `fire_plus` and its copy (BUG-5e1a7c56): the first picture is a sheet of 8 cells and the material draws the others
+    8 times across. The game lays the turn and that scale on the place in the whole sheet, the cell already in it, so a card holds
+    each picture once: across the cells as they stand, or down them and turned a quarter. Read at the card's own place they were
+    combed into stripes."""
     from types import SimpleNamespace
     import bdsp_unity
     from PIL import Image
@@ -405,10 +409,9 @@ def test_a_dissolve_on_a_sheet_reads_its_further_pictures_once_a_card(monkeypatc
     numbers = dict(_MultiTextureMode=6, _ColorTextureExpression=1)
     obj = lambda i, tree: SimpleNamespace(path_id=i, tree=tree)
     held = {'GameObject': [obj(2, dict(m_Name='fire_plus'))], 'Transform': [],
-            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw()] * 3, _UvScale0=[xyzw(1, 1), xyzw(8, 1), xyzw(8, 1)],
-                                          _UvScroll1=[xyzw(), xyzw(), xyzw(0, 1.0)]))],
+            'MonoBehaviour': [obj(5, dict(m_GameObject=go, _UvRotation=[xyzw(quarter)] * 3, _UvScale0=[xyzw(1, 1), xyzw(1, 1), xyzw(1, 1)]))],
             'ParticleSystemRenderer': [obj(12, dict(m_GameObject=go, m_RenderMode=0, m_Materials=['worn']))],
-            'ParticleSystem': [obj(22, dict(m_GameObject=go, UVModule=dict(enabled=True, tilesX=8, tilesY=1)))]}
+            'ParticleSystem': [obj(22, dict(m_GameObject=go, UVModule=dict(enabled=True, tilesX=across, tilesY=down)))]}
     worn = obj(30, dict(m_ValidKeywords=['_COMBINER_DISSOLVE_TEX01_COL_MULTI'], m_SavedProperties=dict(m_TexEnvs=envs, m_Floats=numbers, m_Colors=[])))
 
     class Bundles:
@@ -432,7 +435,14 @@ def test_a_dissolve_on_a_sheet_reads_its_further_pictures_once_a_card(monkeypatc
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     images = {}
     part = bd_particles.read(b'prefab', images=images)[0]
-    assert (part['apart'][0], part['further'][0]) == ('cloud-read', 'flow-read'), part
+    assert part['places_on_sheet'] is True
+    for k, name in ((1, 'cloud-read-st8,1,'), (2, 'flow-read-st8,1,')):
+        assert (part['apart'] if k == 1 else part['further'])[0].startswith(name), part
+        turn = part['places'][k].get('turn', [0.0, 0.0])[1]
+        # how much of the sheet one card covers, turned as the player turns it, times the picture's eight across
+        wide = abs(math.cos(turn)) / across + abs(math.sin(turn)) / down
+        assert 8 * wide == pytest.approx(1.0, abs=1e-3), (k, turn)      # (the maker writes four places of the quarter)
+
 def test_a_dissolve_names_its_three_pictures_each_at_its_place(monkeypatch):
     """`dissolve_tex01_col_multi` reads three pictures: the second's colours and the third's red as they are stored, each at its
     controller slot's place."""
