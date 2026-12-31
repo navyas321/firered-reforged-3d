@@ -4645,7 +4645,7 @@ fainted!".into(), id: None },
             }
             let acts = p.act_serial;
             p.chosen(beats);
-            let (mut waited, mut asked_at) = (0., None);
+            let (mut waited, mut asked_at) = (0_f32, None);
             for _ in 0..600 {
                 p.step(1. / 60., false, false);
                 if let Some(l) = &p.look {

@@ -502,6 +502,12 @@ pub struct Emitter {
     pub arc_from: f32,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
+    /// Let's Go: a particle's part of them: `chance`, `next` (each born takes the next); none: by its place in its burst.
+    pub parts_pick: String,
+    /// Let's Go: `chance`: each burst's parts are turned by a chance of their own.
+    pub parts_start: String,
+    /// Let's Go: each particle thrown up to this many radians either way along the circle.
+    pub parts_scatter: f32,
     /// Let's Go: a line's own length and centre (-1: from the node on, 0: about it, 1: up to it); none: the radius says the line.
     pub line: Option<[f32; 2]>,
     /// Let's Go: the line in this many equal parts, each particle born taking the next one up (0: each by chance).
@@ -1532,6 +1538,25 @@ fn point_of(points: &[[f32; 6]], r: f32) -> ([f32; 3], [f32; 3]) {
 
 /// Which one born of its loop a particle is, from 0 up, by the number `births` gave it (`count` to a wave; a later burst's and
 /// one born by rate or by the way gone count from their own first).
+/// Where on a circle in equal parts the particle `index` stands, as a share of the circle. `turner` gives whose chances it takes.
+fn part_turn(e: &Emitter, handle: u32, turner: impl Fn(u32) -> u32, index: u32) -> f32 {
+    let count = (e.count.round() as u32).max(1);
+    let by_chance = |d: u32, of: u32| roll(handle, turner(d), of, d);
+    let part = match e.parts_pick.as_str() {
+        "chance" => ((by_chance(45, index) * e.parts as f32) as u32).min(e.parts - 1),
+        "next" => born_number(index, count) % e.parts,
+        _ => index % e.parts,
+    };
+    let mut share = part as f32 / e.parts as f32;
+    let start = e.parts_start == "chance";
+    if start {
+        // (one for the whole burst)
+        share += by_chance(46, index - born_number(index, count) % count);
+    }
+    share += (by_chance(47, index) - 0.5) * 2. * e.parts_scatter / std::f32::consts::TAU;
+    if start || e.parts_scatter != 0. { share.rem_euclid(1.) } else { share }
+}
+
 fn born_number(index: u32, count: u32) -> u32 {
     let n = index % 100_000;
     match n {
@@ -3404,7 +3429,7 @@ impl Made {
             let r = |d: u32| match ball {
                 Some(k) if d == 1 => (k as f32 + 0.5) / e.sphere_parts as f32,
                 Some(k) if d == 2 => (k as f32 * 0.618_034).fract(),
-                _ if d == 2 && e.parts > 0 => (index % e.parts) as f32 / e.parts as f32,
+                _ if d == 2 && e.parts > 0 => part_turn(e, s.handle, turner, index),
                 _ if d == 3 && e.line_parts > 0 && e.line.is_some() => (born_number(index, (e.count.round() as u32).max(1)) % e.line_parts) as f32 / (e.line_parts.max(2) - 1) as f32,
                 _ => roll(s.handle, turner(d), index, d),
             };
@@ -4606,6 +4631,45 @@ mod tests {
         }
         let [low, high] = born_between(""); // none said: the radius, as before
         assert!(high - low > 6., "{low} {high}");
+    }
+
+    /// SUPERPOWER's bolts (BUG-5e1a7bf6): a circle whose parts are taken by chance bears its count alone, each at one of the parts;
+    /// each burst may be turned by a chance of its own, and each particle thrown a little either way along the circle.
+    #[test]
+    fn a_circles_parts_by_chance_bear_the_count_at_spots_by_chance() {
+        let at = |more: &str| -> Vec<f32> {
+            let m = lone(&format!(r#"{{"count":3,"every":8,"duration":30,"life":16,"size":[1,1,1],"shape":"circle","radius":[100,100,100],"parts":3,"parts_pick":"chance"{more}}}"#));
+            let centre = anchor(0, 2).pos;
+            m.sprites(9., anchor).iter().map(|s| (s.pos[0] - centre[0]).atan2(s.pos[2] - centre[2]).to_degrees().rem_euclid(360.)).collect()
+        };
+        // the way from `a` to the nearest whole third of the circle past `from`, degrees
+        let off = |a: f32, from: f32| { let d = (a - from).rem_euclid(120.); d.min(120. - d) };
+        let still = at("");
+        assert_eq!(still.len(), 6, "two bursts of three, not of nine: {still:?}");
+        assert!(still.iter().all(|a| off(*a, still[0]) < 0.1), "each on one of three spots: {still:?}");
+        let turned = at(r#","parts_start":"chance""#);
+        assert!(turned[..3].iter().all(|a| off(*a, turned[0]) < 0.1) && turned[3..].iter().all(|a| off(*a, turned[3]) < 0.1), "one burst turns as one: {turned:?}");
+        assert!(off(turned[0], turned[3]) > 0.5, "and each burst by its own chance: {turned:?}");
+        let thrown = at(r#","parts_scatter":0.7854"#);
+        assert!(thrown.iter().all(|a| off(*a, still[0]) <= 45.1), "within 45 degrees of a part: {thrown:?}");
+        assert!(thrown.iter().any(|a| off(*a, still[0]) > 1.), "not all on one: {thrown:?}");
+    }
+
+    /// Parts taken in turn: each born takes the next, across the bursts.
+    #[test]
+    fn a_circles_parts_in_turn_are_taken_by_each_born_after_the_last() {
+        let turns = |fields: &str| -> Vec<f32> {
+            let m = lone(&format!(r#"{{"every":8,"duration":30,"life":40,"size":[1,1,1],"shape":"circle","radius":[100,100,100],"parts":3{fields}}}"#));
+            let centre = anchor(0, 2).pos;
+            m.sprites(17., anchor).iter().map(|s| (s.pos[0] - centre[0]).atan2(s.pos[2] - centre[2]).to_degrees().rem_euclid(360.)).collect()
+        };
+        let next = turns(r#","count":1,"parts_pick":"next""#);
+        let step = |a: f32, b: f32| (b - a).rem_euclid(360.);
+        assert_eq!(next.len(), 3, "{next:?}");
+        assert!((step(next[0], next[1]) - 120.).abs() < 0.1 && (step(next[1], next[2]) - 120.).abs() < 0.1, "{next:?}");
+        let all = turns(r#","count":9"#);
+        assert_eq!(all.len(), 27);
+        assert!(all.iter().enumerate().all(|(i, a)| (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.).min(360. - (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.)) < 0.1), "today's: three at each: {all:?}");
     }
 
     /// The stat rise's rings stand in equal parts, each born one the next one up.

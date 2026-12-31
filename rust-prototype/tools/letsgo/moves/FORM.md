@@ -165,6 +165,9 @@ not give, or the reader does not know in that game, is left out.
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
 | `parts` | the circle in this many equal parts, a particle to each in turn (Let's Go: its circle in equal parts; Brilliant Diamond: arc mode 3, BurstSpread) |
+| `parts_pick` | Let's Go: how a particle's part is picked: `chance`, or `next` (each born takes the next); a burst then bears its count alone; none: all parts at once |
+| `parts_start` | Let's Go: `chance`: each burst's parts are turned by a chance of their own |
+| `parts_scatter` | Let's Go: each particle thrown up to this many radians either way along the circle |
 | `outward` | Let's Go: units a frame out from the emitter's upright axis, before its tilt, worn by the drag (a reading) |
 | `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
 | `fall_whole` | the emitter's own program works the fall out: over the frames as a whole (g t^2/2; with drag its integral), not frame by frame |
