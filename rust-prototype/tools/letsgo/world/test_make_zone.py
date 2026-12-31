@@ -8720,7 +8720,13 @@ def test_a_heap_beside_a_course_keeps_to_the_ground_that_is_drawn():
     """BUG-5e1a7c4b, Icefall 1F (10,1): the made faces call the whole cell level, the drawn course's slope takes half of it: the small heap
     stood out over the slope. The footprint is taken from the triangles of the ground as drawn."""
     zone = dict(zone='z', kind='cave', cells=['...'] * 3, floor=['ccc'] * 3, floor_kinds={'c': 'cave'}, heights=[[0] * 3 for _ in range(3)])
-    drawn = [[(x0, 0.0, 1.0), (x0, 0.0, 2.0), (x1, 0.0, 2.0)] for x0, x1 in ((1.0, 1.5),)] + [[(1.0, 0.0, 1.0), (1.5, 0.0, 2.0), (1.5, 0.0, 1.0)]]
+    class Ground:      # a piece's parts as the maker reads them: arrays, about the piece's own corner
+        def triangles(self, uri):
+            return [np.array([[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.5, 0.0, 1.0)], [(0.0, 0.0, 0.0), (0.5, 0.0, 1.0), (0.5, 0.0, 0.0)]])]
+
+    rows = [dict(model='pieces/course.glb', at=[1.0, 0.0, 1.0], turn=0, dress='floor'), dict(model='pieces/other.glb', at=[9.0, 0.0, 9.0])]
+    drawn = make_zone.drawn_ground(rows, Ground())
+    assert len(drawn) == 2
     out, = make_zone.ground_marks(zone, [[1, 1, 'snow_lumps']], {'r': 1.0}, _Marks(), drawn=drawn)[0]
     boxes = [b for _, b in make_zone.made_gates.parts('snow_lumps', 1)]
     (x, _, _), (sx, _, _) = out['at'], out['scale']

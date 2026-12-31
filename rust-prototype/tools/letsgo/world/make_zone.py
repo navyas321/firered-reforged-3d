@@ -4533,6 +4533,11 @@ def largest_face(faces, x, z):
     return box, (round(float(a), 3), round(float(b), 3)), float(a * (box[0] + box[2]) / 2 + b * (box[1] + box[3]) / 2 + c + max(0.0, lift))
 
 
+def drawn_ground(rows, pieces):
+    """The triangles of the ground as the dress rows of `rows` draw it, each stood where its row stands it."""
+    return [t for r in rows if r.get('dress') and 'shown_when' not in r for part in pieces.triangles(r['model']) for t in unseen.stood(part, r)]
+
+
 def ground_marks(zone, marks, tops, pieces, drawn=None):
     """(pieces, files) of the marks `marks`, each on the top of what its cell is drawn with (a rock's top or the floor): made by rule, walked
     over, in FireRed's own colours (R15). A mat a furnished rug already covers a cell of is that rug."""
@@ -8166,8 +8171,7 @@ class Maker:
                         stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed)
                         return sand_lit(world, laid, stood), theirs | their_walls | their_lamps
                     def marked(rows):      # the layer's marks, laid on the ground as these rows draw it
-                        ground = [t for r in rows if r.get('dress') and 'shown_when' not in r for t in pieces.triangles(r['model'])]
-                        return ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces, drawn=ground)
+                        return ground_marks(zone, marks_of(world, name), made_ground.tops_of(dress), pieces, drawn=drawn_ground(rows, pieces))
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         of_form = [r for r in of_form if 'shown_when' not in r]      # (the open state's pieces are in the place's `shown`)
