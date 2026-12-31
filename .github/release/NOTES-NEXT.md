@@ -42,3 +42,6 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - In the Rocket Warehouse the floor arrows the switch turns show one arrow each, turned the right way.
 - Battles on MT. EMBER's and NAVEL ROCK's summits are fought on rock under the sky, not on grass among trees.
 - By the S.S. ANNE the truck rolls as RED pushes it, starting slowly and coming to rest with a little dust, and the statue under it is there from the start.
+- Outdoor rock beside some boulders keeps its height, with no sunk path beside it.
+- In Icefall Cave the snow lies level and its small heaps stand on it, without the green-blue plates.
+- In several caves, low walls behind people stand a whole step high with level tops.
