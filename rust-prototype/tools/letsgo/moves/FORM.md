@@ -108,7 +108,7 @@ A reader passes over keys and kinds it does not know.
 | `shadow_visible` | who, visible | whether that Pokemon casts its shadow |
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
 | `weather` | weather | Brilliant Diamond's weather sequences: the weather that stands from the step (1 sun, 2 rain, 3 hail, 4 sand; 0: none) |
-| `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step until the next, its strength gliding over its frames; `reset`: back to the game's own. The strength is luminance times 0.0057 of added light, the threshold in light, each wider octave 1.3 times the one before (a reading from SOLAR BEAM's strike and HYDRO PUMP's halo). Let's Go's 0x8c (words: reset, luminance, threshold) |
+| `glare` | luminance, threshold, reset | the screen's glow: that strength and threshold from the step until the next, its strength gliding over its frames; `reset`: back to the game's own. The strength is luminance times 0.00126 of added light, raised by 1 / (1 - threshold / 1.5) up to threshold 0.8; the threshold in light; each wider octave 3 times the next narrower one, with Bevy's cut at 0.40 (readings from SOLAR BEAM's strike and HYDRO PUMP's ball). Let's Go's 0x8c (words: reset, luminance, threshold) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue; heard | the game's sound at this frame: a time mark only, the sound itself is not taken. `heard` (Let's Go's 0x78, a reading): whom it is heard from, 0 the user, 1 the target; the game pans the wave to that side |
 

@@ -1614,10 +1614,15 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
 }
 
-/// The added light a glare's luminance gives the bloom, and how much more each wider octave of it weighs than the one before.
-/// A reading from SOLAR BEAM's strike and HYDRO PUMP's halo in Let's Go: the game's own glow program is not in its files.
-const GLOW_PER_LUMINANCE: f32 = 0.0057;
-const GLOW_OCTAVE: f32 = 1.3;
+/// The added light a glare's luminance gives the bloom, how much more each wider octave of it weighs than the one before, the part
+/// of the octaves past which Bevy cuts them, and by how much light over a threshold is raised: what passes glows whole, as a white
+/// thing on a lit field (1.5) would, and nothing is read past a threshold of 0.8. Readings from SOLAR BEAM's strike and HYDRO PUMP's
+/// ball in Let's Go: the game's own glow program is not in its files.
+const GLOW_PER_LUMINANCE: f32 = 0.00126;
+const GLOW_OCTAVE: f32 = 3.0;
+const GLOW_CUT: f32 = 0.40;
+const GLOW_WHITE: f32 = 1.5;
+const GLOW_THRESHOLD_SEEN: f32 = 0.8;
 
 /// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
 /// settings there is none to change.
@@ -1640,10 +1645,11 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
 fn glow_set(was: &Bloom, share: f32, luminance: f32, threshold: f32) -> Bloom {
     let mut bloom = was.clone();
     // (the share glides the strength alone: a threshold glided from nought lit the whole arena as the glide began)
-    bloom.intensity = share * luminance * GLOW_PER_LUMINANCE;
+    bloom.intensity = share * luminance * GLOW_PER_LUMINANCE / (1. - threshold.min(GLOW_THRESHOLD_SEEN) / GLOW_WHITE);
     bloom.prefilter.threshold = threshold;
     bloom.prefilter.threshold_softness = 0.;
     bloom.low_frequency_boost = GLOW_OCTAVE - bloom.intensity;
+    bloom.high_pass_frequency = GLOW_CUT;
     bloom.composite_mode = BloomCompositeMode::Additive;
     bloom
 }
