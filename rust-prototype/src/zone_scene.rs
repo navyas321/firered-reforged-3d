@@ -1310,7 +1310,11 @@ mod tests {
     #[test]
     fn a_room_come_into_has_its_table_and_a_route_has_none() {
         for indoor in [true, false] {
-            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |map, _| map.indoor = indoor);
+            // Pallet's sea taken out: indoors with FireRed's ocean water a map lies on the sea, under the open sky (`Map::on_the_sea`)
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |map, _| {
+                map.indoor = indoor;
+                map.behaviors.iter_mut().filter(|b| **b == 0x15).for_each(|b| *b = 0);
+            });
             app.init_resource::<super::ZoneSolid>().init_resource::<crate::letsgo_material::NearTable>().add_systems(Update, super::zone_solid);
             app.update();
             let near = app.world().resource::<crate::letsgo_material::NearTable>();
