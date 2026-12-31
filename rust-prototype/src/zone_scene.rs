@@ -937,6 +937,8 @@ fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end
 pub(super) struct ZonesAhead {
     of: Option<(String, String)>,
     held: Vec<Handle<Scene>>,
+    /// The models of the people behind the door he walks up to: the darkness waited for them.
+    people: Vec<Handle<Scene>>,
     /// The reads of the next view's zones, for the crossing's `spawn`.
     pub(super) reads: Reads,
     /// The next view's pieces that can be made before they are seen, nearest first.
@@ -1041,6 +1043,18 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
         .collect()
 }
 
+/// The model keys of the people of `id`, each once.
+fn people_keys(world: &firered_native_prototype::World, id: &str) -> Vec<&'static str> {
+    let table = firered_native_prototype::people_models::table();
+    let mut out: Vec<&'static str> = Vec::new();
+    for n in world.map(id).npcs.iter().filter(|n| table.is_person(&n.graphics)) {
+        if let Some(key) = super::models::npc_key(&n.graphics).filter(|k| !out.contains(k)) {
+            out.push(key);
+        }
+    }
+    out
+}
+
 /// How near a door is (cells, the longer way) before the map behind it is asked for.
 const DOOR_AHEAD: i32 = 4;
 
@@ -1054,7 +1068,11 @@ fn door_ahead(world: &firered_native_prototype::World, map: &firered_native_prot
 
 /// Asks for the models and pieces of the zones a walk through a door near by, or over the nearest border, would bring into view.
 pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, server: Res<AssetServer>, mut ahead: ResMut<ZonesAhead>,
-    mut at: Local<Option<(String, i32, i32, u8)>>) {
+    catalog: Option<Res<super::models::Catalog>>, mut at: Local<Option<(String, i32, i32, u8)>>) {
+    // (the place has changed and is not drawn yet: what was asked for it stands until the rebuild has taken it)
+    if s.dirty {
+        return;
+    }
     let Some((folder, name)) = zones.as_ref().and_then(|z| z.0.as_ref()) else { return };
     // What the task has read is taken up first, also while he stands: only the asking of the files is left for the frame.
     if let Some(read) = ahead.reading.as_mut().and_then(|task| bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(task))) {
@@ -1086,8 +1104,12 @@ pub(super) fn ask_zones_ahead(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>
     }
     ahead.of = of;
     let Some((here, via)) = ahead.of.clone() else {
-        (ahead.reading, ahead.held, ahead.waiting, ahead.reads) = Default::default();
+        (ahead.reading, ahead.held, ahead.waiting, ahead.reads, ahead.people) = Default::default();
         return;
+    };
+    ahead.people = match &catalog {
+        Some(catalog) if through => people_keys(&s.world, &via).into_iter().filter(|k| catalog.has(k)).map(|k| catalog.scene(k)).collect(),
+        _ => Vec::new(),
     };
     // Only what the game itself knows is gathered here; every file of the next view is read and parsed on the task.
     let laid = s.world.laid.as_deref();
