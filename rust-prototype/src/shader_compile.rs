@@ -173,6 +173,8 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     let all = [&forward[..], &["VERTEX_UVS_A", "VERTEX_UVS_B", "VERTEX_COLORS"]].concat();
     cases.push(("made_program.wgsl".to_string(), &program, "made_program.wgsl".to_string(), defs(&all)));
     cases.push(("made_program.wgsl (bare mesh)".to_string(), &program, "made_program.wgsl".to_string(), defs(&forward_no_uv)));
+    let solid = [&all[..], crate::made_material::program_defs("solid")].concat();
+    cases.push(("made_program.wgsl (solid)".to_string(), &program, "made_program.wgsl".to_string(), defs(&solid)));
     // A program that reads a third set of places has its own vertex stage, and a fragment stage that takes what that gives.
     let third = crate::made_material::third_source();
     let third_defs = [&all[..], &["THIRD_SET"]].concat();

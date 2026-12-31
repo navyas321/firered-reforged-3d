@@ -5031,6 +5031,16 @@ fn map_light(closed: bool) -> (Option<Color>, Color) {
         (Some(Color::srgb_u8(170, 214, 235)), Color::srgb(1., 0.97, 0.9))
     }
 }
+/// The scene camera's fog: the haze outdoors; indoors one that begins past anything drawn and so shows nothing. It stays all the
+/// same: a mesh's pipeline is keyed by whether its camera has a fog, and a camera that lost it had every one built anew behind the
+/// first door (BUG-5e1a7c74). None with the effects off, indoors and out.
+fn camera_fog(effects: bool, haze: Option<Color>) -> Option<DistanceFog> {
+    effects.then(|| {
+        let (color, start, end) = haze.map_or((Color::NONE, 1e8, 2e8), |color| (color, 28., 120.));
+        DistanceFog { color, falloff: FogFalloff::Linear { start, end }, ..default() }
+    })
+}
+
 /// Bloom, tonemapping, anti-aliasing and distance haze on the scene camera (Settings K).
 pub(super) fn effects(
     mut c: Commands,
@@ -5059,10 +5069,8 @@ pub(super) fn effects(
             bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
             bevy::anti_alias::fxaa::Fxaa::default(),
         ));
-        if let Some(color) = haze {
-            e.insert(DistanceFog { color, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() });
-        } else {
-            e.remove::<DistanceFog>();
+        if let Some(fog) = camera_fog(true, haze) {
+            e.insert(fog);
         }
     } else {
         e.remove::<(bevy::post_process::bloom::Bloom, bevy::anti_alias::fxaa::Fxaa, DistanceFog)>();
@@ -8586,6 +8594,21 @@ fn sun_casts(off: Option<std::ffi::OsString>) -> bool {
     off.is_none()
 }
 
+#[cfg(test)]
+mod gate_dark_tests {
+    use super::*;
+
+    /// BUG-5e1a7c74 (a gate house black 3.6 s at its first door): Bevy builds every mesh pipeline anew for a camera that lost its
+    /// fog, so indoors the camera keeps one, and it shows nothing.
+    #[test]
+    fn indoors_the_camera_keeps_a_fog_that_shows_nothing() {
+        let out = camera_fog(true, Some(Color::WHITE)).expect("the haze");
+        assert!(matches!(out.falloff, FogFalloff::Linear { start, end } if start == 28. && end == 120.));
+        let room = camera_fog(true, None).expect("a fog indoors too");
+        assert!(matches!(room.falloff, FogFalloff::Linear { start, end } if start > 1e6 && end > start), "nothing is that far");
+        assert!(camera_fog(false, None).is_none() && camera_fog(false, Some(Color::WHITE)).is_none(), "effects off: none anywhere");
+    }
+}
 #[cfg(test)]
 mod sun_tests {
     #[test]

@@ -9,6 +9,7 @@ import json
 import multiprocessing
 import math
 import os
+import pathlib
 import re
 import shutil
 import time
@@ -482,7 +483,7 @@ def table_picture(waza, source, name, out_dir):
             found = list(bntx.textures(f.read()))
         picture = next((t for t in found if t['name'] == name), found[0])
         os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
-        bntx.to_image(picture).convert('RGBA').save(os.path.join(out_dir, out))
+        bntx.written(picture).convert('RGBA').save(os.path.join(out_dir, out))
     except (OSError, ValueError, AssertionError, IndexError, struct.error):
         return None
     return out.replace(os.sep, '/')
@@ -722,11 +723,16 @@ def lay(files, infos, out_dir):
                 sampled(e['picture'], infos.get(name, {}), out_dir)
                 sampled(e['picture']['second'], infos.get(name, {}), out_dir)
                 e['picture']['second']['linear'] = True
-                if 1 in slots or 1 in rgb:      # its program takes the shifted picture times itself (DARK PULSE's haze)
-                    _squared(e['picture']['second'], out_dir, colour_only=1 not in slots)
-                if 'third' in e['picture']:
-                    sampled(e['picture']['third'], infos.get(name, {}), out_dir)
-                    _shaped(e['picture']['third'], words or {}, 2, infos.get(name, {}), out_dir)
+                third = e['picture'].get('third')
+                if third:
+                    sampled(third, infos.get(name, {}), out_dir)
+                    _shaped(third, words or {}, 2, infos.get(name, {}), out_dir)
+                # What its program takes times itself, slot by slot: the shifted picture (DARK PULSE's haze) is slot 1, the
+                # card's picture by now (`shifted`), and its map, slot 0, is the card's second.
+                for k, worn in ((1, e['picture']), (0, e['picture']['second']), (2, third)):
+                    whole = k in slots or squared and k == 0
+                    if worn and (whole or k in rgb):
+                        _squared(worn, out_dir, colour_only=not whole)
                 continue
             if 'bend' in e:
                 # A map and a mask: nothing of theirs is shaped or painted.
@@ -1200,6 +1206,8 @@ def _apart_one(name, e, told, infos, out_dir):
         wraps.append(['repeat' if whole and n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])])
     r = copy.deepcopy(e)
     r.pop('said'), r.pop('pictures', None)
+    # What its program squares (`lay` takes these from a record; this one is `before` it).
+    squared, slots_squared, rgb = r.pop('squared', False), r.pop('squared_slots', ()), r.pop('colour_squared', ())
     picture = r['picture']
     for key in ('mask', 'shapes', 'tiles'):
         picture.pop(key, None)
@@ -1219,12 +1227,14 @@ def _apart_one(name, e, told, infos, out_dir):
                 picture[key][join] = ('add', 'subtract')[blend - 1]
     if 'places' in r:
         r['places'] = places = counted(places, worn)
-    draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir)
+    draw_picture(name, r, {k: v for k, v in words.items() if 'BlendType' not in k}, {}, infos, out_dir, squared, slots_squared, rgb)
     for k, key, _slot in further:
         one = picture[key]
         if key == 'third':      # (`draw_picture` samples the first two)
             sampled(one, infos, out_dir)
         _shaped(one, words, k, infos, out_dir)
+        if k in slots_squared or k in rgb:
+            _squared(one, out_dir, colour_only=k not in slots_squared)
         if one.get('colour_join') == 'add' and r.get('combine') == 'add':
             one['colour_join'] = 'sum'      # no clip (`bake`)
     return r
@@ -2315,8 +2325,14 @@ def far_cameras(move):
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
-# is 2.18 of the foe's heights long (POLIWAG, measured at equal age, D-2145). `tall`: the length in metres the file's own scale draws it.
-FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.18, 'tall': 1.66}}
+# covers 0.70 of the picture's height on POLIWAG. It is tipped and seen shortened, so it is told more than it shows: told 2.18 of the
+# foe's height it showed 1.8 (0.60), and 2.6 shows 2.2 (BUG-5e1a7c64). `tall`: the length in metres the file's own scale draws it.
+FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.6, 'tall': 1.66}}
+
+
+# A line's particle file whose bursts are left as they were: GUILLOTINE's smoke rings, five to a burst on a line of two parts, which
+# one at each part would thin (D-2342, not settled).
+LINES_AS_THEY_WERE = ('ew012_smoke.ptcl',)
 
 
 def fitted(move):
@@ -2351,7 +2367,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                 rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                 with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                     data = f.read()
-                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
+                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True, every=step['file'] not in LINES_AS_THEY_WERE)
                 reading = lg_particle.read(data)
                 infos[step['file']] = dict(reading['pictures'])
                 steps[step['file']] = tables(data, reading)
@@ -2371,6 +2387,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                                  lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir),
                                  lambda source, material: program_of(waza, source, material, out_dir))
         made['states'] = states_of(made['models'], manifest.get('models', {}))
+        points.turns(made['move'], {name: path.read_bytes() for name, rel in made['models'].items() if (path := pathlib.Path(out_dir, rel)).is_file()}, made['states'])
         before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
         lay(made['files'], infos, out_dir)
         square_ends(made['files'], out_dir)
