@@ -209,6 +209,7 @@ fn a_place_with_one_water_height_keeps_its_flat_sea_and_bed() {
     let mut made = app.world_mut().resource_mut::<MadeWater>();
     made.corner.insert("z".into(), corners);
     made.low.insert("z".into(), (0..4).map(|x| ((x, 0), -0.5)).collect());
+    flat_at(&mut app, "z", -0.5);
     app.update();
     for (mesh, entity) in [(&sheet, sheet_at), (&bed, bed_at)] {
         let moved = app.world().get::<Transform>(entity).unwrap().translation.y;
