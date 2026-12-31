@@ -11,7 +11,7 @@
 //! ship of Vermilion's harbour when the player's models hold it (the best boat Setup ships, ss_anne_screen::LETS_GO_SHIP), half its
 //! size (the picture is 64 pixels, four tiles), else a small ship built of solid shapes in FireRed's colours (the ferry's white hull,
 //! red band and blue deck house).
-use super::{field_screen::Field, models, presentation::Art, SceneCamera};
+use super::{field_screen::Field, models, presentation::Art, SceneCamera, Simulation};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use firered_native_prototype::seagallop as sea;
@@ -81,7 +81,6 @@ pub(super) fn update(
         return;
     }
     if draw.parts.is_none() {
-        let hidden = || (FerryPart, NotShadowCaster, NotShadowReceiver, Visibility::Hidden);
         let cube = meshes.add(Cuboid::new(1., 1., 1.));
         // The sea: the harbours' own made water (the sheet and its bed, as past a map's edge), its look given once the donor's files
         // are read (outer_water_look); the plain water colour until then.
