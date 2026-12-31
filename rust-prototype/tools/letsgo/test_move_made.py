@@ -4,6 +4,7 @@ import copy
 import json
 import math
 import os
+import re
 import struct
 
 import game_data
@@ -2802,3 +2803,29 @@ def test_a_looping_sheet_runs_its_table_by_the_files_frames_a_cell():
     manifest = {'made/made.ptcl': {'emitters': [{'name': 'a', 'slots': [dict(slot, anim=['loop', 4, 1])]}]}}
     a = made.merge(move, records, manifest)['files']['made.ptcl'][0]
     assert (a['picture']['play'], a['picture']['every'], a['picture']['first_random']) == ('loop', 4, [0.0, 1.0])
+
+
+def test_a_looping_and_a_clamped_sheet_are_made_not_held():
+    """The player has played both since #2165; the gate's list did not say so, and 51 moves (HYPER BEAM, HYDRO PUMP,
+    THUNDERBOLT, FLAMETHROWER, PSYCHIC ...) were held whole."""
+    for play in ('loop', 'clamp'):
+        files = {'f': [{'name': 'a', 'picture': {'file': 'pictures/p.png', 'across': 4, 'down': 1, 'frames': 4, 'play': play, 'every': 4}}]}
+        move = {'unread': [], 'steps': [{'at': 0, 'to': 9, 'do': 'particle', 'handle': 0, 'file': 'f'}]}
+        assert made.lacks(move, files, {}) == [], play
+
+
+def test_every_word_the_player_takes_is_on_the_drawn_list():
+    """The words src/made_move.rs and made_play.rs compare `draw`, `combine` and a sheet's `play` with: each is on `made.DRAWN`, or
+    the gate holds a move the game would play."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src')
+    words = set()
+    for name in ('made_move.rs', 'made_play.rs'):
+        with open(os.path.join(src, name), encoding='utf-8') as f:
+            text = f.read().split('#[cfg(test)]')[0]
+        words |= set(re.findall(r'\.(?:draw|play|combine)\s*(?:==|!=)\s*"(\w+)"', text))
+        for arms in re.findall(r'matches!\(\w+\.(?:draw|play|combine)\.as_str\(\),([^)]*)\)', text):
+            words |= set(re.findall(r'"(\w+)"', arms))
+        for block in re.findall(r'match \w+\.(?:play|combine)\.as_str\(\) \{(.*?)\n\s*\};?\n', text, re.S):
+            words |= set(re.findall(r'"(\w+)"(?= *(?:\||=>| if ))', block))
+    assert {'loop', 'clamp', 'held', 'random', 'stretched', 'along', 'mix', 'add'} <= words, words      # the walk finds them
+    assert not words - made.DRAWN, sorted(words - made.DRAWN)
