@@ -51,11 +51,15 @@ fn take<T: Copy>(at: &mut [Option<T>; 16], by_name: &mut [bool; 16], name: &str,
     taken
 }
 
-/// Let's Go's moves leave a Pokemon's number 2 at its mouth, as the real game's pictures show (FLAMETHROWER leaves the
-/// mouth, not the model's shoot point, which hangs over PIKACHU's head); Brilliant Diamond's leave it at its shoot point.
-fn mouth_for_2<T: Copy>(at: &mut [Option<T>; 16], lets_go: bool) {
-    if lets_go && at[8].is_some() {
-        at[2] = at[8];
+/// Let's Go's number 2 is the model's shoot point, the point its moves' own files place their effects from: SNORLAX's HYPER BEAM
+/// gathers before his chest with his mouth shut, CHARMANDER's EMBER begins at its paws, and SHADOW BALL, which names a place up and
+/// ahead of the point, comes to the mouth (BUG-5e1a7bb2). Only where that point hangs over the mouth is it the mouth (PIKACHU's,
+/// over its head; a reading). Brilliant Diamond's moves take the shoot point.
+fn point_two(at: &mut [Option<Vec3>; 16], ways: &mut [Option<Vec3>; 16], lets_go: bool) {
+    if let (true, Some(mouth)) = (lets_go, at[8]) {
+        if at[2].is_none_or(|shoot| shoot.y > mouth.y) {
+            (at[2], ways[2]) = (at[8], ways[8]);
+        }
     }
 }
 
@@ -1168,8 +1172,7 @@ pub(super) fn draw(
                 }
             }
         }
-        mouth_for_2(&mut at, m.lets_go());
-        mouth_for_2(&mut ways[who], m.lets_go());
+        point_two(&mut at, &mut ways[who], m.lets_go());
         over_head_for_4(&mut at, m.lets_go(), over[0]);
         over_head_for_4(&mut ways[who], m.lets_go(), over[1]);
         who += 1;
@@ -3566,22 +3569,27 @@ mod tests {
     }
 
     #[test]
-    fn lets_go_moves_take_the_mouth_for_number_2_and_brilliant_diamonds_the_shoot_point() {
-        let bones = ["EffMouth01", "EffShoot01_01"];
-        let taken = |lets_go| {
-            let (mut at, mut by_name) = ([None; 16], [false; 16]);
-            for name in bones {
-                take(&mut at, &mut by_name, name, name);
+    fn lets_go_number_2_is_the_shoot_point_and_the_mouth_only_where_that_point_hangs_over_it() {
+        // (height up and way ahead, metres) of `EffShoot01_01` and `EffMouth01`; SNORLAX's and CHARMANDER's from their models
+        let taken = |shoot: f32, mouth: f32, lets_go| {
+            let (mut at, mut ways, mut by_name) = ([None; 16], [None; 16], [false; 16]);
+            for (name, place) in [("EffShoot01_01", Vec3::new(0., shoot, 0.9)), ("EffMouth01", Vec3::new(0., mouth, 0.5))] {
+                for n in take(&mut at, &mut by_name, name, place) {
+                    ways[n] = Some(Vec3::splat(place.y));
+                }
             }
-            mouth_for_2(&mut at, lets_go);
-            at[2]
+            point_two(&mut at, &mut ways, lets_go);
+            (at[2].map(|p| p.y), ways[2].map(|w| w.y))
         };
-        assert_eq!((taken(true), taken(false)), (Some("EffMouth01"), Some("EffShoot01_01")));
+        assert_eq!(taken(1.36, 1.64, true), (Some(1.36), Some(1.36)), "SNORLAX gathers HYPER BEAM before his chest, mouth shut");
+        assert_eq!(taken(0.29, 0.43, true), (Some(0.29), Some(0.29)), "CHARMANDER's EMBER begins at its paws");
+        assert_eq!(taken(0.8, 0.4, true), (Some(0.4), Some(0.4)), "PIKACHU's shoot point hangs over its head: the mouth");
+        assert_eq!(taken(1.36, 1.64, false), (Some(1.36), Some(1.36)), "Brilliant Diamond's moves");
         // A model that names no mouth keeps what number 2 took.
-        let (mut at, mut by_name) = ([None; 16], [false; 16]);
-        take(&mut at, &mut by_name, "EffShoot01_01", "EffShoot01_01");
-        mouth_for_2(&mut at, true);
-        assert_eq!(at[2], Some("EffShoot01_01"));
+        let (mut at, mut ways, mut by_name) = ([None; 16], [None; 16], [false; 16]);
+        take(&mut at, &mut by_name, "EffShoot01_01", Vec3::Y);
+        point_two(&mut at, &mut ways, true);
+        assert_eq!(at[2], Some(Vec3::Y));
     }
 
     /// BUG-5e1a7c27: DIG's earth, laid at the user's point 16, hung in the air at half its height.
