@@ -2066,6 +2066,10 @@ impl Made {
             let high = match to {
                 Some(_) if kept_shot => now.lift[1],
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
+                // (told from a foe the move set off its ground, the view goes up with it: WATERFALL's, BUG-5e1a7c38)
+                Some(t) if s.what == "camera_to" && t.who == 1 && !t.own && self.steps.iter().any(|s| s.what == "float" && s.who == 1) => {
+                    self.stage(s.at, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).offset[1][1].max(0.)
+                }
                 _ => 0.,
             };
             now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false };
@@ -2301,6 +2305,8 @@ impl Made {
         let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         let mut arena = true;
+        // Where the last screen ramp is bound, and by when: the file begins the next one a frame early (BUG-5e1a7c1a).
+        let (mut bound, mut due) = ([0.; 4], 0.);
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
         // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
@@ -2319,7 +2325,8 @@ impl Made {
             match s.what.as_str() {
                 "screen_colour" => {
                     let to = [s.colour[0], s.colour[1], s.colour[2], s.alpha];
-                    let from = if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
+                    let from = if s.at < due { bound } else if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
+                    (bound, due) = (to, s.to);
                     back = std::array::from_fn(|i| mix(from[i], to[i]));
                 }
                 "screen_colour_on" => back_on = s.visible != 0,
@@ -2680,7 +2687,12 @@ impl Made {
             let to = match s.what.strip_prefix(kind) {
                 Some("_place") => {
                     let beside = if follows { stood.then(frame, s.who, s.node) } else { stood.of(s) }.unwrap_or_else(|| anchor(s.who, s.node));
-                    yaw = beside.yaw;
+                    // By the user and then by the foe on one frame: the first says the facing, the second the place (BUG-5e1a7c43:
+                    // SURF's drain).
+                    let second = s.who == 1 && s.to <= s.at && self.steps.iter().take_while(|p| !std::ptr::eq(*p, s)).any(|p| p.what == s.what && p.handle == s.handle && p.at == s.at && p.who == 0 && p.to <= p.at);
+                    if !second {
+                        yaw = beside.yaw;
+                    }
                     let size = self.measure(s, stood, anchor);
                     beside.place(s.pos.map(|v| v * size))
                 }
@@ -8596,5 +8608,75 @@ mod program_tests {
         assert_eq!((program.pictures.len(), program.inputs["3"].as_str(), program.cull), (1, "uv0", 0));
         assert_eq!(program.numbers_at(0.5), vec![1., 3.]);
         assert_eq!(serde_json::from_str::<super::Look>(r#"{"rim":[0,0,0],"power":1}"#).expect("one without").program, None);
+    }
+}
+
+#[cfg(test)]
+mod overlapped_ramp_tests {
+    use super::*;
+
+    /// BUG-5e1a7c1a: MEGAHORN's file asks for full black and begins the way back a frame ahead of the ramp's end (108 to 113, then
+    /// 112 to 117), so ours never passed 0.9 and the field went black once. A ramp a later one overlaps has its end's value there.
+    #[test]
+    fn a_ramp_the_next_one_overlaps_still_reaches_its_value() {
+        let veil = |steps: &str, frame: f32| {
+            let made = Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{{"at":0,"to":0,"do":"screen_colour_on","visible":1}},{steps}]}},"files":{{}}}}"#
+            ))
+            .expect("reads");
+            made.stage(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint[3]
+        };
+        let dark = |at: u32, to: u32, alpha: f32| format!(r#"{{"at":{at},"to":{to},"do":"screen_colour","colour":[0,0.01,0],"alpha":{alpha}}}"#);
+        let both = [dark(12, 57, 0.5), dark(108, 113, 1.), dark(112, 117, 0.5), dark(118, 123, 1.), dark(122, 127, 0.5)].join(",");
+        let full = veil(&dark(108, 113, 1.), 113.);
+        for frame in [112., 122.] {
+            assert!((veil(&both, frame) - full).abs() < 1e-4, "frame {frame}: {} of {full}", veil(&both, frame));
+        }
+        assert!(veil(&both, 117.) < full - 0.1, "and goes back");
+    }
+}
+
+#[cfg(test)]
+mod lifted_foe_view_tests {
+    use super::*;
+
+    /// BUG-5e1a7c38: WATERFALL sets the foe 5 m up and tells its view from the foe; ours looked at the foe's home point under it,
+    /// and neither Pokemon was ever seen in the fall.
+    #[test]
+    fn a_view_told_from_a_foe_set_off_its_ground_stands_with_it() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":174,"steps":[
+                {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},{"at":25,"to":25,"do":"float","who":1,"on":1},
+                {"at":25,"to":25,"do":"camera_to","who":1,"node":0,"pos":[200,-400,400],"look":[0,-600,0],"fov":45},
+                {"at":26,"to":101,"do":"camera_to","who":1,"node":5,"pos":[100,-150,250],"look":[0,0,0],"fov":50},
+                {"at":154,"to":154,"do":"move_back","who":1},{"at":154,"to":154,"do":"float","who":1,"on":0},
+                {"at":155,"to":155,"do":"camera_to","who":1,"node":5,"pos":[100,0,250],"look":[0,0,0],"fov":50}]},"files":{}}"#,
+        )
+        .expect("reads");
+        assert!((made.camera(25.).lift[1] - 5.).abs() < 1e-3, "{:?}", made.camera(25.).lift);
+        let at = made.camera(60.);
+        assert!((at.lift[0] - 5.).abs() < 1e-3 && (at.lift[1] - 5.).abs() < 1e-3, "{:?}", at.lift);
+        assert_eq!(made.camera(160.).lift[1], 0., "home again, the view too");
+    }
+}
+
+#[cfg(test)]
+mod placed_twice_tests {
+    use super::*;
+
+    /// BUG-5e1a7c43: SURF's drain is placed twice on one frame, by the user and then by the foe, and its sheet lies to one side of its
+    /// middle: faced as the foe faces, it ran back to the user. It stands by the foe and faces as the user does.
+    #[test]
+    fn a_part_placed_by_the_user_then_the_foe_on_one_frame_faces_as_the_user() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":10,"to":80,"do":"particle","handle":20,"file":"f"},
+                {"at":10,"to":10,"do":"particle_place","handle":20,"who":0,"node":0,"pos":[0,5,0]},
+                {"at":10,"to":10,"do":"particle_place","handle":20,"who":1,"node":0,"pos":[0,5,450]}]},"files":{}}"#,
+        )
+        .expect("reads");
+        let stand = |who: usize, _: u32| Anchor { pos: [0., 0., [1.6, -3.8][who.min(1)]], yaw: [std::f32::consts::PI, 0.][who.min(1)] };
+        let (at, yaw) = made.placed("particle", 20, 20., &Stood::default(), &stand);
+        assert!((at[2] - 0.7).abs() < 1e-3, "4.5 m before the foe: {at:?}");
+        assert!((yaw - std::f32::consts::PI).abs() < 1e-3, "faces the foe: {yaw}");
     }
 }
