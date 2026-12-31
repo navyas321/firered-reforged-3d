@@ -993,7 +993,14 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
     stands.extend(firered_native_prototype::world_zone::machines(folder, zone, offset).into_iter().map(Vec3::from));
     stands.extend(firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_default().into_iter().map(|h| Vec3::from(h.at)));
     drawing(folder, zone, offset).unwrap_or_default().into_iter()
-        .filter(|p| if p.file == model { !moves } else { !stands.iter().any(|at| at.distance(Vec3::from(p.at)) < 0.01) })
+        .filter(|p| {
+            let waits = if p.file == model { !moves } else { !stands.iter().any(|at| at.distance(Vec3::from(p.at)) < 0.01) };
+            if !waits {
+                // (the crossing makes this one and asks its motions: read now, so that its frame opens no file, BUG-24511ded)
+                firered_native_prototype::world_zone::motions(&folder.join(&p.file));
+            }
+            waits
+        })
         .collect()
 }
 
