@@ -26,6 +26,11 @@ def test_a_made_move_holds_its_steps_and_each_emitter_with_its_picture():
     assert 'picture' not in b and b['size'] == [1, 1, 1]
 
 
+def test_a_move_whose_row_holds_a_spread_is_made_and_not_held():
+    assert 'spread' in made.ASKS, 'a player without it holds the move'
+    assert made.not_drawn({'spread': 70.0}) == set()
+
+
 def test_a_move_holds_the_whole_effect_models_its_steps_name():
     move = {'steps': [{'do': 'model', 'file': 'made.gfbmdl'}, {'do': 'model', 'file': 'lacking.gfbmdl'},
                       {'do': 'model', 'file': 'none.gfbmdl'}, {'do': 'model_place', 'handle': 1}]}

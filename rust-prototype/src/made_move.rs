@@ -443,6 +443,8 @@ pub struct Emitter {
     /// The share of a particle's way that is straight out from the emitter's middle, and the share that is a way of its own.
     pub way_out: f32,
     pub way_random: f32,
+    /// Let's Go: degrees by which the speed along `direction` is thrown about it (`spread_about`).
+    pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
     pub blend: Blend,
@@ -1302,6 +1304,8 @@ pub struct Sprite {
     pub screen: bool,
     /// A stretched particle: the way it flies in the world, one long (none: it stands still).
     pub along: Option<[f32; 3]>,
+    /// For a part that lies along its flight: its emitter's own upright and z, turned as its flights are (`made_play::laid_along`).
+    pub across: Option<[[f32; 3]; 2]>,
     /// A mesh with a whole start turn: radians about x, y and z (z, then x, then y), mirrored as its points are.
     pub turn3: Option<[f32; 3]>,
     /// Its alpha is cut texel by texel (`alpha_cut`).
@@ -1508,6 +1512,26 @@ fn cone(arc: f32, angle: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) 
     let (sin, cos) = turn.sin_cos();
     let (lean_sin, lean_cos) = (angle * out).sin_cos();
     ([cos * out, sin * out, 0.], [cos * lean_sin, sin * lean_sin, lean_cos])
+}
+
+/// A way of length one inside the cap about `way`: its cosine uniform from 1 - `angle` / 90 to 1 (90 a half ball, 180 every way),
+/// its turn about `way` by chance (the law of the engine's family, a reading). No way, none.
+fn spread_about(way: [f32; 3], angle: f32, chance: [f32; 2]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let one = |v: [f32; 3]| {
+        let long = v.iter().map(|a| a * a).sum::<f32>().sqrt();
+        v.map(|a| if long > 0. { a / long } else { 0. })
+    };
+    let ahead = one(way);
+    if ahead == [0.; 3] {
+        return way;
+    }
+    let side = one(cross(ahead, if ahead[0].abs() < 0.9 { [1., 0., 0.] } else { [0., 1., 0.] }));
+    let third = cross(ahead, side);
+    let cos = 1. - chance[0] * (angle / 90.).min(2.);
+    let sin = (1. - cos * cos).max(0.).sqrt();
+    let (s, c) = (chance[1] * std::f32::consts::TAU).sin_cos();
+    std::array::from_fn(|i| ahead[i] * cos + (side[i] * c + third[i] * s) * sin)
 }
 
 /// `v` turned about z, then x, then y (radians), as Unity turns a shape.
@@ -2945,6 +2969,7 @@ impl Made {
             (start, out_of, outward) = (tilted(start, tilt), tilted(out_of, tilt), tilted(outward, tilt));
         }
         let direction = if e.tilt_over.is_empty() { e.direction } else { tilted(e.direction, tilt) };
+        let direction = if e.spread > 0. { spread_about(direction, e.spread, [r(28), r(29)]) } else { direction };
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
         let kept = 1. - e.speed_random * r(22);
@@ -3238,6 +3263,18 @@ impl Made {
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
             }).flatten();
+            // Let's Go's program lays such a part across the emitter's own upright, not the world's (BUG-5e1a7bfd).
+            let across = (e.draw == "along").then(|| {
+                let stands = since(if follows { frame } else { born });
+                let tilt: [f32; 3] = std::array::from_fn(|a| at_keys(&e.tilt_over, stands, a + 1, e.tilt[a]));
+                let yaw = origin(if follows { frame } else { born }).1;
+                let roll = self.set_roll(s.handle, if follows { frame } else { born });
+                [[0., 1., 0.], [0., 0., 1.]].map(|axis| {
+                    let way = Anchor { pos: [0.; 3], yaw }.place(tilted(tilted(axis, tilt), roll));
+                    let far = way.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+                    way.map(|v| v / far)
+                })
+            });
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
             let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
@@ -3441,7 +3478,7 @@ impl Made {
                 lie[2] = [sx / across, sy / down, (ox + (cell % p.across) as f32) / across, (oy + (cell / p.across) as f32) / down];
             }
         }
-        let sprite = Sprite { strip_wide: Vec::new(), dissolve, water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, turn_of: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
+        let sprite = Sprite { strip_wide: Vec::new(), dissolve, water: None, plus, apart: apart.map(|(lie, turn)| (lie[2], turn)), view_fade, bend: bend_share(&e.bend_over, t), file: s.file.clone(), emitter: n, pos, size: [grown(0), long], deep: grown(2), rgba, cell, worn_cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), across, turn3, cut: e.alpha_cut, erode, through: e.through, file_place: None, turn_of: None, lens: false, view: false, behind: false, strip: Vec::new(), lie: (!e.slide.is_empty() || !e.slide_at.is_empty() || !e.slide_chance.is_empty() || !e.places.is_empty() || e.picture.as_ref().is_some_and(|p| p.second.is_some())).then(|| apart.filter(|_| !masked).map_or_else(|| {
             // Each particle's own chance place, by the number `placed` takes for a card's.
             let at: [[f32; 2]; 2] = std::array::from_fn(|i| {
                 let [from, chance] = [&e.slide_at, &e.slide_chance].map(|v| v.get(i).copied().unwrap_or([0.; 2]));
@@ -3474,7 +3511,7 @@ impl Made {
             // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
             // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
             let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
-            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -3485,7 +3522,7 @@ impl Made {
             line.sort_by(|a, b| a.0.total_cmp(&b.0));
             let strip: Vec<_> = line.iter().map(|p| (p.1, p.2)).collect();
             let strip_wide: Vec<f32> = line.iter().map(|p| p.3).collect();
-            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, turn3: None, cut: false, erode: None, dissolve: None, ..one });
+            out.push(Sprite { pos: strip[0].0, strip, strip_wide, rgba: [1.; 4], along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..one });
         }
     }
 }
@@ -4689,6 +4726,40 @@ mod tests {
         let read = |u: f32| 1. - ((u * lie[0] + lie[2]).rem_euclid(2.) - 1.).abs();
         assert_eq!((read(0.), read(0.5), read(1.)), (1., 0., 1.));
         assert!((read(0.15) - 0.7).abs() < 0.001 && (read(0.85) - 0.7).abs() < 0.001);
+    }
+
+    /// Let's Go's word at 0x978 (`spread`, degrees): the speed along the direction is thrown about it, inside a cap.
+    #[test]
+    fn a_speed_with_a_spread_is_thrown_inside_its_cap() {
+        let ways = |more: &str| {
+            let at = |push: &str| lone(&format!(r#"{{"count":40,"life":50,"size":[5,5,5],{push}{more}}}"#)).sprites(10., anchor);
+            let from = at(r#""push":0,"direction":[0,0,1]"#)[0].pos;
+            let gone = |push: &str| -> Vec<[f32; 3]> { at(push).iter().map(|s| std::array::from_fn(|i| s.pos[i] - from[i])).collect() };
+            let long = |v: &[f32; 3]| v.iter().map(|a| a * a).sum::<f32>().sqrt();
+            // The axis is the way with no spread: with one, every particle of a set is thrown, the first one too.
+            let axis = lone(&format!(r#"{{"count":40,"life":50,"size":[5,5,5],"push":0.5,"direction":[0,0,1]}}"#)).sprites(10., anchor)[0].pos;
+            let ahead: [f32; 3] = std::array::from_fn(|i| axis[i] - from[i]);
+            let ahead = (ahead.map(|a| a / long(&ahead)), long(&ahead));
+            (gone(r#""push":0.5,"direction":[0,0,0.001]"#), ahead, long)
+        };
+        let angle = |v: &[f32; 3], to: &[f32; 3]| {
+            let long = v.iter().map(|a| a * a).sum::<f32>().sqrt();
+            ((v[0] * to[0] + v[1] * to[1] + v[2] * to[2]) / long).clamp(-1., 1.).acos().to_degrees()
+        };
+        let (thrown, (ahead, whole), long) = ways(r#","spread":70"#);
+        assert_eq!(thrown.len(), 40);
+        for (i, v) in thrown.iter().enumerate() {
+            assert!((long(v) - whole).abs() < whole * 0.01, "`push` whole, whatever the direction's own length: {} of {whole}", long(v));
+            assert!(angle(v, &ahead) < 78., "{}", angle(v, &ahead));
+            assert!(thrown[..i].iter().all(|w| (0..3).any(|a| (v[a] - w[a]).abs() > whole * 1e-3)), "none is another's: {v:?}");
+        }
+        assert!(thrown.iter().filter(|v| angle(v, &ahead) > 20.).count() >= 32);
+        let mean: [f32; 3] = std::array::from_fn(|a| thrown.iter().map(|v| v[a]).sum::<f32>() / 40.);
+        assert!(angle(&mean, &ahead) < 20., "{}", angle(&mean, &ahead));
+        let (all, (ahead, _), _) = ways(r#","spread":180"#);
+        assert!(all.iter().any(|v| angle(v, &ahead) > 90.) && all.iter().any(|v| angle(v, &ahead) < 90.));
+        let (none, (ahead, whole), long) = ways("");
+        assert!(none.iter().all(|v| angle(v, &ahead) < 0.1 && long(v) < whole * 0.01), "no word, as before");
     }
 
     fn lone(emitter: &str) -> Made {
