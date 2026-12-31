@@ -6,6 +6,7 @@ extern crate fr3d_app_base;
 mod asset_read;
 mod zone_effects;
 mod battle_weather;
+mod camera_glide;
 mod cell_screen;
 mod zone_scene;
 mod bag_draw;
