@@ -437,7 +437,9 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
         return {}
     width, height = len(place["tiles"][0]), len(place["tiles"])
     counter = {tuple(c) for f in furniture if any(w in f["name"].lower() for w in COUNTERS) for c in f["cells"]}
-    own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"}
+    # (a seated man's place of Let's Go's is nobody's who stands: SILPH 1F's receptionist stood sunk in his bench, BUG-5e1a7c3d)
+    seated = {tuple(s["cell"]) for s in spots if s["kind"] == "person" and str(s.get("pose", "")).startswith("chair")}
+    own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"} - seated
     stood = {tuple(c) for f in furniture if not any(w in f["name"].lower() for w in COUNTERS + ("floor",)) for c in f["cells"]} - own  # a shop's stand on it
 
     def at(c):
@@ -446,7 +448,7 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     def serves(c, side):
         dx, dy = SIDE_STEPS[side]
         front = (c[0] + dx, c[1] + dy)
-        return at(c) != " " and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
+        return at(c) != " " and c not in seated and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
 
     out = {}
     for n in place.get("npcs", []):

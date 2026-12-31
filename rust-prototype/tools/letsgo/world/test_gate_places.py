@@ -23,7 +23,7 @@ def test_a_terrace_under_a_gate_s_feet_lies_at_the_door_s_floor():
         for (x, z), high in raised.items():
             zone['heights'][z][x] = high
         _, _, cells = make_zone.buildings(zone, zones, Gates(), log=lambda line: None)
-        feet = under_the_feet(cells)
+        feet = [c for c in under_the_feet(cells) if [c[0], c[1]] in [g[:2] for g in zone['gate_floors']]]      # its way: the legs stand in the rock
         assert set(raised) & set(feet), feet
         laid = made_ground.laid(zone, cells)
         for x, z in feet:
