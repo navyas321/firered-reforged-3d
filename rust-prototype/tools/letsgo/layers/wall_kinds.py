@@ -191,6 +191,7 @@ STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sev
     | {('secondary/' + t, m) for t in ('cave', 'navel_rock', 'rock_tunnel') for m in (0x282, 0x283)} \
     | {('secondary/seafoam_islands', m) for m in (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362,
                                                   0x363, 0x370, 0x371, 0x372, 0x373, 0x374)} \
+    | {('secondary/seafoam_islands', 0x29F)} \
     | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)}      # a cave's boulder and its pebbles, Icefall's of ice
 # A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
 # over one (R15): it takes 'w', as a boulder's cell does.

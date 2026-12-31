@@ -225,6 +225,18 @@ def test_a_row_keys_a_gate_s_cells_as_another_gate_of_the_floor():
     assert [g["opens"] for g in layer["gates"]] == [one, two, two]
 
 
+def test_a_row_keys_its_own_cells_alone_and_the_rest_of_their_gate_keeps_its_switch():
+    """BUG-5e1a7c5f, Victory Road 2F: the widening lays all the cells it grows as one gate, so the row for (38,30..31) turned (11,18),
+    (17,23) and (16,24) with them: they waited for switch 2, which lies behind them. Nobody got past."""
+    one, two = [{"var": 1}], [{"var": 2}]
+    grown = {"cells": [[1, 1], [2, 2], [3, 3], [8, 8], [8, 9]], "model": None, "make": "barrier", "opens": one, "shut": True}
+    layer = {"zone": "z", "cells": {}, "gates": [{"cells": [[5, 5]], "opens": two}, grown]}
+    table = alias.Table({}, {"z": {"rows": [{"keyed": [[8, 8], [8, 9]], "as": [5, 5]}]}}, {})
+    close.keep_rowed([layer], table)
+    assert [(g["cells"], g["opens"]) for g in layer["gates"]] == [([[5, 5]], two), ([[1, 1], [2, 2], [3, 3]], one), ([[8, 8], [8, 9]], two)]
+    assert all((g["make"], g["shut"]) == ("barrier", True) for g in layer["gates"][1:])
+
+
 def test_a_slab_of_let_s_go_s_no_gate_wears_is_not_stood_across_a_walked_way():
     """Victory Road 2F (35,31) and (15,24): Let's Go's walls stood for good over cells that are walked, so one went through stone."""
     slab = lambda n, x, z: {"id": "z:object:%d" % n, "kind": "object", "cell": [x, z], "model": "kairiki_wall.gfbmdl", "turn": 90.0}
@@ -471,3 +483,16 @@ def test_a_way_into_a_cave_that_a_story_flag_lays_open_is_walked_once_it_is_set(
     for opens in ({"flag": 739, "set": True}, {"var": 16502, "op": ">=", "value": 4}):
         [gate] = gates.lay({(1, 1): {0}}, [[1, 1, 4, 4]], {"spots": []}, walked, ["secondary/sevii_islands_123"], when={(1, 1): opens})
         assert gate["cells"] == [[4, 4]] and gate["opens"] == [opens] and gates.starts_shut(gate["opens"], True)
+
+
+def test_a_gate_under_a_slab_shuts_the_slabs_own_cells():
+    """BUG-5e1a7c49: Let's Go's floor has a bed for its slab (Victory Road 1F a column east of FireRed's cells, 3F a column west), so
+    the gate takes the slab's two cells and the script writes there; the slab does not leave its bed."""
+    walked = {(x, y) for x in range(20) for y in range(20)}
+    for cell, shut in (([16, 18], [[16, 17], [16, 18]]), ([14, 18], [[14, 17], [14, 18]])):
+        slab = {"id": "z:object:1", "kind": "object", "model": "kairiki_wall.gfbmdl", "cell": cell, "at": [cell[0] + 0.5, 1.0, 18.0], "turn": 90.0}
+        zone = {"spots": [slab], "cells": ["." * 20] * 20}
+        named = [[12, 14, 15, 17], [12, 15, 15, 18]]
+        got = gates.lay({(12, 14): {1}, (12, 15): {1}}, named, zone, walked)
+        assert [g["cells"] for g in got] == [shut] and got[0]["spot"] == "z:object:1"
+        assert [n[2:] for n in named] == shut, "setmetatile writes where the slab stands"
