@@ -130,6 +130,12 @@ def test_who_sits_is_who_stands_on_a_seat_s_tile_98_of_them_in_71_maps():
     assert sum(len(v) for v in found.values()) == 98 and sum(bool(v) for v in found.values()) == 71
 
 
+def test_the_switch_is_on_who_firered_seats_sits():
+    """BUG-5e1a7c3d: the game sits a person (his chair loop) whom the layer seats; with the switch off no layer said so and SEVEN
+    ISLAND's old woman, the ONE ISLAND hiker, the ROUTE 11 guard and the GAME CORNER's players stood beside their seats."""
+    assert seats.SITS
+
+
 def test_with_the_switch_off_they_stand_beside_and_with_it_on_they_keep_the_seat():
     cells = {"npc:1": (1, 1)}
     assert seats.clear([npc(1, 1, 1)], ROWS, GRID, dict(cells), keep=()) == ["npc:1"]

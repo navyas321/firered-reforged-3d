@@ -1,0 +1,23 @@
+{
+  "id": "cave-walls-one-cell-flat-top",
+  "areas": [
+    "altering_cave",
+    "dotted_hole_1f",
+    "icefall_cave_1f",
+    "icefall_cave_b1f",
+    "icefall_cave_back",
+    "icefall_cave_entrance",
+    "kindle_road_ember_spa",
+    "mt_ember_ruby_path_1f",
+    "mt_ember_ruby_path_b2f",
+    "mt_ember_ruby_path_b3f",
+    "mt_ember_summit",
+    "mt_ember_summit_path_2f",
+    "navel_rock_base",
+    "navel_rock_fork",
+    "navel_rock_summit"
+  ],
+  "changes": "A cave wall one cell wide has a level top",
+  "gains": "No sharp points on thin cave walls, beside stairs or elsewhere",
+  "at": "2.2.10"
+}

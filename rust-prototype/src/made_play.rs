@@ -474,11 +474,40 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
     if from_home { vec![to] } else { vec![from, to] }
 }
 
+/// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
+/// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
+#[allow(clippy::too_many_arguments)]
+fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, frame: f32) -> Taken {
+    // (whom the file's own view has whole, another view must have whole and unhidden too)
+    let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
+    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, bodies, floor));
+    // (which view a cut got: a film's picture alone does not say)
+    let eye = clip.last().map_or(about, |v| v.eye);
+    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
+    taken
+}
+
 #[cfg(test)]
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ecs::world::World;
+
+    /// BUG-5e1a7c62: PSYBEAM's view cut from the battle's own view and the line that says which view it got read a second one: the
+    /// game ended. The lines of the log are on here, as in a player's game.
+    #[test]
+    fn a_cut_from_the_battle_s_own_view_is_taken_to_its_end_as_one_between_two_shots_is() {
+        let own = Stand { feet: Vec3::ZERO, height: 1., radius: 0.4 };
+        let view = |x: f32| View { eye: Vec3::new(x, 1., 4.), look: Vec3::new(0., 0.5, 0.), lens: 30. };
+        for from_home in [true, false] {
+            let clip = judged(from_home, view(1.), view(0.));
+            let taken = bevy::log::tracing::subscriber::with_default(bevy::log::tracing_subscriber::registry(), || {
+                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, 0.)
+            });
+            assert_eq!(taken, Taken::Stands, "from home: {from_home}");
+        }
+    }
 
     #[test]
     fn a_step_to_the_foe_from_the_battles_own_view_is_judged_by_where_it_ends() {
@@ -1081,17 +1110,10 @@ pub(super) fn draw(
                 let taken = cut.hold((sides, at.from, at.to), || {
                     let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
                     let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
-                    let clip = judged(at.from.is_none(), view(from), view(to));
                     let pair = other(at.to).map(|o| judged(at.from.is_none(), view(pose(other(at.from).or(Some(o)))), view(pose(Some(o)))));
-                    // (whom the file's own view has whole, another view must have whole and unhidden too)
-                    let cast: Vec<Stand> = [a, b].into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
-                    let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, &others, battle_sight::CROWD));
-                    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, &bodies, floor));
-                    // (which view a cut got: a film's picture alone does not say)
-                    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", clip[1].eye.x, clip[1].eye.y, clip[1].eye.z);
-                    taken
+                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, frame)
                 });
                 match taken {
                     Taken::Stands => {}
@@ -3653,5 +3675,82 @@ mod surf_sheet_tests {
             assert!(low.z <= -0.5 && high.z >= 6.5 && low.x <= -1. && high.x >= 1., "from behind the user to past the foe: {told}");
             assert!((low.x..=high.x).contains(&foot[0]) && (low.z..=high.z).contains(&foot[2]), "under the eye: {told}");
         }
+    }
+}
+
+
+/// BUG-5e1a7c1a and 5e1a7be5 (D-2148): the player's own sum on the rows Let's Go's films show.
+#[cfg(test)]
+mod node0_camera_tests {
+    use super::*;
+
+    const OWN: (Vec3, Vec3, f32) = (Vec3::new(0., 2., 5.), Vec3::ZERO, 1.);
+
+    /// Where `point` is seen in a picture of 16 by 9, in hundredths from the left and from the top.
+    fn seen((eye, look, lens): (Vec3, Vec3, f32), point: Vec3) -> (f32, f32) {
+        let ahead = (look - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let (up, to) = (right.cross(ahead), point - eye);
+        let half = to.dot(ahead) * (lens * 0.5).tan();
+        (50. + to.dot(right) / (half * 16. / 9.) * 50., 50. - to.dot(up) / half * 50.)
+    }
+
+    fn row(node: u32, at: Vec3, eye: [f32; 3], look: [f32; 3], height: f32) -> (Vec3, Vec3, f32) {
+        let shot = Shot { who: 1, node, eye, look, fov: 0., own: false };
+        shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, Some(at)), OWN)
+    }
+
+    /// The foe as `anchor_at` turns it, toward the one it faces.
+    fn ahead() -> Vec3 {
+        battle_stage::facing(1) * Vec3::Z
+    }
+
+    #[test]
+    fn a_ground_row_without_a_lens_keeps_the_file_s_centimetres() {
+        let of = |height| {
+            let shot = Shot { who: 1, node: 0, eye: [300., 50., 450.], look: [0., 20., 0.], fov: 0., own: false };
+            shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, None), OWN)
+        };
+        assert_eq!(of(0.6), of(2.0));
+        let (eye, look, _) = of(0.6);
+        assert!(((eye - look) - (battle_stage::facing(1) * Vec3::new(3., 0.3, 4.5))).length() < 1e-3, "{eye} {look}");
+    }
+
+    #[test]
+    fn megahorn_s_lower_row_holds_a_small_foe_whole() {
+        let node = Vec3::Y * 0.24 + ahead() * 0.44;
+        let shot = row(5, node, [280., 80., 320.], [0., 20., -50.], 0.6);
+        let (feet, top) = (seen(shot, Vec3::ZERO), seen(shot, Vec3::Y * 0.6));
+        assert!((60. ..70.).contains(&feet.1) && (38. ..48.).contains(&top.1) && (45. ..52.).contains(&feet.0), "{feet:?} {top:?}");
+    }
+
+    #[test]
+    fn seismic_toss_s_last_row_holds_the_foe_in_the_middle() {
+        let shot = row(15, Vec3::Y * 0.27, [350., 30., 500.], [0., 0., 0.], 0.7);
+        let (feet, top) = (seen(shot, Vec3::ZERO), seen(shot, Vec3::Y * 0.7));
+        assert!((55. ..60.).contains(&feet.1) && (36. ..41.).contains(&top.1) && (48. ..52.).contains(&feet.0), "{feet:?} {top:?}");
+    }
+
+    #[test]
+    fn jump_kick_s_shot_at_the_foe_stands_as_the_file_has_it() {
+        // The stage's own places: the two Pokemon, RED behind his, the battle's home view.
+        let stand = |x: f32, z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
+        let (foe, user, red) = (stand(0., -3.8, 0.65, 0.35), stand(0., 1.6, 1.5, 0.5), stand(-0.3, 3.9, 1.6, 0.35));
+        let home = View { eye: Vec3::new(0.9, 1.5, 5.6), look: Vec3::new(-0.1, 0.45, -1.), lens: 42. };
+        let node = foe.feet + Vec3::Y * 0.33 + ahead() * 0.3;
+        let shot = Shot { who: 1, node: 5 | made_move::SIZE, eye: [280., 80., 400.], look: [0., 30., 0.], fov: 0., own: false };
+        let anchor = |side, number| {
+            if number & made_move::SIZE != 0 { anchor_at(foe.feet, side, foe.height, number, None) } else { anchor_at(foe.feet, side, foe.height, number, Some(node)) }
+        };
+        let (eye, look, lens) = shot_pose(Some(shot), anchor, OWN);
+        let end = View { eye, look, lens: lens.to_degrees() };
+        let open = battle_sight::Sight::new(Vec::new(), Vec3::ZERO);
+        let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, foe, &[user, red], battle_sight::CROWD)) && open.shot(clip, &[foe], &[user, foe], 0.);
+        let take = |clip: &[View]| battle_sight::taken(clip, None, foe.feet + Vec3::Y * 0.3, clear, clear);
+        assert_ne!(take(&[home, end]), Taken::Stands, "RED fills the view the step starts from");
+        assert_eq!(take(&judged(true, home, end)), Taken::Stands);
+        let off = (eye - look) * Vec3::new(1., 0., 1.);
+        let bearing = off.normalize().dot(ahead()).acos().to_degrees();
+        assert!((bearing - 35.).abs() < 1., "{bearing}");
     }
 }

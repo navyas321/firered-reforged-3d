@@ -38,7 +38,7 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
              **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
              **{('primary/general', m): 't' for m in (0x1b,)},
-             **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x35b, 0x35d, 0x363, 0x364, 0x365)},
              **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
              # shut cells no list named, drawn as bare lawn: tree crowns, fence posts, a stall's crate
              **{('secondary/fuchsia_city', m): 't' for m in (0x325, 0x31d)}, **{('secondary/sevii_islands_67', m): 't' for m in (0x300, 0x301, 0x302, 0x303, 0x30b, 0x35c, 0x360, 0x361, 0x362)},
@@ -187,10 +187,11 @@ def border(place, attributes):
 # The tiles FireRed draws a single boulder with (BUG-5e1a7bbb): one of a cell each, and a block two wide of rounded corners, its sides between
 # them where it is taller than two. A cliff's own corner or side run has no other half beside it.
 STONES = {('primary/general', m) for m in (0x9f, 0xaf, 0xb7)} | {('secondary/sevii_islands_123', m) for m in (0x344, 0x356, 0x357)} \
-    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} | {('secondary/sevii_islands_67', 0x35b)} \
+    | {('secondary/sevii_islands_45', m) for m in (0x309, 0x30a)} \
     | {('secondary/' + t, m) for t in ('cave', 'navel_rock', 'rock_tunnel') for m in (0x282, 0x283)} \
     | {('secondary/seafoam_islands', m) for m in (0x282, 0x283, 0x33F, 0x342, 0x344, 0x347, 0x34F, 0x352, 0x354, 0x35C, 0x35E, 0x35F, 0x362,
                                                   0x363, 0x370, 0x371, 0x372, 0x373, 0x374)} \
+    | {('secondary/seafoam_islands', 0x29F)} \
     | {('secondary/mt_ember', m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {('secondary/navel_rock', 0x317)}      # a cave's boulder and its pebbles, Icefall's of ice
 # A thing FireRed draws on a cell of rock, looked at in its tiles: the two stone posts beside the Dotted Hole's door. No mass of rock is raised
 # over one (R15): it takes 'w', as a boulder's cell does.

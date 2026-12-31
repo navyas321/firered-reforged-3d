@@ -25,7 +25,17 @@ PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7
 # 0x1E5 to 0x1E7 are its edges between sand and lawn: an edge tile takes one of the two grounds it joins, never a third (laid as path they
 # were hard brown squares in Treasure Beach's lawn, BUG-5e1a7bc6)
 SAND_TILES = {'primary/general': frozenset((0x1E5, 0x1E6, 0x1E7)),
-              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))}      # Lost Cave's yellow patch
+              'secondary/cave': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305)),      # Lost Cave's yellow patch
+              # Altering Cave's patch of rippled sand, in Rock Tunnel's tiles (BUG-5e1a7c2c)
+              'secondary/rock_tunnel': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2F8, 0x2F9, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}
+# Tanoby Key's floor is sand in Diglett's Cave's tiles, the plain patch and its edges to the dirt (BUG-5e1a7c34); Diglett's Cave's two
+# entrances draw a few too.
+SAND_TILES['secondary/digletts_cave'] = frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FB, 0x2FC, 0x2FD, 0x303, 0x304, 0x305))
+# A half-round blue pool at a wall's foot, two tiles wide, west then east: Ruby Path's (BUG-5e1a7c34).
+WALL_POOLS = {'secondary/mt_ember': (0x2F6, 0x2F7)}
+# The yellow-green growth FireRed draws on an icy cave's floor, in Seafoam's tiles: walked and met as the floor, another ground to the eye
+# (BUG-5e1a7c4b).
+GROWTH_TILES = {'secondary/seafoam_islands': frozenset((0x2F3, 0x2F8, 0x2FB, 0x2FC, 0x2FD, 0x300, 0x303, 0x304, 0x305))}
 # FireRed's sand drawn under a thing's foot on a metatile of its own: the pillar's two walked corners in the Memorial Pillar's ring of path.
 SAND_PATH = {'secondary/sevii_islands_45': frozenset((0x2C2, 0x2CA))}
 BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
@@ -54,7 +64,7 @@ METATILE = 0x3FF
 PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
 LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
            'cave': 'c', 'ground': 'f', 'ladder': 'l', 'ladder_up': 'u', 'pit': 'o', 'waterfall': 'a', 'pale': 'e',
-           'greystone': 'y'}
+           'greystone': 'y', 'growth': 'm'}
 DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
 LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
 FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs in a cave
@@ -67,6 +77,13 @@ LEDGE_WEST_FACE, LEDGE_WEST_CORNER = 112, 120      # primary/general: a ledge's 
 LEDGE_EAST_CORNER = 122      # primary/general: where a ledge's south face turns up into its east one
 BANK_FACES = (180, 181)      # primary/general: the middle of an earth bank's south face
 SLANTS = {0x27A: 1, 0x27C: -1}      # primary/general: a cell half sea, half cliff, the edge at 45 degrees: its land lies east (1) or west
+
+
+def ground_tile(tilesets, metatile):
+    """The ground a tile table names for this tile whatever its behaviour ('greystone', 'path', 'plank', 'sand', 'rock', 'pale'), else None."""
+    tables = (('greystone', GREY_STONE), ('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK), ('pale', PALE_GROUND),
+              ('sand', MOUNTAIN_SAND))
+    return next((kind for kind, table in tables if any(metatile in table.get(t, ()) for t in tilesets or ())), None)
 
 
 def _ground(place, zone, x, z):
@@ -85,7 +102,7 @@ def _ground(place, zone, x, z):
     if kind:
         return kind
     metatile = place['cells'][at] & METATILE
-    for name, table in (('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
+    for name, table in (('path', SAND_PATH), ('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK), ('growth', GROWTH_TILES)):
         if any(metatile in table.get(tileset, ()) for tileset in place.get('tilesets') or ()):
             return name
     old = zone.get('floor')
@@ -511,6 +528,12 @@ def table(place, zone):
     if bath:
         out['bath'] = [list(c) for c in bath]
     lying_plates, hung_plates = _plates(place, zone, walked)
+    for tileset in place.get('tilesets') or ():
+        if tileset in WALL_POOLS:
+            west, east = WALL_POOLS[tileset]
+            tile = lambda x, z: place['cells'][z * width + x] & METATILE
+            if pools_at := [[x, z] for z in range(height) for x in range(width - 1) if tile(x, z) == west and tile(x + 1, z) == east]:
+                out['wall_pools'] = pools_at
     if lying_plates:
         out['slabs'] = lying_plates
     if hung_plates:
@@ -583,15 +606,22 @@ def _lifted(zone, seeds, by):
         got, todo = set(start), list(start)
         while todo:
             for x, z in _around(todo.pop()):
-                if inside(x, z) and (x, z) not in got and take(rows[z][x]):
+                if inside(x, z) and (x, z) not in got and take(x, z):
                     got.add((x, z))
                     todo.append((x, z))
         return got
-    land = joined(seeds, lambda c: c not in ' ~')
+    # a rock in the water lies at its water's own level, a bank under any land (BUG-5e1a7c4f): no land, though it touches the cliff
+    water = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == '~'}
+    afloat = lambda x, z: rows[z][x] == '#' and any(inside(a, b) and (a, b) in water and zone['heights'][b][a] == zone['heights'][z][x]
+                                                   for a, b in _around((x, z)))
+    rocks = {(x, z) for z, row in enumerate(rows) for x in range(len(row)) if afloat(x, z)}
+    rocks |= joined(rocks, lambda x, z: rows[z][x] == '#' and zone['heights'][z][x] in {zone['heights'][b][a] for a, b in _around((x, z)) if (a, b) in rocks})
+    water |= rocks
+    land = joined(seeds, lambda x, z: rows[z][x] not in ' ~' and (x, z) not in rocks)
     up, seen = set(land), set()
     for cell in (n for c in land for n in _around(c) if inside(*n) and rows[n[1]][n[0]] == '~'):
         if cell not in seen:
-            pool = joined([cell], lambda c: c == '~')
+            pool = joined([cell], lambda x, z: rows[z][x] == '~')
             seen |= pool
             if not any(x in (0, len(rows[z]) - 1) or z in (0, len(rows) - 1) for x, z in pool):
                 up |= pool

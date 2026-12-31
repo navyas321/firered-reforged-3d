@@ -864,7 +864,7 @@ pub(super) struct Scenery {
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
     /// The made zones' folder, and the top of the seat under each sitter asked about so far (`seat_top`; by map and local id).
     zone_folder: Option<std::path::PathBuf>,
-    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<f32>>>,
+    seat_tops: std::sync::Mutex<HashMap<(String, u16), Option<Seat>>>,
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
@@ -1334,12 +1334,13 @@ impl Scenery {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
     /// How high the top of the seat under the sitter `id` of `map` stands over its floor, read from the made models once.
-    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<f32> {
+    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<Seat> {
         let folder = self.zone_folder.as_deref()?;
         let mut kept = self.seat_tops.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *kept.entry((map.to_string(), id)).or_insert_with(|| {
             let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
-            seat_top(&faces, x, z, self.ground(true, map, x, z))
+            let floor = self.ground(true, map, x, z);
+            seat_top(&faces, x, z, floor).map(|top| Seat { top, front: seat_front(&faces, x, z, floor, top), middle: seat_middle(&faces, x, z, floor, top) })
         })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2653,6 +2654,14 @@ fn seating(pokemon: bool, sits: bool) -> Seating {
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
 }
+/// The seat under one the layer seats, as the made models have it: its top over the floor, the way it faces (none without a back)
+/// and where its middle lies from him.
+#[derive(Clone, Copy)]
+struct Seat {
+    top: f32,
+    front: Option<(i32, i32)>,
+    middle: Option<(f32, f32)>,
+}
 /// Let's Go's chair: its seat's top over the floor, and the height its chair loop holds the waist of one of common build (metres).
 const SEAT_TOP: f32 = 0.40;
 const SIT_WAIST: f32 = 0.58;
@@ -2667,6 +2676,34 @@ fn seat_top(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<f32> 
         let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / across;
         (u >= 0. && v >= 0. && u + v <= 1.).then(|| u * a[1] + v * b[1] + (1. - u - v) * c[1] - floor)
     }).filter(|h| (0.2..=0.65).contains(h)).reduce(f32::max)
+}
+/// Where the middle of the seat under a point lies from that point (cells, east and south): of the faces within half a cell that lie
+/// at the seat's top (`top`, over `floor`), each counted by its size; none where the point's own seat has no such face.
+fn seat_middle(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> Option<(f32, f32)> {
+    let (mut dx, mut dz, mut all) = (0., 0., 0.);
+    for [a, b, c] in faces {
+        let [cx, cy, cz] = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.);
+        if (cy - floor - top).abs() <= 0.03 && (cx - x).abs() <= 0.5 && (cz - z).abs() <= 0.5 {
+            let size = ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])).abs();
+            (dx, dz, all) = (dx + (cx - x) * size, dz + (cz - z) * size, all + size);
+        }
+    }
+    (all > 0.).then(|| (dx / all, dz / all))
+}
+/// The way one on a seat faces by the seat's own shape: away from its back, the faces standing well over the seat's top (`top`, over
+/// `floor`) within half a cell of the point (a table's top stands lower than that); none where it has no back (a stool).
+fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> Option<(i32, i32)> {
+    let (mut dx, mut dz, mut all) = (0., 0., 0.);
+    for face in faces {
+        let [cx, cy, cz] = [0, 1, 2].map(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.);
+        if cy - floor >= top + 0.35 && (cx - x).abs() <= 0.5 && (cz - z).abs() <= 0.5 {
+            (dx, dz, all) = (dx + cx - x, dz + cz - z, all + 1.);
+        }
+    }
+    if all == 0. || (dx / all).abs().max((dz / all).abs()) < 0.15 {
+        return None;
+    }
+    Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
 }
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
@@ -3772,11 +3809,16 @@ pub(super) fn update(
                             let map = s.world.map(&s.game.map);
                             let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
                             match seating(thing.is_some(), sits) {
-                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).unwrap_or(0.),
+                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).map_or(0., |s| s.top),
                                 Seating::Sit => {
-                                    let top = scenery.seat_of(&s.game.map, id, at[0], at[1]);
-                                    transform.translation.y += sit_lift(top, catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
-                                    seat_way = Some(way);
+                                    let seat = scenery.seat_of(&s.game.map, id, at[0], at[1]);
+                                    transform.translation.y += sit_lift(seat.map(|s| s.top), catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    // (his back to the chair's back; a seat without one: as FireRed has him)
+                                    seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
+                                    // (and over its seat, not beside it in the cell)
+                                    let (east, south) = seat.and_then(|s| s.middle).unwrap_or((0., 0.));
+                                    transform.translation.x += east;
+                                    transform.translation.z += south;
                                 }
                                 // (not before his model is read: till then nobody knows what motions it has)
                                 Seating::Beside if gltfs.get(&catalog.gltf(&root.key)).is_some() => {
@@ -5449,6 +5491,30 @@ mod seated_tests {
         assert_eq!(sit_lift(None, 0.), 0., "nothing known: where the loop holds him");
         let made = super::model_from_entry(&serde_json::json!({"key": "s", "file": "models/s/s.glb", "sit_waist_m": 1.17}));
         assert_eq!(made.sit_waist_m, 1.17);
+    }
+
+    #[test]
+    fn a_sitter_s_back_is_to_his_chair_s_back() {
+        // the made-up chair's back stands north of the seat: he faces south
+        assert_eq!(seat_front(&chair(), 3., 5., 0., 0.45), Some((0, 1)));
+        let turned: Vec<_> = chair().into_iter().map(|f| f.map(|[x, y, z]| [3. + (5. - z), y, 5. + (x - 3.)])).collect();
+        assert_eq!(seat_front(&turned, 3., 5., 0., 0.45), Some((-1, 0)), "its back to the east: he faces west");
+        let stool: Vec<_> = chair().into_iter().filter(|f| f[0][1] < 0.5).collect();
+        assert_eq!(seat_front(&stool, 3., 5., 0., 0.45), None, "no back: FireRed's way stands");
+        // a table before him, its top a hand over the seat, is no back
+        let table = [[[2.6, 0.65, 5.4], [3.4, 0.65, 5.4], [3.4, 0.65, 5.5]]];
+        assert_eq!(seat_front(&[stool, table.to_vec()].concat(), 3., 5., 0., 0.45), None);
+    }
+
+    #[test]
+    fn a_sitter_s_hips_are_over_the_middle_of_his_seat() {
+        // the made-up chair's seat runs from z 4.7 to 5.4: its middle is 0.05 north of the point
+        let (east, south) = seat_middle(&chair(), 3., 5., 0., 0.45).unwrap();
+        assert!(east.abs() < 1e-5 && (south - 0.05).abs() < 1e-5, "{east} {south}");
+        // a point at the cell's east side: he moves back over the seat
+        let (east, _) = seat_middle(&chair(), 3.3, 5., 0., 0.45).unwrap();
+        assert!((east + 0.3).abs() < 1e-5, "{east}");
+        assert_eq!(seat_middle(&chair(), 8., 5., 0., 0.45), None);
     }
 
     #[test]

@@ -150,3 +150,21 @@ def test_icefall_s_round_ice_boulders_are_boulders_and_no_wall():
 def test_a_cave_s_rock_piles_of_mt_ember_and_navel_rock_are_boulders():
     """Ruby Path's and Navel Rock's loose rocks stood as a block of wall (R15)."""
     assert {("secondary/mt_ember", m) for m in (0x282, 0x283, 0x29F, 0x2A7)} | {("secondary/navel_rock", 0x317)} <= wall_kinds.STONES
+
+
+def test_the_nine_tiles_of_birth_island_s_tree_are_tree_and_none_is_a_stone():
+    """BUG-5e1a7c48: FireRed's one tree at the tip is nine tiles; a corner was named a boulder."""
+    tree = [[0x35B, 0x35C, 0x35D], [0x360, 0x361, 0x362], [0x363, 0x364, 0x365]]
+    rows = [[0x12B] * 5] + [[0x12B] + r + [0x12B] for r in tree] + [[0x12B] * 5]
+    cells = [''.join('#' if 0 < x < 4 and 0 < z < 4 else '~' for x in range(5)) for z in range(5)]
+    place = dict(id='made_tree', tilesets=['primary/general', 'secondary/sevii_islands_67'], tiles=['.....'] * 5,
+                 cells=[(0x400 if 0 < x < 4 and 0 < z < 4 else 0x1000) | m for z, row in enumerate(rows) for x, m in enumerate(row)],
+                 behaviors=[0] * 25, terrains=[0 if 0 < x < 4 and 0 < z < 4 else 2 for z in range(5) for x in range(5)])
+    walls = wall_kinds.of(place, cells)
+    assert [walls[z][1:4] for z in (1, 2, 3)] == ['ttt', 'ttt', 'ttt']
+    assert wall_kinds.bouldered(place, cells, walls) == (walls, [])
+
+
+def test_the_ice_rock_with_the_pillar_under_it_is_a_boulder_in_seafoam_s_tiles():
+    """BUG-5e1a7c4b, Icefall 1F (5,8): tile 0x29F, a rock with the pillar's white tip below it, was in no list: no boulder stood there."""
+    assert ('secondary/seafoam_islands', 0x29F) in wall_kinds.STONES
