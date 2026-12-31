@@ -406,6 +406,33 @@ def test_a_side_and_a_half_is_a_whole_course_under_a_half_course():
     assert len(bands) == 8 and at[1.0] == 1.5 and at[1.5] == 1.25
 
 
+def test_a_side_that_is_no_count_of_half_courses_has_its_lowest_course_cut_by_the_ground():
+    """BUG-5e1a7bc1: FOUR ISLAND's spike, a side of 0.75 that wore a half course drawn out to one and a half of its size."""
+    whole, half = a_profile(), a_profile(*HALF_ROWS)
+    donors = [whole, half]
+    donor = dict(textures=[], materials=[dict(name='cliff03')])
+    profiles = dict(whole=dict(whole, material=0), half=dict(half, material=0))
+    for high in (0.25, 0.75, 0.81, 1.25, 1.75, 2.25):
+        made = made_ground.courses_for(high, whole, half)
+        assert abs(sum(c['high'] for c in made) - high) < 1e-3, (high, made)
+        assert all(c in donors for c in made[1:]), 'every course but the lowest is the donor\'s own'
+        cut = made[0]
+        assert cut not in donors and (cut['high'] > 0.5 or high < 0.5), (high, cut['high'])
+    for high in (0.5, 1.0, 1.5, 2.0, 1.1):
+        assert made_ground.courses_for(high, whole, half) == made_ground.stack(high, whole, half), high
+    assert made_ground.courses_for(0.75, whole, None) == made_ground.stack(0.75, whole, None)
+    def tallest(high):
+        side = ([(0, 0.0, 2.0), (0, high, 1.5)], [(1, 0.0, 2.0), (1, high, 1.5)])
+        got = made_ground.model_of({'course_grass': [side]}, {'course_grass': (None, profiles, 1.0)}, donor)
+        return max(p[1] for p in struct.iter_unpack('<12f4B', got['meshes'][0]['data']))
+    cell = tallest(1.0)
+    for high in (0.25, 0.75, 0.81, 1.25, 1.75, 2.25):
+        side = ([(0, 0.0, 2.0), (0, high, 1.5)], [(1, 0.0, 2.0), (1, high, 1.5)])
+        bands = made_ground.banded(*side, made_ground.courses_for(high, whole, half))
+        assert max(p[1] for p in rows_of(bands)) == high
+        assert abs(tallest(high) - high * cell) < 0.1, high
+
+
 def test_a_course_face_is_written_with_the_donor_s_coordinates_and_colours():
     profile = a_profile()
     rows = profile['rows']
@@ -608,9 +635,9 @@ def test_past_an_edge_the_top_goes_on_at_its_height():
 
 def test_two_side_pieces_that_share_an_edge_have_no_gap_between_them():
     """Cape Brink's fall: a half course and a whole course bent one shared line each its own way and the sky showed between them."""
-    shared = [(0.5, 0.0, 0.0), (0.5, 0.81, -0.4)]
-    low = [(0.0, 0.2, 0.0), (0.0, 0.81, -0.3)]
-    high = [(1.0, -0.25, 0.0), (1.0, 0.81, -0.5)]
+    shared = [(0.5, 0.0, 0.0), (0.5, 0.5, -0.25)]
+    low = [(0.0, 0.2, 0.0), (0.0, 0.5, -0.15)]
+    high = [(1.0, -0.5, 0.0), (1.0, 0.5, -0.5)]
     donor = dict(textures=[], materials=[dict(name='cliff01'), dict(name='cliff03')])
     profiles = dict(whole=dict(a_profile(), material=1), half=dict(a_profile(*HALF_ROWS), material=0))
     mesh = made_ground.model_of({'course_grass': [(low, shared), (shared, high)]}, {'course_grass': (None, profiles, 1.0)}, donor)['meshes'][0]
@@ -1060,21 +1087,24 @@ def _u_at(points, x, y, z):
 
 
 def test_a_cave_s_picture_reads_one_value_where_two_faces_meet():
-    """u goes by each point's own place along its side's level edge, counted from its crest (design cave-corners 12-28): a hip's two
-    faces read one value at each of its points, so the picture runs on over an outer turn; an inside corner's faces, which start at one
-    point, still differ; a straight wall rises by its own cells."""
-    shapes, points = _meshed(*(['.' * 6] * 2 + ['..##..'] * 2 + ['.' * 6] * 2))
+    """u goes by each point's own place along its side's level edge (design cave-corners 12-28). The turns run round (rule R, D-2312:
+    this test demanded the square hip and the valley's two sides until then): an outer turn's upright lines each read one value, so
+    the picture runs on round it and into the straight wall on both sides; an inner turn's fan runs CHORDS pieces and each still reads
+    two values or more; a straight wall rises by its own cells."""
+    shapes, points = _meshed(*(['.' * 8] * 2 + ['..####..'] * 4 + ['.' * 8] * 2))
     sides = shapes['course_cave']
-    assert len(sides) == 16 and sum(len({left[-1], right[-1]}) == 1 for left, right in sides) == 8
-    for foot, crest in (((2, 0, 2), (2.5, 1, 2.5)), ((4, 0, 2), (3.5, 1, 2.5)), ((2, 0, 4), (2.5, 1, 3.5)), ((4, 0, 4), (3.5, 1, 3.5))):
-        hips = [s for s in sides for line in s if tuple(line[0]) == foot and tuple(line[-1]) == crest]
-        assert len(hips) == 2, foot
-        ends = [_u_at(points, *foot), _u_at(points, *crest)]
-        assert len(ends[0]) == 1 and ends[0] != ends[1], (foot, ends)
+    for x, z, cx, cz in ((2, 2, 3, 3), (6, 2, 5, 3), (2, 6, 3, 5), (6, 6, 5, 5)):
+        turn = [s for s in sides if all(min(x, cx) - 1e-3 <= p[0] <= max(x, cx) + 1e-3 and min(z, cz) - 1e-3 <= p[2] <= max(z, cz) + 1e-3
+                                        for line in s for p in line)]
+        assert len(turn) == made_ground.CHORDS, (x, z, turn)
+        for side in turn:
+            for line in side:
+                ends = [_u_at(points, *line[0]), _u_at(points, *line[-1])]
+                assert len(ends[0]) == 1 and len(ends[1]) == 1, (line, ends)
     shapes, points = _meshed('######', '######', '##..##', '##..##', '######', '######')
     for x, z in ((2, 2), (4, 2), (2, 4), (4, 4)):
         fan = [s for s in shapes['course_cave'] if tuple(s[0][0]) == (x, 0, z) == tuple(s[1][0])]
-        assert len(fan) == 2, (x, z)      # each of their triangles holds two values or more: below
+        assert len(fan) == made_ground.CHORDS, (x, z)      # each of their triangles holds two values or more: below
     for quad in zip(*[iter(points)] * 4):
         if len({p[:3] for p in quad}) == 3:
             for corners in (quad[:3], (quad[0], quad[2], quad[3])):
@@ -1232,7 +1262,10 @@ def test_a_cave_wall_stepping_one_cell_across_and_one_down_has_one_level_top_and
             if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
                 return True
         return False
-    cells = ((1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (4.5, 3.5), (4.5, 4.5), (5.5, 4.5), (5.5, 5.5), (6.5, 5.5))
+    # each step is a bend that runs round (rule R, design 2.4, D-2312): its top lies 0.3 to 0.7 from the cell's inner corner, so the
+    # point asked is the top's middle there, 0.5 from that corner, no longer the cell's middle (0.71 from it)
+    r = 0.5 * math.sqrt(0.5)
+    cells = ((1.5, 1.5), (2 + r, 2 - r), (3 - r, 2 + r), (3 + r, 3 - r), (4 - r, 3 + r), (4 + r, 4 - r), (5 - r, 4 + r), (5 + r, 5 - r), (6 - r, 5 + r), (6.5, 5.5))
     assert not [c for c in cells if not covers(*c)]
 
 def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):

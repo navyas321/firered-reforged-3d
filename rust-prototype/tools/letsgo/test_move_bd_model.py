@@ -49,3 +49,17 @@ def test_a_prefab_file_of_two_trees_keeps_both():
     nodes.append(dict(name='other', parent=None, t=(0, 0, 0), **STILL))
     j, _ = br.parse_glb(bd_model.glb(nodes, meshes))
     assert j['scenes'][0]['nodes'] == [0, 2]
+
+
+def test_a_part_its_file_draws_solid_is_not_blended():
+    """HAMMER ARM's fist (BUG-5e1a7bce): its material lays nothing through and writes its depth; blended and two sided, the far
+    side of the fist was painted over the near one in patches."""
+    tree = lambda **floats: {'m_SavedProperties': {'m_Floats': list(floats.items())}}
+    solid = tree(_SrcBlend=1.0, _DstBlend=0.0, _ZWrite=1.0)
+    assert bd_model.drawn_solid(solid)
+    assert not bd_model.drawn_solid(tree(_SrcBlend=5.0, _DstBlend=10.0, _ZWrite=0.0))
+    assert not bd_model.drawn_solid(tree(_SrcBlend=1.0, _DstBlend=10.0, _ZWrite=1.0))
+    nodes, meshes = made_up(False)
+    for said, mode in ((True, 'OPAQUE'), (False, 'BLEND')):
+        meshes[0]['solid'] = said
+        assert br.parse_glb(bd_model.glb(nodes, meshes))[0]['materials'][0]['alphaMode'] == mode

@@ -59,6 +59,7 @@ bdsp_pokemon/moves-own-sounds-bd
 bdsp_pokemon/moves-part-order
 bdsp_pokemon/moves-particle-alpha
 bdsp_pokemon/moves-particle-spot
+bdsp_pokemon/moves-pictures-start-and-slide
 bdsp_pokemon/moves-primitive-colour
 bdsp_pokemon/moves-pushed-pictures
 bdsp_pokemon/moves-rock-light-key
@@ -72,6 +73,7 @@ bdsp_pokemon/moves-screen-kind
 bdsp_pokemon/moves-set-colour
 bdsp_pokemon/moves-sheet-by-speed
 bdsp_pokemon/moves-sheet-pictures-once
+bdsp_pokemon/moves-sheet-places-on-sheet
 bdsp_pokemon/moves-soft-particles
 bdsp_pokemon/moves-solid-cards-cut
 bdsp_pokemon/moves-sphere-map
@@ -269,6 +271,7 @@ letsgo_effects/moves-named-tables
 letsgo_effects/moves-neither-game-plays
 letsgo_effects/moves-no-number-reads-as-nothing
 letsgo_effects/moves-one-motion-states
+letsgo_effects/moves-one-target-track
 letsgo_effects/moves-open-cells
 letsgo_effects/moves-own-camera-file
 letsgo_effects/moves-own-model-and-solid-parts
@@ -298,6 +301,7 @@ letsgo_effects/moves-soft-carried
 letsgo_effects/moves-solid-parts
 letsgo_effects/moves-sound-companion
 letsgo_effects/moves-sparkles-over-the-body
+letsgo_effects/moves-sparks-keep-their-shape
 letsgo_effects/moves-speed-from-axis
 letsgo_effects/moves-spin-field
 letsgo_effects/moves-splash-hops
@@ -1069,9 +1073,11 @@ letsgo_world/camera-over-walks-behind-rising-ground
 letsgo_world/camera-reads-reds-back
 letsgo_world/camera-slides
 letsgo_world/can-on-its-bin
+letsgo_world/carried-wall-cap
 letsgo_world/case-keeps-its-back
 letsgo_world/cave-apart-grounds
 letsgo_world/cave-boulders-by-wall
+letsgo_world/cave-courses-not-half
 letsgo_world/cave-floor-no-cut-scraps
 letsgo_world/cave-floor-no-leaves
 letsgo_world/cave-floor-one-soil-order
@@ -1097,6 +1103,7 @@ letsgo_world/cave-sand-pale-floor
 letsgo_world/cave-side-ways-cut
 letsgo_world/cave-wall-behind-somebody
 letsgo_world/cave-wall-picture-own-size
+letsgo_world/cave-walls-and-band-tones
 letsgo_world/cave-walls-are-rock
 letsgo_world/cave-walls-firered-ratio
 letsgo_world/cave-walls-foot-on-the-floor
@@ -1110,6 +1117,7 @@ letsgo_world/center-front-clear
 letsgo_world/center-journal-read
 letsgo_world/center-screen-and-counter
 letsgo_world/cerulean-mart-door
+letsgo_world/chairs-turn-to-sitter
 letsgo_world/cinnabar-quiz-studio
 letsgo_world/cinnabar-stage-curtain
 letsgo_world/cliff-blocks-tinted
@@ -1156,6 +1164,7 @@ letsgo_world/ember-grass-lawn
 letsgo_world/ember-grass-tufts
 letsgo_world/ember-spa-bathers
 letsgo_world/ember-spa-grid
+letsgo_world/ember-spa-pale-sand
 letsgo_world/ember-spa-water
 letsgo_world/ember-stair-flight
 letsgo_world/ember-stair-lies
@@ -1202,6 +1211,9 @@ letsgo_world/fountain-jet
 letsgo_world/fountain-spray
 letsgo_world/four-island-pond-depth
 letsgo_world/fourth-wall
+letsgo_world/fourth-wall-corners
+letsgo_world/fourth-wall-door-clear
+letsgo_world/fourth-wall-line
 letsgo_world/furniture-fits-own-size
 letsgo_world/furniture-own-size
 letsgo_world/furniture-under-small-things
@@ -1351,6 +1363,7 @@ letsgo_world/no-lid-over-a-counter
 letsgo_world/no-one-in-a-wall
 letsgo_world/no-rock-over-a-hole
 letsgo_world/no-stand-on-a-table
+letsgo_world/no-standing-in-furniture
 letsgo_world/no-tall-grass-on-a-ledge
 letsgo_world/no-tuft-on-rock
 letsgo_world/no-unseen-script-walls
@@ -1420,6 +1433,7 @@ letsgo_world/rock-stairs-one-flight
 letsgo_world/rock-step-shoulder
 letsgo_world/rock-tops-without-holes
 letsgo_world/rocket-warehouse-cages
+letsgo_world/rocks-behind-ladders
 letsgo_world/rocks-light-ramp
 letsgo_world/room-back-walls
 letsgo_world/room-shades-soft
@@ -1490,6 +1504,7 @@ letsgo_world/signs-on-their-things
 letsgo_world/silph-door-signs
 letsgo_world/silph-door-step
 letsgo_world/silph-president
+letsgo_world/six-island-ledge-and-marks
 letsgo_world/slanting-coast
 letsgo_world/slanting-inland-wall
 letsgo_world/sliding-card-pictures
@@ -1502,6 +1517,7 @@ letsgo_world/south-wall-under-its-top
 letsgo_world/stair-edges
 letsgo_world/stair-head-step
 letsgo_world/stair-past-the-way-open
+letsgo_world/stair-whole-not-shaft
 letsgo_world/stairs-pale-stone
 letsgo_world/statue-switches
 letsgo_world/still-models-joined
@@ -1579,6 +1595,7 @@ letsgo_world/walk-on-drawn-lawn
 letsgo_world/walk-pockets-open-air
 letsgo_world/walked-again-behind-our-houses
 letsgo_world/walkers-seen-behind-rock
+letsgo_world/walking-dust
 letsgo_world/walks-end-on-floor
 letsgo_world/wall-frame-no-floor
 letsgo_world/wall-ornaments
@@ -1588,6 +1605,7 @@ letsgo_world/wall-things-in-place
 letsgo_world/wall-wears-beside
 letsgo_world/walled-gaps
 letsgo_world/walled-mansion-3f
+letsgo_world/walls-flank-and-base
 letsgo_world/walls-in-one-run
 letsgo_world/walls-seen
 letsgo_world/walls-share-one-line
@@ -1601,6 +1619,7 @@ letsgo_world/waterfall-letsgo
 letsgo_world/waterfalls
 letsgo_world/way-in-dark
 letsgo_world/way-in-flanked
+letsgo_world/way-light-over-patch
 letsgo_world/way-out-clear
 letsgo_world/ways-out-stand-open
 letsgo_world/ways-run-on

@@ -469,6 +469,19 @@ def walk_of(zones, zone):
             for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
 
 
+def lip_over_water(corners, banks):
+    """Whether the whole triangle (zone cells) keeps within LIP of a side of its cell beyond which no bank is left out: a rock's lip that
+    leans over the water from beside it, which stays."""
+    cell = tuple(math.floor(sum(p[i] for p in corners) / 3) for i in (0, 2))
+    for n, axis in enumerate((0, 2)):
+        across = [p[axis] - cell[n] for p in corners]
+        for held, step in ((max(across) <= LIP + 1e-6, -1), (min(across) >= 1 - LIP - 1e-6, 1)):
+            beyond = (cell[0] + step, cell[1]) if n == 0 else (cell[0], cell[1] + step)
+            if held and beyond not in banks:
+                return True
+    return False
+
+
 def bank_cut(model, origin, banks):
     """(the ground triangles zone_glb leaves out over `banks`, those of ground it keeps), in the zone's cells."""
     cut, kept = [], []
@@ -477,7 +490,8 @@ def bank_cut(model, origin, banks):
             continue
         cell = tuple(math.floor(sum(p[i] for p in corners) / 3) for i in (0, 2))
         over = [(banks.get(cell), sum(p[1] for p in corners) / 3)] + [(banks[c], h) for c, h in heights_at(*corners, banks)]
-        (cut if any(water is not None and h - water > UNDER_BANK for water, h in over) else kept).append([tuple(p) for p in corners])
+        under = any(water is not None and h - water > UNDER_BANK for water, h in over) and not lip_over_water(corners, banks)
+        (cut if under else kept).append([tuple(p) for p in corners])
     return cut, kept
 
 
@@ -485,6 +499,20 @@ def middle_of(area, tri):
     """(the walk cell under the triangle's middle, the middle's height) in Let's Go units and cells."""
     mid = [sum(area[v][c] for v in tri) / 3 for c in range(3)]
     return (math.floor(mid[0] / UNITS), math.floor(mid[2] / UNITS)), mid[1]
+
+
+# A neighbour's rock leans a little over the walked cell beside it: a face that keeps this near one side of the cell hides nobody, and left out
+# it was a square hole (Mt. Moon's way out: a fifth of a cell).
+LIP = 0.25
+
+
+def along_a_side(area, tri, cell):
+    """Whether the whole triangle (Let's Go units) keeps within LIP of one side of the walk cell."""
+    for axis, at in ((0, cell[0]), (2, cell[1])):
+        across = [area[v][axis] / UNITS - at for v in tri]
+        if min(across) >= 1 - LIP - 1e-6 or max(across) <= LIP + 1e-6:
+            return True
+    return False
 
 
 def ground_at_walk(model, walk, fits=lambda over: abs(over) <= AT_WALK * UNITS):
@@ -1127,19 +1155,22 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                     a_, b_, c_ = ((area[v][0] / UNITS - ox, area[v][1] / UNITS, area[v][2] / UNITS - oz) for v in tri)
                     cell_, high = middle_of(area, tri)
                     over = [(banks.get((cell_[0] - ox, cell_[1] - oz)), high / UNITS)] + [(banks[c], h) for c, h in heights_at(a_, b_, c_, banks)]
-                    if any(water is not None and h - water > UNDER_BANK for water, h in over):
+                    if any(water is not None and h - water > UNDER_BANK for water, h in over) and not lip_over_water((a_, b_, c_), banks):
                         continue
                 if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
                     cell_, high = middle_of(area, tri)
-                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS:
+                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS and not along_a_side(area, tri, cell_):
                         continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 loose = tri[0] in rocks and shader.startswith('FieldRockShader')
                 # In a cave (where Let's Go's own picture says so; out of doors not looked at) a sloped face of a cliff that the file lays by its side set wears the side picture whatever its slope: the level tops alone
                 # carry the set's no-side mark (BUG-5e1a7c86: Mt. Moon's low stone course drawn as flat soil).
-                laid_aside = (cave and up < LEVEL_TOP and 4 in cols and source['values'].get('Tex01_UV', 0) == 1
-                              and shader.startswith(('FieldCliffShader', 'FieldRockShader')) and any(abs(cols[4][v][0] - NO_SIDE) > 0.005 for v in tri))
+                # Out of doors (BUG-5e1a7c87) the mark is another (u -0.05 v 0.95) and a cliff's lips lie apart on its picture: a face whose side
+                # corners are not one point is laid by it. A rock's tops carry no mark out of doors, so the file does not say for them.
+                sided = up < LEVEL_TOP and 4 in cols and source['values'].get('Tex01_UV', 0) == 1
+                laid_aside = sided and (shader.startswith(('FieldCliffShader', 'FieldRockShader')) and any(abs(cols[4][v][0] - NO_SIDE) > 0.005 for v in tri)
+                                        if cave else shader.startswith('FieldCliffShader') and len({tuple(round(c, 4) for c in cols[4][v][:2]) for v in tri}) > 1)
                 first = gf2glb.choose(shader, source, model, up, 0.0, rock_all=loose or laid_aside)[0]      # the ground: the grass under every face
                 shape = card(poly['material']) if 4 in cols else None
                 if shape and not shape[1]:
@@ -3231,11 +3262,13 @@ def viewed_over_walls(world, name, zone, log):
     if not os.path.isfile(path) or not os.path.isfile(model) or not zone.get('cells'):
         return zone
     with open(path, encoding='utf-8') as f:
-        bodies = json.load(f).get('bodies')
+        layer = json.load(f)
+    bodies = layer.get('bodies')
     if not bodies:
         return zone
     rows = room_views.of_room(zone['cameras'], zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
-                              log=lambda line: log('world: %s: %s' % (name, line)))
+                              log=lambda line: log('world: %s: %s' % (name, line)),
+                              people=[c for who, c in layer.get('cells', {}).items() if who.startswith('npc:')])
     new = [row for row in rows if row not in zone['cameras']]
     if not new:
         return zone
@@ -4440,6 +4473,10 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
                 continue
             own = half[2 * x, 2 * z][0]
+            # an outer turn's corner cell (lower ground on two sides that meet) is a round slope (rule R): its middle holds no rock
+            lower = lambda a, b: half.get((2 * a, 2 * b), (own,))[0] < own
+            if (lower(x - 1, z) or lower(x + 1, z)) and (lower(x, z - 1) or lower(x, z + 1)):
+                continue
             # in the snow a lump stands on a whole top: the slope to lower ground beside takes half the cell, and the lump hung in the air
             if snowy and any(half.get((2 * a, 2 * b), (own,))[0] < own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                 continue
