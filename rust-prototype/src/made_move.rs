@@ -73,6 +73,9 @@ pub struct Step {
     /// Set in play, on a child emitter's set: the frame its parent's particle bore it, from which its own movement keys count.
     #[serde(skip)]
     born_by: Option<f32>,
+    /// Set in play beside it: the parent emitter's keyed turn at that frame, which the child's own place turns with.
+    #[serde(skip)]
+    born_turn: Option<[f32; 3]>,
     pub to: f32,
     /// A particle step that started earlier than it is shown: nothing of it is drawn before this frame.
     pub from: f32,
@@ -1679,6 +1682,12 @@ fn tilted(v: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
     [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
 }
 
+/// `v` turned about x, then y, then z (radians): an emitter's keyed turn, in the order the maker says its fixed one in
+/// (MEGAHORN's horn, BUG-5e1a7c1a: z first, it lay level).
+fn turned_xyz(v: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
+    tilted(tilted(tilted(v, [x, 0., 0.]), [0., y, 0.]), [0., 0., z])
+}
+
 /// The value of keys `[time, value..]` at `t`, held before the first and after the last.
 fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -> f32 {
     let Some(first) = keys.first() else { return none };
@@ -3144,7 +3153,7 @@ impl Made {
     fn unstopped(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let (world, yaw) = origin(from);
-        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, now), self.set_roll(s.handle, from)))
+        Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, when, now), self.set_roll(s.handle, from)))
     }
 
     /// `flight` over Let's Go's plane (`Ground`): a hit is the first whole frame at or under it after being over it. At the hit
@@ -3234,7 +3243,10 @@ impl Made {
     }
 
     /// The same, from its emitter's point and in the emitter's own units.
-    fn free(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
+    /// `stood`: the frame the emitter stands at (its keyed turn and its own travel) for a part that goes with it; `when` but for the
+    /// way a part lies along, which is its own step in the emitter's axes as they are now, the emitter's travel never in it.
+    #[allow(clippy::too_many_arguments)]
+    fn free(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, stood: f32, now: f32) -> [f32; 3] {
         let follows = self.goes_with(s, e, now);
         let scale = self.emitter_scale(s, if follows { when } else { born }, now);
         let age = when - born;
@@ -3255,11 +3267,13 @@ impl Made {
         // The way out from the emitter's own axis, level before the tilt: a particle's own direction about it.
         let wide = (way[0] * way[0] + way[2] * way[2]).sqrt().max(1e-6);
         let mut outward = [way[0] / wide, 0., way[2] / wide].map(|v| v * e.outward);
-        let tilt: [f32; 3] = std::array::from_fn(|a| at_keys(&e.tilt_over, stands, a + 1, e.tilt[a]));
+        let tilt: [f32; 3] = std::array::from_fn(|a| at_keys(&e.tilt_over, since(if follows { stood } else { born }), a + 1, e.tilt[a]));
+        // (a fixed tilt the maker has put in `tilted`'s order; keys are as the file says them)
+        let turn = if e.tilt_over.is_empty() { tilted } else { turned_xyz };
         if tilt != [0.; 3] {
-            (start, out_of, outward) = (tilted(start, tilt), tilted(out_of, tilt), tilted(outward, tilt));
+            (start, out_of, outward) = (turn(start, tilt), turn(out_of, tilt), turn(outward, tilt));
         }
-        let direction = if e.tilt_over.is_empty() { e.direction } else { tilted(e.direction, tilt) };
+        let direction = if e.tilt_over.is_empty() { e.direction } else { turned_xyz(e.direction, tilt) };
         let direction = if e.spread > 0. { spread_about(direction, e.spread, [r(28), r(29)]) } else { direction };
         // The share of its speed this particle keeps, and the way straight out from the emitter.
         let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
@@ -3278,7 +3292,8 @@ impl Made {
         let (run, laid) = (run * pace, laid * pace);
         // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
         // (a child's keys count from the frame its parent's particle bore it, BUG-5e1a7c2f)
-        let moved = along_path(&e.path, if follows { when } else { born } - s.born_by.unwrap_or(s.at + e.delay));
+        let moved = along_path(&e.path, if follows { stood } else { born } - s.born_by.unwrap_or(s.at + e.delay));
+        let moved = s.born_turn.map_or(moved, |turn| turned_xyz(moved, turn));
         // Blended toward a way of the particle's own, then toward straight out from the emitter's middle through where it was born.
         let toward = |from: [f32; 3], to: [f32; 3], share: f32| -> [f32; 3] { std::array::from_fn(|a| from[a] + (to[a] * e.speed - from[a]) * share) };
         if e.way_random > 0. {
@@ -3339,8 +3354,9 @@ impl Made {
 
     /// Where a particle of `e` is at `when` (`free`), stood on the floor it bounces on: hopping after it came down, then lying.
     #[allow(clippy::too_many_arguments)]
-    fn flown(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, now: f32) -> [f32; 3] {
-        let mut at = self.free(s, e, r, born, when, now);
+    #[allow(clippy::too_many_arguments)]
+    fn flown(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, when: f32, stood: f32, now: f32) -> [f32; 3] {
+        let mut at = self.free(s, e, r, born, when, stood, now);
         if e.bounce.is_some() {
             let life = e.life * (1. - e.life_random * r(0));
             if let Some((hit, hop, floor)) = self.landed(s, e, r, born, now, life) {
@@ -3360,7 +3376,7 @@ impl Made {
         let (height, follows) = (e.floor?, self.goes_with(s, e, now));
         let floor = height * self.emitter_scale(s, if follows { born + hit } else { born }, now)[1];
         let up = e.bounce.map_or(0., |[kept, _]| {
-            let y = |age: f32| self.free(s, e, r, born, born + age, now)[1];
+            let y = |age: f32| self.free(s, e, r, born, born + age, born + age, now)[1];
             kept * (y((hit - 1.).max(0.)) - y(hit)).max(0.)
         });
         let down = -e.fall[1] * self.emitter_scale(s, born, now)[1];
@@ -3424,7 +3440,8 @@ impl Made {
             let s = if parent.path.is_empty() {
                 s
             } else {
-                by_parent = Step { born_by: Some(start), ..s.clone() };
+                let born_turn = (!grand.tilt_over.is_empty()).then(|| std::array::from_fn(|a| at_keys(&grand.tilt_over, start - (s.at - s.ahead), a + 1, 0.)));
+                by_parent = Step { born_by: Some(start), born_turn, ..s.clone() };
                 &by_parent
             };
             let mut held = births(parent, start, frame, until, keep);
@@ -3446,7 +3463,7 @@ impl Made {
             let age = (k as f32).min(life);
             // (the particle's own place about its emitter, and the floor as large as that is made then)
             let floor = height * self.emitter_scale(s, if follows { born + age } else { born }, frame)[1];
-            let y = self.free(s, e, r, born, born + age, frame)[1];
+            let y = self.free(s, e, r, born, born + age, born + age, frame)[1];
             if over && y <= floor {
                 return Some(age);
             }
@@ -3507,7 +3524,8 @@ impl Made {
             let of_its_own = if e.path.is_empty() {
                 s
             } else {
-                by_parent = Step { born_by: Some(start), ..s.clone() };
+                let born_turn = (!parent.tilt_over.is_empty()).then(|| std::array::from_fn(|a| at_keys(&parent.tilt_over, start - (s.at - s.ahead), a + 1, 0.)));
+                by_parent = Step { born_by: Some(start), born_turn, ..s.clone() };
                 &by_parent
             };
             self.particles(frame, of_its_own, n, e, fired, &there, &taken, alive, out);
@@ -3582,7 +3600,10 @@ impl Made {
             // The way it flies, from a frame of its own path about its emitter: a beam flies 0.00002 m a frame only to say its way, less than the
             // sway of the node it goes with, and lost in a battle's own numbers (its stage stands 4000 m off).
             let flight: Option<([f32; 3], f32)> = (e.draw == "stretched" || e.draw == "heading" || e.draw == "along" || e.stands == "way").then(|| {
-                let step = |from: f32, to: f32| (self.flown(s, e, &r, born, born + from, frame), self.flown(s, e, &r, born, born + to, frame));
+                // (a part that lies along its step takes the emitter as it stands now at both ends: its travel is no way of the part's)
+                let own = e.draw == "along" || e.draw == "stretched";
+                let one = |age: f32| self.flown(s, e, &r, born, born + age, if own { frame } else { born + age }, frame);
+                let step = |from: f32, to: f32| (one(from), one(to));
                 let (mut a, mut b) = step((age - 1.).max(0.), age.max(1.));
                 // (a mesh that has stopped stands on as it set out)
                 if e.stands == "way" && (0..3).all(|i| (b[i] - a[i]).abs() < 1e-3) {
@@ -3601,7 +3622,8 @@ impl Made {
                 let yaw = origin(if follows { frame } else { born }).1;
                 let roll = self.set_roll(s.handle, if follows { frame } else { born });
                 [[0., 1., 0.], [0., 0., 1.]].map(|axis| {
-                    let way = Anchor { pos: [0.; 3], yaw }.place(tilted(tilted(axis, tilt), roll));
+                    let turned = if e.tilt_over.is_empty() { tilted(axis, tilt) } else { turned_xyz(axis, tilt) };
+                    let way = Anchor { pos: [0.; 3], yaw }.place(tilted(turned, roll));
                     let far = way.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
                     way.map(|v| v / far)
                 })
@@ -9145,5 +9167,77 @@ mod placed_twice_tests {
         let (at, yaw) = made.placed("particle", 20, 20., &Stood::default(), &stand);
         assert!((at[2] - 0.7).abs() < 1e-3, "4.5 m before the foe: {at:?}");
         assert!((yaw - std::f32::consts::PI).abs() < 1e-3, "faces the foe: {yaw}");
+    }
+}
+
+#[cfg(test)]
+mod along_own_step_tests {
+    use super::*;
+
+    fn nought(_who: usize, _node: u32) -> Anchor {
+        Anchor { pos: [0.; 3], yaw: 0. }
+    }
+
+    /// One `draw` part that goes with its emitter, pushed forward by next to nothing, with `words` of its own.
+    fn part(draw: &str, words: &str) -> Made {
+        Made::parse(&format!(
+            r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+              {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":0,"pos":[0,0,0]}}]}},
+              "files":{{"f":[{{"draw":"{draw}","count":1,"every":100,"duration":1,"life":100,"size":[1,1,1],"follows":true,"push":0.001,"direction":[0,0,1]{words}}}]}}}}"#
+        ))
+        .expect("the made-up move reads")
+    }
+
+    fn way(made: &Made, frame: f32) -> [f32; 3] {
+        let sprites = made.sprites(frame, nought);
+        let way = sprites[0].along.expect("it lies along a way");
+        let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+        way.map(|v| v / far)
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3], by: f32) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < by)
+    }
+
+    /// BUG-5e1a7c1a: MEGAHORN's horn pointed down, along the way its emitter travels, which is never its own.
+    #[test]
+    fn the_emitters_travel_is_not_the_way() {
+        for draw in ["along", "stretched"] {
+            let got = way(&part(draw, r#","path":[[0,0,60,40],[20,0,0,-10]]"#), 10.);
+            assert!(near(got, [0., 0., 1.], 0.01), "{draw}: {got:?}");
+        }
+    }
+
+    /// The emitter's keyed turn is about x, then y, then z: z first, the horn lay level.
+    #[test]
+    fn keys_turn_about_x_y_z() {
+        let got = way(&part("along", r#","tilt_over":[[0,0,0.8727,1.5708]]"#), 10.);
+        assert!(near(got, [0., 0.766, 0.643], 0.01), "{got:?}");
+    }
+
+    /// The horn's own row (224.json), by the ages of the four real pictures.
+    #[test]
+    fn megahorns_horn_points_up_then_at_the_foe() {
+        let horn = part("along", r#","tilt_over":[[24,0,0.8727,1.5708],[33,0,0.733,1.3265],[43,0,0.4363,0.7854],[52,0,0,0]],"path":[[24,0,60.9,40],[50,0,0,-10],[70,0,0,-20.1]]"#);
+        for (age, want) in [(10., [0., 0.766, 0.643]), (33., [0.162, 0.649, 0.743]), (43., [0.299, 0.299, 0.906]), (60., [0., 0., 1.])] {
+            let got = way(&horn, age);
+            assert!(near(got, want, 0.01), "age {age}: {got:?}, not {want:?}");
+        }
+    }
+
+    /// A child stands where its parent's turned emitter says: the flash and the ring at the horn's tip.
+    #[test]
+    fn a_child_stands_on_its_parents_turned_axes() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+              {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":0,"pos":[0,0,0]}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[1,1,1],"follows":true,"tilt_over":[[0,0,0.8727,1.5708]]},
+                {"count":1,"every":100,"duration":1,"life":50,"size":[1,1,1],"born_of":{"emitter":0,"at":0.1,"inherit":[]},"path":[[0,0,0,35]]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let sprites = made.sprites(20., nought);
+        let of = |n: usize| sprites.iter().find(|s| s.emitter == n).expect("both are drawn").pos;
+        let got: [f32; 3] = std::array::from_fn(|i| of(1)[i] - of(0)[i]);
+        assert!(near(got, [0., 0.268, 0.225], 0.005), "{got:?}");
     }
 }
