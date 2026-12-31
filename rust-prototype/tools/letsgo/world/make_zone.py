@@ -4156,11 +4156,17 @@ def boulder_blocks(zone):
     if zone.get('kind') == 'cave':      # a cave: FireRed's drawn boulders alone, one beside the wall too (BUG-5e1a7c05)
         walked = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
         sides = ((1, 0), (-1, 0), (0, 1), (0, -1))
-        left = [(x, z) for x, z, _, _ in zone.get('boulders', ()) if cells[z][x] == '#']
-        found = [(x, z) for x, z in left if any(walked(x + a, z + b) for a, b in sides)]
-        for x, z in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
-            found += [(x + a, z + b) for a, b in sides if (x + a, z + b) in left and (x + a, z + b) not in found]
-        return [({(x, z)}, x, z, 1) for x, z in found]
+        left = [({(x + i, z + k) for i in range(wide) for k in range(deep)}, x, z, wide)
+                for x, z, wide, deep in zone.get('boulders', ()) if cells[z][x] == '#']
+        by_cell = {c: rock for rock in left for c in rock[0]}
+        found = [rock for rock in left if any(walked(x + a, z + b) for x, z in rock[0] for a, b in sides)]
+        for rock in found:      # and one behind it, in a corner of the wall (grows as it goes; BUG-5e1a7c2b): nearest the floor first
+            for a, b in sides:
+                for x, z in sorted(rock[0]):
+                    other = by_cell.get((x + a, z + b))
+                    if other and other not in found:
+                        found.append(other)
+        return found
     if not walls or zone.get('kind') not in ('town', 'route'):
         return []
     shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
@@ -4284,7 +4290,7 @@ def mounds(zone, kind, pieces, log):
     slate = {tuple(c) for c in zone.get('slate', ())}
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
-    stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
+    stones = {(b[1], b[2]): b for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else {}
     first_rock = len(out)
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
@@ -4307,17 +4313,20 @@ def mounds(zone, kind, pieces, log):
                     files |= {uri, *used}
                     taken.add((x, z))
                 continue
+            group, side = stones[x, z][0::3] if (x, z) in stones else ({(x, z)}, 1)      # a block of two by two is one rock (BUG-5e1a7c44)
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
+            if side > 1 and not lone.get('boulder'):      # a great peak: the tallest of the place's rocks
+                word = max(lone['parts'], key=lambda part: pieces.tall.get((pieces.part(lone['from'], part) or [None])[0], 0))
             made = pieces.boulder(lone['from'], x + z, *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
             uri, used, wide, _ = made
-            scale = min(1, round(1 / wide, 4)) if wide else 1
+            scale = min(side, round(side / wide, 4)) if wide else side
             floor = boulder_heights(zone)[z][x] / 100 if 'heights' in zone else 0.0
-            out.append(dict(model=uri, at=[x + 0.5, round(floor - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale, scale, scale]))
+            out.append(dict(model=uri, at=[x + side / 2, round(floor - pieces.low.get(uri, 0) * scale, 4), z + side / 2], turn=0, scale=[scale, scale, scale]))
             files |= {uri, *used}
-            taken.add((x, z))
+            taken |= group
     lumps = {tuple(c) for c in zone.get('snow_lumps_on_floor', ())}
     snow, snow_files = snow_on(zone, out[first_rock:], pieces, lumps)
     out += snow
