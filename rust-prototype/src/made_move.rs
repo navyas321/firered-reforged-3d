@@ -712,6 +712,9 @@ pub struct Emitter {
     pub speed_over: Vec<[f32; 2]>,
     /// Brilliant Diamond: what a particle's size is times by when in the emitter's run it is born [share of the run, times].
     pub size_birth: Vec<[f32; 2]>,
+    /// Brilliant Diamond: where the start size is between two curves, the lower one's [share of the run, times]; each particle's
+    /// own place between the two is its size's chance number.
+    pub size_birth_low: Vec<[f32; 2]>,
     /// Let's Go: the emitter's own size keys [its frame, x, y, z]: a particle born at one has that size in place of `size`.
     pub size_over: Vec<[f32; 4]>,
     /// Let's Go, the emitter's other animation parts, keys by its frames since its effect began (moves/FORM.md, one line each).
@@ -3449,7 +3452,14 @@ impl Made {
             let lived = if pace > 1. { ((frame / pace).floor() * pace - born).max(0.) } else { age.floor() };
             let t = if e.endless { (lived / life).fract() } else { (lived / life).min(1.) };
             let run = (born - (s.at - s.ahead + e.delay)) / e.duration.max(1.);
-            let born_size = at_keys(&e.size_birth, if e.again { run.rem_euclid(1.) } else { run }, 1, 1.);
+            let born_in = if e.again { run.rem_euclid(1.) } else { run };
+            let born_size = at_keys(&e.size_birth, born_in, 1, 1.);
+            let born_size = if e.size_birth_low.is_empty() {
+                born_size
+            } else {
+                let low = at_keys(&e.size_birth_low, born_in, 1, 1.);
+                low + (born_size - low) * r(7)
+            };
             let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
             let (over, turned, sized) = taken(born);
             let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);

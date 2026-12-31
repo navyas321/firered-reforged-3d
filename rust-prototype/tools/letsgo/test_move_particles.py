@@ -116,7 +116,7 @@ def test_a_start_size_between_two_curves_is_read():
         assert e['size'] == [100.0, 100.0, 100.0] and e['size_random'] == [0.0, 0.0, 0.0]
         assert [list(k) for k in e['size_birth']] == [[0.0, 0.1], [0.07, 0.2], [0.2, 0.6], [0.3, 1.0]]
         assert [list(k) for k in e['size_birth_low']] == [[0.0, 0.1], [0.07, 0.1], [0.2, 0.4], [0.3, 0.6]]
-        assert 'start size curve' not in e['unread']
+        assert 'start size curve' not in e.get('unread', [])
 
 
 def test_local_space_goes_with_its_system():
