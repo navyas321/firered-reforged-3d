@@ -1,0 +1,1 @@
+{"id": "cave-shore-corner-round", "areas": ["icefall_cave_entrance", "r020d0105_1", "r020d0105_2", "t004d0103"], "changes": "A cave floor's outer corner at still water is cut round, with its bank and foam", "gains": "The landings in ICEFALL CAVE, SEAFOAM ISLANDS and CERULEAN CAVE end in curves at the water", "at": "2.3.2"}
