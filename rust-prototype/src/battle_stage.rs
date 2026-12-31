@@ -4928,6 +4928,18 @@ mod tests {
         assert!(!super::battle_seen::waiting_may_show(away, false, Some(near), None, None, &[], super::home_safe()), "no Pokemon stands in it");
     }
 
+    /// BUG-5e1a7c58: RAGE's records place the camera and are told from home all the same; a move that brings a view of its own is not.
+    #[test]
+    fn a_made_move_that_places_the_camera_is_told_from_home_too() {
+        use firered_native_prototype::made_move::Made;
+        let made = || Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":160,"steps":[
+            {{"at":0,"to":0,"do":"camera_reset"}},{{"at":25,"to":74,"do":"camera_pos","relative":1,"pos":[0,50,80],"look":[0,0,0],"fov":30}}]}},"files":{{}}}}"#)).unwrap();
+        assert!(super::told_from_home(Some(&made())));
+        let mut brought = made();
+        brought.view = Some(Default::default());
+        assert!(!super::told_from_home(Some(&brought)));
+    }
+
     /// Design 12-28 test 4: a made move with only `camera_reset`, and a bar's beat, are shown from home as it stands.
     #[test]
     fn a_move_with_no_camera_and_a_falling_bar_are_seen_from_home() {
@@ -4936,7 +4948,7 @@ mod tests {
         let reset = made(r#"{"at":0,"to":0,"do":"camera_reset"}"#);
         assert!(super::told_from_home(Some(&reset)), "a reset places no camera");
         let placed = made(r#"{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[0,0,100],"look":[0,0,0]}"#);
-        assert!(!super::told_from_home(Some(&placed)));
+        assert!(super::told_from_home(Some(&placed)), "a made move that places the camera starts and ends at home too");
         let still = (bevy::math::Vec3::X, bevy::math::Vec3::Y);
         let turning = (bevy::math::Vec3::Z, bevy::math::Vec3::Y);
         assert_eq!(super::from_home((still, turning), true), still, "a bar falls in home as it stands");

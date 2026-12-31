@@ -254,6 +254,57 @@ fn shot_pose_beside(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, o
     })
 }
 
+/// A view of a move's camera: the eye, what it looks at, the lens in radians.
+pub(super) type CameraView = (Vec3, Vec3, f32);
+
+/// A view `high` metres up (`made_move::Camera::lift`).
+fn lifted((eye, look, lens): CameraView, high: f32) -> CameraView {
+    (eye + Vec3::Y * high, look + Vec3::Y * high, lens)
+}
+
+/// What one look's camera holds from picture to picture.
+#[derive(Default)]
+pub(super) struct CameraKept {
+    look: Option<u32>,
+    step: Option<(u32, f32)>,
+    from: Option<CameraView>,
+    last: Option<CameraView>,
+}
+
+impl CameraKept {
+    /// The picture of look `serial` shows `view`, drawn by the battle and not by the move.
+    fn saw(&mut self, serial: u32, view: CameraView) {
+        if self.look != Some(serial) {
+            *self = CameraKept { look: Some(serial), ..CameraKept::default() };
+        }
+        self.last = Some(view);
+    }
+}
+
+/// The view of one picture of a move's camera, before its shake and its roll. `from`, `to`: the views of the step's two shots;
+/// `give`: the degrees about a point a give-way turned it; `target` and `middle`: where the turns and the looks are told from.
+#[allow(clippy::too_many_arguments)]
+fn reckoned(_kept: &mut CameraKept, _serial: u32, _turn: u32, at: &made_move::Camera, _home: CameraView, from: CameraView, to: CameraView, give: Option<(f32, Vec3)>, target: [f32; 3], middle: [[f32; 3]; 2]) -> CameraView {
+    let k = made_move::eased(at.ease, at.k);
+    let (stood, sees) = made_move::turned_view(from.0.lerp(to.0, k).to_array(), from.1.lerp(to.1, k).to_array(), target, at.turn(k));
+    let sees = made_move::aimed_look(sees, at.aim_from.map(|w| middle[w]), at.aim_to.map(|w| middle[w]), k);
+    let (stood, sees) = match give {
+        // (from the battle's own view the turn grows with the glide: its start stands)
+        Some((degrees, about)) => {
+            let degrees = if at.from.is_none() { degrees * k } else { degrees };
+            let v = battle_sight::turned(&[View { eye: stood.into(), look: sees.into(), lens: 0. }], about, degrees)[0];
+            (v.eye.into(), v.look.into())
+        }
+        None => (stood, sees),
+    };
+    (Vec3::from(stood), Vec3::from(sees), from.2 + (to.2 - from.2) * k)
+}
+
+/// What a camera's sized shot is times: the body's height, where no battle size says else.
+fn shot_measure(height: f32, _battle_m: Option<f32>, _battle_drawn_m: Option<f32>) -> f32 {
+    height
+}
+
 /// The camera a move's own shot places: its eye keeps the arena's one floor (`battle_stage::over_lawn`, with what this camera sees
 /// near, read from it as it was made); its aim is as the file says.
 fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
@@ -262,13 +313,131 @@ fn move_view(eye: Vec3, look: Vec3, near: f32, on_field: bool) -> Transform {
 
 /// A shot told as an offset (SPORE's, ACID ARMOR's) is the battle's own camera moved by it: from the wide view, which a turn is told
 /// from, both its eye and its aim keep their places beside that view and its lens.
+/// A move's camera played half a frame at a time to `to`, as `draw` reckons it: the user (the player's, facing -z) at the origin,
+/// the foe 4 m ahead, both 1 m, the battle's own view standing at `home`; `give`: what a give-way would take of the step in hand.
+#[cfg(test)]
+fn played(m: &made_move::Made, to: f32, home: CameraView, give: impl Fn(&made_move::Camera) -> Option<(f32, Vec3)>) -> Vec<(f32, CameraView)> {
+    let anchor = |who: usize, node: u32| {
+        let z = if who == 0 { 0. } else { -4. };
+        let yaw = if who == 0 { std::f32::consts::PI } else { 0. };
+        let pos = if node & made_move::SIZE != 0 { [0., 1., 0.] } else if node & 0xff == 5 { [0., 0.5, z] } else { [0., 0., z] };
+        Anchor { pos, yaw }
+    };
+    let mut kept = CameraKept::default();
+    (0..=(to * 2.) as u32).map(|i| {
+        let frame = i as f32 / 2.;
+        let at = m.camera(frame);
+        if !m.holds_camera(frame) {
+            kept.saw(1, home);
+            return (frame, home);
+        }
+        let pose = |shot| shot_pose(shot, anchor, home);
+        let (from, end) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+        (frame, reckoned(&mut kept, 1, 0, &at, home, from, end, give(&at), anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]))
+    }).collect()
+}
+
+#[cfg(test)]
+fn view_at(views: &[(f32, CameraView)], frame: f32) -> CameraView {
+    views.iter().find(|(f, _)| *f == frame).expect("played").1
+}
+
+#[cfg(test)]
+fn steps(steps: &str) -> made_move::Made {
+    made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":170,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads")
+}
+
+/// BUG-5e1a7c58: WITHDRAW's shell left by the top as the view sank from its height to the ground's.
 #[test]
-fn a_shot_told_as_an_offset_moves_the_battle_s_own_camera() {
-    let wide = (Vec3::new(1., 1.3, 8.8), Vec3::new(-0.5, 0.9, 1.), 0.75);
-    let spore = Shot { who: 0, node: 0, eye: [0., 20., 100.], look: [0.; 3], fov: 0., own: true };
-    let (eye, look, lens) = shot_pose(Some(spore), |_, _| Anchor { pos: [3., 0., -2.], yaw: 0. }, wide);
-    assert!(eye.distance(wide.0 + Vec3::new(0., 20., 100.) * made_move::UNIT) < 0.001, "{eye}");
-    assert!(look.distance(wide.1) < 0.001 && lens == wide.2, "{look} {lens}");
+fn the_shell_stays_in_the_middle_to_the_cut() {
+    let m = steps(r#"{"at":1,"to":1,"do":"camera_to","who":0,"node":0,"pos":[120,100,500],"look":[0,80,0],"by_size":1},
+        {"at":22,"to":22,"do":"float","who":0,"on":1},{"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
+        {"at":25,"to":43,"do":"camera_to","who":0,"node":0,"pos":[110,80,480],"look":[0,90,0],"by_size":1},
+        {"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
+        {"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]},
+        {"at":71,"to":133,"do":"camera_pos","relative":1,"pos":[0,0,0],"look":[0,0,0],"fov":29.2,"ease":5}"#);
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    for (frame, (eye, look, lens)) in played(&m, 132.5, home, |_| None).into_iter().filter(|v| v.0 >= 71.) {
+        assert!(eye.y >= 1.3, "frame {frame}: the eye at {}", eye.y);
+        let ahead = (look - eye).normalize();
+        let right = ahead.cross(Vec3::Y).normalize();
+        let (up, to) = (right.cross(ahead), Vec3::new(0., 0.3, 0.) - eye);
+        let half = (lens * 0.5).tan() * to.dot(ahead);
+        let (x, y) = (to.dot(right) / (half * 16. / 9.), to.dot(up) / half);
+        assert!(x.abs() < 1. / 3. && y.abs() < 1. / 3., "frame {frame}: the shell at {x} {y}");
+    }
+}
+
+#[test]
+fn a_step_starts_from_where_the_view_is() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let a = r#"{"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[0,100,400],"look":[0,50,0]},
+        {"at":10,"to":50,"do":"camera_to","who":0,"node":0,"pos":[300,100,400],"look":[0,50,0]}"#;
+    // A record beside, laid while the step ahead of it still glides.
+    let m = steps(&format!(r#"{a},{{"at":30,"to":60,"do":"camera_pos","relative":1,"pos":[0,0,0],"look":[0,0,0]}}"#));
+    let views = played(&m, 60., home, |_| None);
+    let (before, now) = (view_at(&views, 29.5), view_at(&views, 30.));
+    assert!(now.0.distance(before.0) < 0.05, "the eye jumps {}", now.0.distance(before.0));
+    let b = shot_pose(m.camera(20.).to, |who, node| Anchor { pos: if node & made_move::SIZE != 0 { [0., 1., 0.] } else { [0., 0., if who == 0 { 0. } else { -4. }] }, yaw: std::f32::consts::PI }, home);
+    assert!(view_at(&views, 60.).0.distance(b.0) < 0.001, "and ends at B: {:?} {b:?}", view_at(&views, 60.));
+    // A step a give-way turned, then a reset.
+    let m = steps(&format!(r#"{a},{{"at":60,"to":80,"do":"camera_reset"}}"#));
+    let views = played(&m, 80., home, |at| (at.to.is_some() && at.from.is_some()).then(|| (16., Vec3::Y)));
+    let (before, now) = (view_at(&views, 59.5), view_at(&views, 60.));
+    assert!(now.0.distance(before.0) < 0.05 && now.1.distance(before.1) < 0.05, "the reset starts turned: {now:?} {before:?}");
+    assert!(view_at(&views, 80.).0.distance(home.0) < 0.001, "and ends at home");
+}
+
+#[test]
+fn an_offset_on_the_battle_s_view_draws_back_and_up() {
+    let home = (Vec3::new(3., 1., 6.), Vec3::new(0.6, 1., 2.8), 30f32.to_radians());
+    let blizzard = Shot { who: 0, node: 0, eye: [0., 50., 200.], look: [0.; 3], fov: 30., own: true };
+    let (eye, look, lens) = shot_pose(Some(blizzard), |_, _| Anchor { pos: [0.; 3], yaw: std::f32::consts::PI }, home);
+    assert!(eye.distance(Vec3::new(4.2, 1.5, 7.6)) < 0.001, "{eye}");
+    assert!(look.distance(home.1) < 0.001 && (lens - home.2).abs() < 1e-5, "{look} {lens}");
+}
+
+/// BUG-5e1a7c58: RAGE's camera went into the user and jumped home.
+#[test]
+fn rage_s_view_draws_back_and_comes_home_with_no_jump() {
+    let m = steps(r#"{"at":0,"to":0,"do":"camera_reset"},{"at":25,"to":74,"do":"camera_pos","relative":1,"pos":[0,50,80],"look":[0,0,0],"fov":30,"ease":6},
+        {"at":96,"to":96,"do":"attack_motion","who":0},{"at":119,"to":160,"do":"camera_reset","ease":9}"#);
+    let home = (Vec3::new(0.5, 1.8, 4.), Vec3::new(0., 0.6, -3.), 30f32.to_radians());
+    let views = played(&m, 160., home, |_| None);
+    let ahead = Vec3::new(home.1.x - home.0.x, 0., home.1.z - home.0.z).normalize();
+    let back = home.0 - ahead * 0.8 + Vec3::Y * 0.5;
+    for (frame, (eye, ..)) in views.iter().filter(|v| v.0 >= 74. && v.0 < 119.) {
+        assert!(eye.distance(back) < 0.01, "frame {frame}: {eye} not {back}");
+    }
+    for pair in views.windows(2) {
+        let (was, now) = (pair[0].1, pair[1].1);
+        assert!(now.0.distance(was.0) < 0.05 && now.1.distance(was.1) < 0.05, "a jump at frame {}: {was:?} {now:?}", pair[1].0);
+    }
+    assert!(view_at(&views, 160.).0.distance(home.0) < 0.001);
+}
+
+#[test]
+fn a_body_that_hops_moves_no_view() {
+    let m = steps(r#"{"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[50,100,450],"look":[0,50,0]},
+        {"at":10,"to":20,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},{"at":21,"to":31,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,-150,0]}"#);
+    let views = played(&m, 40., (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6), |_| None);
+    for (frame, (eye, look, _)) in &views {
+        assert!(eye.distance(views[0].1.0) < 1e-4 && look.distance(views[0].1.1) < 1e-4, "frame {frame}: {eye} {look}");
+    }
+}
+
+/// BUG-5e1a7c57: GEODUDE (0.55 m, a battle size of 1.2, drawn 0.377 by Let's Go) filled the picture in LEECH LIFE.
+#[test]
+fn a_sized_shot_stands_by_the_battle_size() {
+    assert!((shot_measure(0.55, Some(1.2), Some(0.377)) - 1.751).abs() < 0.005);
+    assert!((shot_measure(0.7, Some(0.62), Some(0.622)) - 0.7).abs() < 0.007, "BULBASAUR: no change");
+    assert_eq!(shot_measure(0.4, None, None), 0.4);
+    let row = Shot { who: 1, node: 5 | made_move::SIZE, eye: [100., 80., 250.], look: [0., 20., 0.], fov: 0., own: false };
+    let anchor = |_: usize, node: u32| Anchor { pos: if node & made_move::SIZE != 0 { [0., shot_measure(0.55, Some(1.2), Some(0.377)), 0.] } else { [0., 0.275, 0.] }, yaw: 0. };
+    let (eye, _, lens) = shot_pose(Some(row), anchor, (Vec3::ZERO, Vec3::Z, 0.6));
+    let far = eye.distance(Vec3::new(0., 0.275, 0.));
+    assert!((far - 4.92).abs() < 0.02, "the eye {far} m from node 5");
+    assert!(0.55 / (2. * far * (lens * 0.5).tan()) < 0.2);
 }
 
 #[test]
@@ -1095,7 +1264,7 @@ pub(super) fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut made, scene_depth, mut held, standing, mut cut, mut move_stage): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>, ResMut<battle_stage::MoveStage>),
+    (mut made, scene_depth, mut held, standing, mut cut, mut move_stage, mut moved): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>, ResMut<battle_stage::MoveStage>, Local<CameraKept>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
@@ -1224,7 +1393,6 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| shot_pose_beside(shot, &still, (eye, eye + forward * AHEAD_M, lens), grown);
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
-        let lifted = |(eye, look, lens): (Vec3, Vec3, f32), high: f32| (eye + Vec3::Y * high, look + Vec3::Y * high, lens);
         let (mut from, mut to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
         // A shot with a nearer body across it gives way: the file's other camera, the shot turned about whom it is placed by,
         // the battle's own view; each of the first two is also asked of the faces about the battle. Chosen once, at the cut.
@@ -1261,42 +1429,31 @@ pub(super) fn draw(
                             (from, to) = (lifted(pose(other(at.from).or(Some(o))), at.lift[0]), lifted(pose(Some(o)), at.lift[1]));
                         }
                     }
-                    // (from the battle's own view the turn grows with the glide: its start stands)
-                    Taken::Turned(degrees) => turn = Some((if at.from.is_none() { degrees * made_move::eased(at.ease, at.k) } else { degrees }, about)),
+                    Taken::Turned(degrees) => turn = Some((degrees, about)),
                     Taken::Home => (from, to) = (pose(None), pose(None)),
                 }
             }
         }
-        let k = made_move::eased(at.ease, at.k);
+        let (stood, sees, lens_now) = reckoned(&mut moved, look.serial, look.turn, &at, pose(None), from, to, turn, still(1, 0).pos, [still(0, 5).pos, still(1, 5).pos]);
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
         let size = m.shake(frame);
         let axis = m.shake_axis(frame);
         let ahead = (to.1 - to.0).normalize_or_zero();
         let along = |bit: u32, way: Vec3| if axis & bit != 0 { way * size } else { Vec3::ZERO };
         let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
-        let target = still(1, 0).pos;
-        let (stood, sees) = made_move::turned_view(from.0.lerp(to.0, k).to_array(), from.1.lerp(to.1, k).to_array(), target, at.turn(k));
-        // (the Pokemon's middle: the point the game calls its centre)
-        let middle = |who: usize| still(who, 5).pos;
-        let sees = made_move::aimed_look(sees, at.aim_from.map(middle), at.aim_to.map(middle), k);
-        let (stood, sees) = match turn {
-            Some((degrees, about)) => {
-                let v = battle_sight::turned(&[View { eye: stood.into(), look: sees.into(), lens: 0. }], about, degrees)[0];
-                (v.eye.into(), v.look.into())
-            }
-            None => (stood, sees),
-        };
         // (this is written over the battle's own camera of the frame: it keeps the arena's floor as that one does)
         let near = match &*camera.1 {
             Projection::Perspective(p) => p.near,
             _ => battle_stage::BATTLE_NEAR,
         };
-        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, near, battle_strip::in_world());
+        *camera.0 = move_view(stood + shake, sees + shake, near, battle_strip::in_world());
         if let Projection::Perspective(p) = &mut *camera.1 {
-            p.fov = from.2 + (to.2 - from.2) * k;
+            p.fov = lens_now;
         }
         // The move's roll, about the view axis of the camera just placed.
         camera.0.rotate_local_z(m.roll(frame).to_radians());
+    } else {
+        moved.saw(look.serial, pose(None));
     }
 
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.

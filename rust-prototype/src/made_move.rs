@@ -1099,6 +1099,8 @@ pub const SIZE: u32 = 0x200;
 /// Asked with `SIZE`: the Pokemon's battle size where the catalog holds one (`Catalog::battle_size`), for what a move sizes by the
 /// body; the camera takes the drawn height.
 pub const BATTLE: u32 = 0x400;
+/// Asked with `SIZE`: what a camera's shot sized by the body is times (`made_play::shot_measure`).
+pub const SHOT: u32 = 0x800;
 
 /// The points on the ground under a Pokemon (`made_play::on_ground`).
 fn on_ground_node(node: u32) -> bool {
@@ -1107,6 +1109,11 @@ fn on_ground_node(node: u32) -> bool {
 
 pub fn body_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE).pos[1]
+}
+
+/// What a camera's sized shot is times.
+pub fn shot_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
+    anchor(who.min(1), SIZE | SHOT).pos[1]
 }
 
 /// What a particle set or a model is times where the file sizes it by the body (`by_size`): the Pokemon's battle size, no more than 1
@@ -1226,6 +1233,10 @@ pub struct Camera {
     /// The metres the user stood up to when the view before and the view now were placed (`hop`): a view placed by its ground point
     /// is that much higher.
     pub lift: [f32; 2],
+    /// The first frame of the step in hand (0 before any), and whether that step turns or aims the view that stands rather than
+    /// placing one (`camera_pan`, `camera_orbit`, `camera_look_at`).
+    pub since: f32,
+    pub turns: bool,
 }
 
 impl Camera {
@@ -1985,18 +1996,18 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2] };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
             // A pan or an orbit turns whatever view stands, and holds until the next camera step.
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2] };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2], since: s.at, turns: true };
                 continue;
             }
             if s.what == "camera_look_at" {
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2] };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2], since: s.at, turns: true };
                 continue;
             }
             let to = match s.what.as_str() {
@@ -2020,7 +2031,7 @@ impl Made {
                 Some(t) if s.what == "camera_to" && t.who == 0 && matches!(t.node & !SIZE, 0 | 16) && !t.own => self.hop(s.at, t.look[1] < 0.),
                 _ => 0.,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high] };
+            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false };
         }
         now
     }
@@ -6287,6 +6298,26 @@ mod tests {
         assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
         assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
         assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
+    }
+
+    /// BUG-5e1a7c58: WITHDRAW's shot is told from where the raised body stands; the record beside it that narrows the lens keeps
+    /// that height.
+    #[test]
+    fn a_step_beside_a_raised_shot_keeps_its_height() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":135,"steps":[
+                {"at":22,"to":22,"do":"float","who":0,"on":1},
+                {"at":22,"to":44,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,150,0]},
+                {"at":44,"to":82,"do":"camera_to","who":0,"node":0,"pos":[50,0,450],"look":[0,-100,0],"by_size":1},
+                {"at":45,"to":61,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,0,0]},
+                {"at":60,"to":60,"do":"visible","who":0,"on":0},
+                {"at":71,"to":133,"do":"camera_pos","relative":1,"pos":[0,0,0],"look":[0,0,0],"fov":29.2}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        for frame in [100., 132.] {
+            let lift = m.camera(frame).lift;
+            assert!((lift[0] - 1.5).abs() < 0.05 && (lift[1] - 1.5).abs() < 0.05, "frame {frame}: {lift:?}");
+        }
     }
 
     /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
