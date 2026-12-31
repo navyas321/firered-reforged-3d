@@ -768,6 +768,7 @@ pub(super) fn can_open(
         && !p.title
         && !battle.active
         && !returning
+        && !s.game.screen_held
         && field_screen::field_takes_keys(field, &s.game)
         && !s.game.busy()
         && !session.state.party.is_empty()
@@ -1686,6 +1687,41 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
 
 #[cfg(test)]
 mod tests {
+    /// Under a warp's black the Team screen does not open; from the light's start it does (BUG-5e1a7c68).
+    #[test]
+    fn the_party_waits_for_the_light_after_a_warp() {
+        use super::*;
+        use firered_native_prototype::core;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        session.state.party = vec![Pokemon::create(&d, &mut rng, d.ids["SPECIES_CHARMANDER"], 30, 31, Some(0), core::OtId::Player, 1).unwrap()];
+        let mut sim = super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let (p, field) = (Preferences::load(Default::default()), field_screen::Field::new(0));
+        let battle = battle_screen::Screen::new(false);
+        sim.game.screen_held = true;
+        assert!(!can_open(&p, &sim, &battle, false, &field, &session), "in the black");
+        sim.game.screen_held = false;
+        assert!(can_open(&p, &sim, &battle, false, &field, &session), "as the light begins");
+    }
+
     /// The Move Reminder's two halves (Two Island's Move Maniac): the chooser answers how many level-up moves the Pokemon can remember, the list is the
     /// kind's level-up moves it does not know (not MOVE MEMORY's forgotten ones), a move learned closes the screen when its line is read and answers
     /// VAR_0x8004 = 1, and leaving the list answers 0.
