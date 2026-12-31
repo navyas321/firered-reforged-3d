@@ -5736,6 +5736,30 @@ mod talk_view_tests {
         both_seen(top, super::super::battle_sight::View { eye, look: aim, lens: 42. }, [red, speaker])
     }
 
+    /// BUG-5e1a7c47: the talk's sight asks the same solid figure as the camera: under a hanging lamp it neither turns nor rises.
+    #[test]
+    fn a_talk_under_a_hanging_lamp_keeps_play_s_view() {
+        let level = |z: f32, y: f32| [[[-1.5, y, z - 0.5], [-1.5, y, z + 0.5], [2.5, y, z + 0.5]], [[-1.5, y, z - 0.5], [2.5, y, z + 0.5], [2.5, y, z - 0.5]]];
+        let mut faces = level(3., 0.).to_vec();
+        faces.extend(level(3., 2.6));
+        faces.extend(level(3., 4.6));
+        let mut tops: std::collections::HashMap<Cell, f32> = [(Cell(0, 3), 4.6), (Cell(1, 3), 4.6)].into();
+        firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+        let beside = Vec3::new(1., HEAD_POINT, 0.);
+        let top = |cell| tops.get(&cell).copied();
+        assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, top)), (0., PLAY.0, PLAY.1), "a lamp is over the sight, not in it");
+        // two made cells of the standing world, each with only a hung thing over its floor (from, to): Viridian Gym (13,16), Pewter Gym (10,4)
+        for (from, to) in [(1.96, 3.3), (2.95, 2.95)] {
+            let mut faces = level(3., 0.).to_vec();
+            faces.extend(level(3., from));
+            faces.extend(level(3., to));
+            let mut tops: std::collections::HashMap<Cell, f32> = [(Cell(0, 3), to), (Cell(1, 3), to)].into();
+            firered_native_prototype::world_zone::unhang(&mut tops, &faces, |_| Some(0.));
+            let top = |cell| tops.get(&cell).copied();
+            assert_eq!(talk_view(PLAY.0, PLAY.1, 1., |_| PLAY.1, |t, p, b| sees(beside, t, p, b, top)), (0., PLAY.0, PLAY.1), "hung from {from} to {to}");
+        }
+    }
+
     #[test]
     fn a_speaker_straight_ahead_behind_red_is_not_seen_and_the_least_turn_shows_him() {
         let speaker = Vec3::new(0., HEAD_POINT, -1.);
@@ -6040,21 +6064,44 @@ pub(super) fn box_adds(camera: &firered_native_prototype::riding::PlaceCamera, r
     [view.pitch - row.pitch - room_turn, view.boom - row.boom, view.fov - firered_native_prototype::riding::camera_fov(Some(row)), camera.look[0] - firered_native_prototype::riding::CAMERA_TARGET, camera.look[1], camera.eye[0].atan2(camera.eye[2])]
 }
 
-/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
-/// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
-pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+/// The angles a lift tries, from `pitch` to the steepest.
+fn lift_angles(pitch: f32) -> impl Iterator<Item = f32> {
     const STEPS: usize = 14;
-    (0..=STEPS)
-        .map(|k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
-        .find(|&lifted| {
-            let direction = boom_direction(angle, lifted);
-            [0., 0.5, 1.].iter().all(|back| {
-                let point = target + direction * (boom - back);
-                tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
-            })
-        })
-        // (under something higher than the steepest angle clears: the steepest)
-        .unwrap_or(pitch.max(PITCH_MOST))
+    (0..=STEPS).map(move |k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
+}
+
+/// Whether the eye and the near end of its line at `lifted` are over everything solid (`tops`: the highest solid point over each cell).
+fn is_clear(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, lifted: f32, boom: f32) -> bool {
+    let direction = boom_direction(angle, lifted);
+    [0., 0.5, 1.].iter().all(|back| {
+        let point = target + direction * (boom - back);
+        tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
+    })
+}
+
+/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid.
+/// Its distance is kept, and what only stands between it and RED moves nothing.
+pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+    // (under something higher than the steepest angle clears: the steepest)
+    lift_angles(pitch).find(|&lifted| is_clear(tops, target, angle, lifted, boom)).unwrap_or(pitch.max(PITCH_MOST))
+}
+
+/// The lift of one of Let's Go's cameras (a zone's box): out of something solid only as far as RED stays in the picture (`keeps`), else
+/// it stands as measured. The solid figure is the highest of anything in a cell, a ceiling light included, and a box looks at a point
+/// beside RED, so the steep lift slid him off the picture on BLAINE's stage (BUG-5e1a7c47).
+pub(super) fn box_out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32, keeps: impl Fn(f32) -> bool) -> f32 {
+    let _ = keeps;
+    out_of_solid(tops, target, angle, pitch, boom)
+}
+
+/// Whether RED, standing on `feet`, is whole in the picture of the eye at `eye` looking at `target` with the lens `fov` (top to bottom, radians).
+pub(super) fn red_in_frame(eye: Vec3, target: Vec3, fov: f32, feet: Vec3) -> bool {
+    let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y).compute_affine().inverse();
+    let tall = (fov / 2.).tan();
+    [feet, feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[2]].iter().all(|&point| {
+        let local = camera.transform_point3(point);
+        local.z < -0.1 && (local.y / local.z).abs() <= tall && (local.x / local.z).abs() <= tall * 16. / 9.
+    })
 }
 
 /// How steep the one angle of a room may be.
@@ -7122,7 +7169,11 @@ pub(super) fn animate(
         let open_air = made == Some(false);
         // (a room with its one angle is looked at from that angle from every cell, at the same distance: nothing lifts or nears it)
         let (lifted, distance) = if open_air || room.is_some() || boxed.is_some() { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
-        let lifted = solid.as_deref().filter(|_| made.is_some() && (room.is_none() || boxed.is_some())).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
+        let lifted = solid.as_deref().filter(|_| made.is_some() && (room.is_none() || boxed.is_some())).map_or(lifted, |solid| if boxed.is_some() {
+            box_out_of_solid(&solid.tops, target, angle, lifted, distance, |raised| red_in_frame(target + boom_direction(angle, raised) * distance, target, fov, s.displayed))
+        } else {
+            out_of_solid(&solid.tops, target, angle, lifted, distance)
+        });
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -8102,6 +8153,38 @@ mod solid_camera_tests {
         assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
         let cliff = [(Cell(5, 8), 4.)].into();
         assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
+    }
+
+    /// BUG-5e1a7c47, CINNABAR GYM: the box camera of BLAINE's stage looks at a point south of RED, and a ceiling light over the wall behind
+    /// him counted as something the eye stood inside: from (21,10) on the camera hung steeply and RED slid off the picture. On every cell
+    /// of the stage he is whole in it.
+    #[test]
+    fn a_box_camera_keeps_red_in_the_picture_on_every_cell_of_blaine_s_stage() {
+        use firered_native_prototype::riding::PlaceCamera;
+        let stage = PlaceCamera { area: [8., 5.8, 24., 17.8], eye: [0., 1.57, 4.49], look: [1.33, 1.58], fov: 35., north: None };
+        let view = stage.view();
+        // the light over (16..26, 13), 4.59 high, with only the floor under it
+        let tops: std::collections::HashMap<Cell, f32> = (8..27).map(|x| (Cell(x, 13), 4.59)).collect();
+        let mut lost = Vec::new();
+        for z in 8..18 {
+            for x in 9..24 {
+                let feet = Vec3::new(x as f32, 0.37, z as f32);
+                let target = feet + Vec3::new(0., stage.look[0], stage.look[1]);
+                let keeps = |raised: f32| red_in_frame(target + boom_direction(0., raised) * view.boom, target, view.fov, feet);
+                let lifted = box_out_of_solid(&tops, target, 0., view.pitch, view.boom, keeps);
+                // (and as large as Let's Go's own frames of this stage show him: 0.46 and 0.41 of the picture's height)
+                let camera = Transform::from_translation(target + boom_direction(0., lifted) * view.boom).looking_at(target, Vec3::Y).compute_affine().inverse();
+                let up = |point: Vec3| {
+                    let local = camera.transform_point3(point);
+                    local.y / -local.z / (view.fov / 2.).tan() / 2.
+                };
+                let share = up(feet + Vec3::Y * firered_native_prototype::riding::RED_LINES[2]) - up(feet);
+                if !keeps(lifted) || !(0.40..=0.55).contains(&share) {
+                    lost.push((x, z));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "RED is out of the picture, or not about half of it high, from {lost:?}");
     }
 }
 

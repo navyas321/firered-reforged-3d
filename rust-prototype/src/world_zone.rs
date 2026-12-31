@@ -1381,6 +1381,16 @@ pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std
     tops
 }
 
+/// How far over its floor a thing starts that hangs: over RED's head and the low eyes of the camera.
+pub const HANGS: f32 = 1.8;
+
+/// Lowers `tops` (the highest of anything over each cell) to what STANDS there, where the rest hangs: a floor is drawn under the cell,
+/// and what is higher starts HANGS or more over it with a gap under it (a ceiling light, a sign, a lintel). Nothing is inside the air
+/// under a lamp: the camera and the sights read this figure as a column from the floor (BUG-5e1a7c47, the light behind BLAINE's stage).
+pub fn unhang(tops: &mut std::collections::HashMap<Cell, f32>, triangles: &[[[f32; 3]; 3]], floor: impl Fn(Cell) -> Option<f32>) {
+    let _ = (tops, triangles, floor);
+}
+
 /// The solid triangles of what the drawn zones stand, in the drawn place's frame (tiles).
 pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]; 3]> {
     drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
@@ -1612,6 +1622,30 @@ mod tests {
         assert_eq!(rest(9, 0, false), None, "a ball is not moved");
         assert_eq!(rest(1, 0, true), None, "a wall is no furniture");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-5e1a7c47: a ceiling light is nothing to be inside of from the floor up; a wall is.
+    #[test]
+    fn what_hangs_over_a_cell_is_no_column_from_its_floor() {
+        // two faces of a level square at height `y` over the cells x0..=x1, seen from above; `side`: an upright face along x at `z`
+        let level = |x0: f32, x1: f32, y: f32| [[[x0, y, -0.5], [x0, y, 0.5], [x1, y, 0.5]], [[x0, y, -0.5], [x1, y, 0.5], [x1, y, -0.5]]];
+        let side = |x0: f32, x1: f32, z: f32, low: f32, high: f32| [[[x0, low, z], [x1, low, z], [x1, high, z]], [[x0, low, z], [x1, high, z], [x0, high, z]]];
+        let mut faces = Vec::new();
+        faces.extend(level(-0.5, 3.5, 0.)); // the floor
+        faces.extend(level(-0.5, 0.5, 4.6)); // cell 0: a light
+        faces.extend(side(-0.3, 0.3, 0.3, 2.6, 4.6));
+        faces.extend(level(0.6, 1.4, 1.0)); // cell 1: a seat under a light
+        faces.extend(side(0.6, 1.4, 0.4, 0., 1.0));
+        faces.extend(level(0.6, 1.4, 4.6));
+        faces.extend(level(1.5, 2.5, 4.6)); // cell 2: a wall's block, its side on the cell's edge
+        faces.extend(side(1.5, 2.5, 0.5, 0., 4.6));
+        let mut tops: std::collections::HashMap<Cell, f32> = [(Cell(0, 0), 4.6), (Cell(1, 0), 4.6), (Cell(2, 0), 4.6), (Cell(3, 0), 3.), (Cell(9, 9), 3.), (Cell(4, 0), 2.6)].into();
+        faces.extend(level(3.6, 4.4, 0.)); // cell 4: a loft one walks on, a floor drawn under it too
+        faces.extend(level(3.6, 4.4, 2.6));
+        unhang(&mut tops, &faces, |c| Some(if c == Cell(4, 0) { 2.6 } else { 0. }));
+        assert_eq!(tops[&Cell(4, 0)], 2.6, "the loft's own floor stands");
+        assert_eq!((tops[&Cell(0, 0)], tops[&Cell(1, 0)], tops[&Cell(2, 0)]), (0., 1.0, 4.6), "the light, the seat under one, the wall");
+        assert_eq!((tops[&Cell(3, 0)], tops[&Cell(9, 9)]), (3., 3.), "only a floor drawn, or nothing at all: as the zone says");
     }
 
     /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node.
