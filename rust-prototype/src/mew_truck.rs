@@ -84,6 +84,41 @@ pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
     done
 }
 
+/// The truck starts slowly, rolls and comes to rest: the share of its way at the share `t` of the push's time.
+pub fn roll(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// The share of its way the truck has rolled, eased as it is drawn; None while it stands.
+pub fn rolling(actors: &Actors) -> Option<f32> {
+    actors.actors.iter().find(|a| a.present && a.object.script == TRUCK_SCRIPT)?.own_step().map(|(_, _, share)| roll(share))
+}
+
+/// What of the dock is drawn now (truck_draw.rs): the truck, the statue and the gate, each where it is this frame: its id, kind, place and facing.
+pub fn drawn(actors: &Actors) -> Vec<(u16, &'static str, [f32; 2], Cell)> {
+    let table = crate::people_models::table();
+    let kind = |g: &str| ["MEW_TRUCK", "MEW_SWITCH", "MEW_GATE"].into_iter().find(|k| *k == table.kind(g));
+    let mut out: Vec<(u16, &'static str, [f32; 2], Cell)> = actors.actors.iter().filter(|a| a.present && a.visible)
+        .filter_map(|a| Some((a.object.local_id, kind(&a.object.graphics)?, actors.displayed(a.object.local_id)?.0, a.facing))).collect();
+    let Some(truck) = actors.actors.iter().find(|a| a.present && a.object.script == TRUCK_SCRIPT) else { return out };
+    // A rolling truck starts slowly and comes to rest, on the way its step goes.
+    if let Some((from, to, share)) = truck.own_step() {
+        if let Some(d) = out.iter_mut().find(|d| d.0 == truck.object.local_id) {
+            let t = roll(share);
+            d.2 = [from.0 as f32 + (to.0 - from.0) as f32 * t, from.1 as f32 + (to.1 - from.1) as f32 * t];
+        }
+    }
+    // The statue stands under the truck from the start, on the cell it will have once the truck has come to rest (its object is not there
+    // yet, so A finds nothing): the truck rolls off it (BUG-5e1a7c71).
+    if !out.iter().any(|d| d.1 == "MEW_SWITCH") {
+        if let Some(a) = actors.actors.iter().find(|a| kind(&a.object.graphics) == Some("MEW_SWITCH")) {
+            out.push((a.object.local_id, "MEW_SWITCH", [a.object.at.0 as f32, a.object.at.1 as f32], a.facing));
+        }
+    }
+    out
+}
+
 /// The gate across the departed ship's gangway, in the made world (BUG-5e1a7bdd): three spans of the dock's own rail, four of its posts and
 /// the ropes between, cut from Let's Go's harbour model by the parts' names. Model cells; the rail runs along z there. Turned across the
 /// gangway it reaches from one side rope to the other: the made dock is three cells wide, its ropes 3.5 apart.
@@ -227,6 +262,49 @@ mod tests {
         // Once MEW is beaten or caught (its own flag) it does not wait again.
         state.events.flag_set(crate::own_scenes::term("FLAG_GAME_LEGEND_MEW").unwrap().0 as u16);
         assert!(!waits(&state), "MEW is there once");
+    }
+
+    /// BUG-5e1a7c71 (owner 12-31: "the moving truck and statue appearing still looks janky"): the statue is drawn under the truck from
+    /// the start and is uncovered as it rolls, never gone for a frame; it answers only once the truck has come to rest; RED walks into
+    /// the push for as long as the truck rolls; the truck starts slowly and comes to rest.
+    #[test]
+    fn the_statue_is_under_the_truck_all_along_and_red_pushes_while_it_rolls() {
+        let (data, scripts, core) = (Data::source(), Scripts::source(), Core::source());
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut state = State::new(&core, 5, 6);
+        state.rules = Some(Rules::modern());
+        state.events.flag_set(NATIONAL_DEX);
+        let mut actors = Actors::default();
+        actors.load(&data, DOCK, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let of = |actors: &Actors, kind: &str| drawn(actors).into_iter().find(|d| d.1 == kind).map(|d| (d.0, d.2));
+        let (statue, at) = of(&actors, "MEW_SWITCH").expect("the statue stands under the truck before the push");
+        assert_eq!(at, [55.0, 3.0]);
+        let mut game = Game::new(&world, DOCK);
+        (game.position, game.facing, game.strength) = (Cell(54, 3), EAST, true);
+        game.tick(&world, Input { direction: Some(EAST), run: false, interact: false });
+        let (from, way) = game.pending_push.take().expect("the push begins");
+        assert!(actors.push_boulder(from, way));
+        let answers = |actors: &Actors| actors.actors.iter().any(|a| a.present && a.object.script == "OwnScene_MewSwitch");
+        let (mut xs, mut settled) = (vec![of(&actors, "MEW_TRUCK").unwrap().1[0]], false);
+        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+            game.tick(&world, Input::default());
+            actors.tick(&scripts, &mut game, &Around { world: &world, frozen: false, selected: 0 }).unwrap();
+            if settle(&mut actors, &mut state) {
+                settled = true;
+                actors.spawn_cleared(&state);
+            }
+            assert_eq!(of(&actors, "MEW_SWITCH"), Some((statue, [55.0, 3.0])), "the statue is never gone from its cell");
+            assert_eq!(answers(&actors), settled, "it answers only once the truck rests");
+            let x = of(&actors, "MEW_TRUCK").unwrap().1[0];
+            if x > *xs.last().unwrap() && x < 56.0 {
+                assert!(crate::strength::push_pace(&game).is_some(), "RED pushes while the truck rolls, at {x}");
+            }
+            xs.push(x);
+        }
+        assert!(settled && crate::strength::push_pace(&game).is_none(), "he stops with the truck");
+        let steps: Vec<f32> = xs.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0.0001).collect();
+        assert!(steps.len() > 20 && steps[0] < steps[steps.len() / 2] * 0.5 && steps[steps.len() - 1] < steps[steps.len() / 2] * 0.5, "slow, rolling, slow: {steps:?}");
     }
 
     /// On a made harbour the truck stands where the layers put it, on open floor: it still goes one way only, east, and onto its own
