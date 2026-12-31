@@ -59,6 +59,21 @@ def test_the_grunt_of_the_hideout_s_first_basement():
     assert (x0, z0, x1, z1) == (6, 16, 11, 19), out
 
 
+def test_the_step_a_box_is_led_by_takes_no_cell_one_is_spoken_to_from_over_a_counter():
+    cells, set_ = ['.' * 14, '.' * 14, '#' * 14], wall(0, 14, 2, 3)
+    who, ask = (3, 1), [(2, 1), (4, 1), (3, 0)]
+    plain = room_views.of_room([ROOM], cells, None, [body(who, ask)], set_)[0]['box']
+    cell = (plain[0], 1)
+    assert cell not in ask, 'led a step west of the cells asked: %s' % plain
+    # One stands two cells north of that led step, a counter between: from there he keeps the room's own camera.
+    clerk = (plain[0], -1)
+    cells = ['.' * plain[0] + '#' + '.' * (13 - plain[0]), *cells[1:]]
+    assert cell in room_views.across([clerk], set(sightline.walked_of(cells)))
+    rows = room_views.of_room([ROOM], cells, None, [body(who, ask)], set_, people=[clerk])
+    assert sightline.taken([ROOM] + rows, cell) == ROOM, rows
+    assert all(seen([ROOM] + rows, c, who, set_) >= 0.5 for c in ask), rows
+
+
 def test_the_maker_writes_the_raised_view_into_the_room_s_zone(tmp_path, monkeypatch):
     from world import make_zone
     (tmp_path / 'layers').mkdir()

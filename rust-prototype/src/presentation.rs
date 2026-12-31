@@ -5821,6 +5821,22 @@ pub(super) fn both_seen(top: impl Fn(Cell) -> Option<f32>, view: super::battle_s
         .iter()
         .all(|&(point, other)| in_picture(point) && !body(other).crosses(view.eye, point) && heads_seen(&top, view.eye, &[point]))
 }
+/// Whether a talk's view shows the speaker's face: in the picture above the text box, under no solid top and not behind RED's body.
+/// RED covering his chest hides him not: Let's Go's own talks are so (D-1917). `heads` as for `both_seen`.
+pub(super) fn face_seen(top: impl Fn(Cell) -> Option<f32>, view: super::battle_sight::View, heads: [Vec3; 2]) -> bool {
+    let [red, speaker] = heads;
+    let ahead = (view.look - view.eye).normalize();
+    let right = ahead.cross(Vec3::Y).normalize();
+    let up = right.cross(ahead);
+    let half = (view.lens.to_radians() / 2.).tan();
+    let text_box = -1. + 2. * (super::ui_tokens::TEXT_BOX_BOTTOM + super::ui_tokens::TEXT_BOX_H) / 720.;
+    // (his face stands a little over the head point, our figure; RED's body reaches his cap's top)
+    let face = speaker + Vec3::Y * 0.15;
+    let v = face - view.eye;
+    let far = v.dot(ahead) * half;
+    let body = super::battle_sight::Stand { feet: red - Vec3::Y * HEAD_POINT, height: firered_native_prototype::riding::RED_LINES[2], radius: super::battle_stage::PERSON_RADIUS };
+    far > 0. && v.dot(right).abs() <= far * 16. / 9. && v.dot(up) <= far && v.dot(up) >= far * text_box && !body.crosses(view.eye, face) && heads_seen(top, view.eye, &[face])
+}
 /// `both_seen` of the camera as the game has it: `lens` is its field of view in radians, a sight's `View` counts in degrees.
 pub(super) fn talk_sees(top: impl Fn(Cell) -> Option<f32>, eye: Vec3, look: Vec3, lens: f32, heads: [Vec3; 2]) -> bool {
     both_seen(top, super::battle_sight::View { eye, look, lens: lens.to_degrees() }, heads)
@@ -5903,6 +5919,33 @@ mod talk_view_tests {
         }
         assert!(!talk_held(false, true, false, red, red + Vec3::new(-8., 0., 0.)), "out of RED's reach");
         assert!(talk_held(true, false, true, red, red + Vec3::new(0., 0., 8.)), "a sighting's trainer walking up");
+    }
+    /// BUG-5e1a7c7f: the NURSE, two cells straight ahead over her counter, in a Center's resting view (15 degrees down, 5.5 off):
+    /// RED covers her chest, her face stands over his cap: she is not hidden and the view stays. One whose face is behind him is.
+    #[test]
+    fn a_speaker_whose_face_shows_over_red_is_not_hidden() {
+        let red = Vec3::Y * HEAD_POINT;
+        let eye = red + boom_direction(0., 15_f32.to_radians()) * 5.5;
+        let view = super::super::battle_sight::View { eye, look: red, lens: 34.5 };
+        let nurse = red - Vec3::Z * 2.;
+        assert!(!both_seen(|_| None, view, [red, nurse]), "her chest is behind him");
+        assert!(face_seen(|_| None, view, [red, nurse]), "her face is over his cap");
+        assert!(!face_seen(|_| None, view, [red, red - Vec3::Z * 0.8]), "a short way ahead he covers the face");
+        assert!(!face_seen(|_| None, view, [red, red - Vec3::X * 9.]), "out of the picture");
+    }
+    /// BUG-5e1a7c7f: the NURSE, two cells straight ahead over her counter, in Let's Go's own view of a Center (eye 2.44 up and 4.4
+    /// south of his feet, looking 1.33 up): RED covers her chest, her face stands over his cap, as in Let's Go's picture
+    /// (reference/talk-views-1231): she is not hidden and the view stays. One whose face is behind him is.
+    #[test]
+    fn a_speaker_whose_face_shows_over_red_is_not_hidden() {
+        let (red, aim) = (Vec3::Y * HEAD_POINT, Vec3::Y * 1.333);
+        let view = super::super::battle_sight::View { eye: Vec3::new(0., 2.44, 4.395), look: aim, lens: 35. };
+        let nurse = red - Vec3::Z * 2.;
+        assert!(!both_seen(|_| None, view, [red, nurse]), "her chest is behind him");
+        assert!(face_seen(|_| None, view, [red, nurse]), "her face is over his cap");
+        assert!(!face_seen(|_| None, view, [red, red - Vec3::Z * 0.8]), "a short way ahead he covers the face");
+        assert!(!face_seen(|_| None, view, [red, red - Vec3::X * 9.]), "out of the picture");
+        assert!(!face_seen(|c| (c == Cell(0, -1)).then_some(3.), view, [red, nurse]), "behind a wall");
     }
     /// RED on cell 0,0, the speaker one cell `ahead` (z), flat ground; the eye of a view of the pair, and whether it sees both.
     fn sees(speaker: Vec3, turn: f32, pitch: f32, boom: f32, top: impl Fn(Cell) -> Option<f32>) -> bool {
@@ -7337,6 +7380,18 @@ pub(super) fn animate(
         // (a box of two eyes slides between them as he walks it: by where he is drawn, not by the cell's step)
         let boxed = made.and_then(|_| firered_native_prototype::riding::camera_in(&s.world.map(&s.game.map).cameras, s.game.position)).map(|c| c.seen(s.displayed.z + 0.5));
         let wanted = boxed.zip(row).map_or([0.; 6], |(c, row)| box_adds(&c, row, pitch - firered_native_prototype::riding::camera_pitch(p.pitch, Some(row)) - sky_pitch));
+        // A talk whose speaker's face the resting view shows keeps that view: no turn and no aim between them (BUG-5e1a7c7f). A
+        // sighting's trainer is framed as ever.
+        let pair = pair.filter(|&(at, _)| {
+            let red = head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]);
+            let [add_pitch, add_boom, add_fov, add_up, add_south, add_angle] = wanted;
+            let aim = s.displayed + Vec3::Y * (frame_height + add_up) + Vec3::Z * add_south;
+            let eye = eye_of(aim, boom_direction(p.angle + add_angle, pitch + add_pitch), frame_boom + add_boom, |x, z| scenery.ground(p.letsgo_scenery, &s.game.map, x, z));
+            let tops = solid.as_deref().filter(|_| made.is_some());
+            let lens = (firered_native_prototype::riding::camera_fov(row) + add_fov).to_degrees();
+            let view = super::battle_sight::View { eye, look: aim, lens };
+            focus.is_some() || !face_seen(|cell| tops.and_then(|solid| solid.tops.get(&cell).copied()), view, [red, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)])
+        });
         // The view both are seen in (talk_view), asked of the eye as it will be drawn, the camera box's own additions in.
         let speaks = |at: [f32; 2]| talk_held(focus.is_some(), s.game.dialogue.is_some(), look.0.is_some_and(|id| field.actors.moving(id)), head_of(&scenery, p.letsgo_scenery, &s.game.map, [s.displayed.x, s.displayed.z]), head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let (turn, rise, nearer) = pair.filter(|&(at, _)| speaks(at)).map_or((0., 0., 0.), |(at, _)| {
