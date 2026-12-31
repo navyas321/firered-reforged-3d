@@ -124,7 +124,8 @@ fn a_ground_whose_picture_is_still_loading_is_not_revealed() {
     use super::super::letsgo_material::{FieldMaterial, LgExt, LgSeen};
     use bevy::ecs::system::RunSystemOnce;
     let mut app = App::new();
-    app.add_plugins(bevy::asset::AssetPlugin::default()).init_asset::<Scene>().init_asset::<Image>().init_asset::<FieldMaterial>().init_resource::<Director>();
+    // (the task pools: a picture asked for is loaded on them, and no other test may have made them yet)
+    app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Scene>().init_asset::<Image>().init_asset::<FieldMaterial>().init_resource::<Director>();
     let ready = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()));
     let arena = app.world_mut().spawn((StagePart, SceneRoot(ready))).id();
     // asked for, and no update has run to answer it
