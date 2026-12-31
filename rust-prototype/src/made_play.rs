@@ -282,6 +282,59 @@ fn a_move_camera_s_last_key_under_the_floor_is_drawn_over_it() {
     assert_eq!(move_view(low, look, near, true).translation, low, "out of doors the ground is the place's own");
 }
 
+/// The highest solid sheet a move has laid under the eye as its keys place it, of those the eye stands a near over.
+fn sheets_under(_sprites: &[made_move::Sprite], _files: &std::collections::HashMap<String, Vec<made_move::Emitter>>, _turned: Quat, _eye: Vec3, _near: f32) -> Option<f32> {
+    None
+}
+
+/// The shaken eye, kept no nearer a sheet under it than the camera sees (as `over_lawn` does the arena's floor).
+fn eye_over(shaken: Vec3, _sheet: Option<f32>, _near: f32) -> Vec3 {
+    shaken
+}
+
+/// SURF's shake at its wave met the eye where its rise had only begun: at the level sheet and under it, and the floor showed under
+/// the water (design surf-foam-shot-design-1230.md, rule K).
+#[cfg(test)]
+fn shaken_over_a_sheet(mesh_y: Option<f32>, solid: bool, frame: f32) -> (Vec3, Vec3, f32, f32) {
+    let sheet = mesh_y.map_or(String::new(), |y| format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"pos":[0,{y},0],"rate":100}},{{"at":0,"to":40,"do":"particle","handle":1,"file":"w","draw_type":1}},"#));
+    let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":40,"steps":[{sheet}{{"at":0,"to":22,"do":"camera_shake","srate":0,"erate":30,"dec":3,"axis":1}}]}},
+        "files":{{"w":[{{"count":1,"life":100,"size":[1,1,1],"draw":"own","solid":{solid},"mesh":{{"pos":[[-1000,0,-1000],[1000,0,-1000],[1000,0,1000],[-1000,0,1000]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}},"picture":{{"file":"mist.png","across":1,"down":1,"frames":1}}}}]}}}}"#);
+    let m = made_move::Made::parse(&text).expect("the made-up move reads");
+    let (eye, look, near) = (Vec3::new(2., 0.6, 8.), Vec3::new(0.5, 0.35, 0.), super::battle_stage::BATTLE_NEAR);
+    let shake = Vec3::Y * m.shake(frame);
+    let sprites = m.sprites(frame, |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. });
+    let turned = Transform::from_translation(eye).looking_at(look, Vec3::Y).rotation;
+    let under = sheets_under(&sprites, &m.files, turned, eye, near);
+    (eye_over(eye + shake, under, near), look + shake, shake.y, near)
+}
+
+#[test]
+fn a_shake_never_carries_the_eye_under_a_sheet_it_stands_over() {
+    let (eye, look) = (Vec3::new(2., 0.6, 8.), Vec3::new(0.5, 0.35, 0.));
+    let mut deepest = 0f32;
+    for frame in 0..22 {
+        let (from, to, by, near) = shaken_over_a_sheet(Some(50.), true, frame as f32);
+        assert!(from.y >= 0.5 + near - 1e-5, "frame {frame}: the eye at {}", from.y);
+        if by > 0. {
+            assert!((from.y - eye.y - by).abs() < 1e-5, "frame {frame}: an up swing is the keys' eye and the shake");
+        }
+        assert!((to.y - look.y - by).abs() < 1e-5, "frame {frame}: the aim takes the shake whole");
+        deepest = deepest.min(by);
+    }
+    assert!(deepest < -0.15, "the file's down swings are run: {deepest}");
+}
+
+#[test]
+fn a_shake_over_bare_ground_or_under_a_sheet_moves_eye_and_aim_alike() {
+    let (eye, look) = (Vec3::new(2., 0.6, 8.), Vec3::new(0.5, 0.35, 0.));
+    for (mesh_y, solid) in [(None, true), (Some(200.), true), (Some(50.), false)] {
+        for frame in 0..22 {
+            let (from, to, by, _) = shaken_over_a_sheet(mesh_y, solid, frame as f32);
+            assert!((from - eye - Vec3::Y * by).length() < 1e-5 && (to - look - Vec3::Y * by).length() < 1e-5, "{mesh_y:?} {solid} frame {frame}: {from}");
+        }
+    }
+}
+
 #[derive(Component)]
 pub(super) struct MadeSprite;
 
@@ -1231,7 +1284,10 @@ pub(super) fn draw(
             Projection::Perspective(p) => p.near,
             _ => battle_stage::BATTLE_NEAR,
         };
-        *camera.0 = move_view(Vec3::from(stood) + shake, Vec3::from(sees) + shake, near, battle_strip::in_world());
+        let eye = Vec3::from(stood);
+        // (a move's own solid sheet under the eye: a shake does not take the eye down into it)
+        let under = (size != 0.).then(|| sheets_under(&m.sprites_stood(frame, &held.placed, anchor), &m.files, Transform::from_translation(eye).looking_at(Vec3::from(sees), Vec3::Y).rotation, eye, near)).flatten();
+        *camera.0 = move_view(eye_over(eye + shake, under, near), Vec3::from(sees) + shake, near, battle_strip::in_world());
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
         }

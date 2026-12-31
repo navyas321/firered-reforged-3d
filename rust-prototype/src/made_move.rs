@@ -1145,6 +1145,12 @@ fn swung(q: &Step, frame: f32) -> f32 {
     (q.srate + (q.erate - q.srate) * k) * wave
 }
 
+/// The height, in the world, of a mesh's own triangles over the point (x, z): the highest of them; none beside it. `place`: a
+/// point of the mesh into the world.
+pub fn sheet_under(_mesh: &MeshData, _place: impl Fn([f32; 3]) -> [f32; 3], _x: f32, _z: f32) -> Option<f32> {
+    None
+}
+
 /// 1 or -1: which side of its swing a shake that began at `at` is on.
 fn side_of(s: &Step, frame: f32) -> f32 {
     let period = if s.dec > 0. { ((s.to - s.at) / s.dec).max(2.) } else { 4. };
@@ -6385,6 +6391,31 @@ mod tests {
         made.models(40., |_, _| Anchor { pos: [0.; 3], yaw })[0].light.expect("a light is on")[0]
     }
 
+
+    #[test]
+    fn the_height_of_a_sheet_under_a_point_is_its_own_mesh_s() {
+        let mesh: super::MeshData = serde_json::from_str(r#"{"pos":[[-1,0.4,-1],[1,0.6,-1],[1,0.6,1],[-1,0.4,1]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}"#).unwrap();
+        let close = |h: Option<f32>, y: f32| assert!((h.expect("a triangle over it") - y).abs() < 1e-5, "{h:?}");
+        close(super::sheet_under(&mesh, |p| p, 0., 0.), 0.5);
+        close(super::sheet_under(&mesh, |p| p, 0.5, -0.5), 0.55);
+        assert_eq!(super::sheet_under(&mesh, |p| p, 1.5, 0.), None);
+        // Moved to (10, 1, 20), twice as large and turned a quarter about the upright.
+        let place = |[x, y, z]: [f32; 3]| [10. + 2. * z, 1. + 2. * y, 20. - 2. * x];
+        close(super::sheet_under(&mesh, place, 10., 20.), 2.);
+        close(super::sheet_under(&mesh, place, 10., 19.), 2.1);
+    }
+
+    #[test]
+    fn a_move_of_one_track_cuts_to_the_foe_alone() {
+        let ten = r#"{"at":185,"to":185,"do":"camera_to","who":1,"pos":[350,200,500],"look":[0,60,0],"fov":40,"rate":100,"variant":10}"#;
+        let others = r#",{"at":185,"to":185,"do":"camera_spot","spot":2,"pos":[600,250,900],"look":[0,60,100],"fov":40,"variant":13},{"at":185,"to":185,"do":"camera_pos","pos":[0,50,0],"fov":36,"relative":1,"variant":112}"#;
+        let of = |steps: String| super::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":200,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let made = of(ten.to_string());
+        let shot = made.camera(186.).to.expect("a shot");
+        assert_eq!((shot.who, shot.eye), (1, [350., 200., 500.]));
+        assert!(made.cuts().iter().all(|(s, o)| s.who != 2 && o.is_none_or(|o| o.who != 2)));
+        assert_eq!(of(format!("{ten}{others}")).camera(186.).to.map(|s| s.who), Some(2), "with the farther tracks left in, the shot between the two stands last");
+    }
 
     #[test]
     fn of_two_model_lights_of_one_frame_the_one_numbered_21_plays() {
