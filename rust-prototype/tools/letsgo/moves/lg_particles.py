@@ -77,7 +77,7 @@ def said(block):
 # 'own' (a card that stands in its emitter's plane, 0x8aa 3: the game's part first) and 'stand' (a move's emitter at its own place and
 # turned as it says, `stand` and `turned`), 'bend' (a distortion emitter, 0x908 = 1: it paints nothing and bends what is behind it).
 # A kind that is not here is read and changes nothing (a distortion emitter then keeps its move from being made).
-ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'flicker', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
+ON = frozenset(('colour', 'mix', 'add', 'gain', 'cut', 'erode', 'channel', 'own', 'join', 'stand', 'fade', 'light', 'bend', 'shift', 'lay', 'places', 'by_size', 'sound_companion', 'primitive_alpha', 'particle_spot', 'scene_hidden', 'blur_not_drawn', 'move_reset_all', 'camera_ground', 'animation_config', 'card_hang', 'clip_slot', 'model_spot', 'model_delete', 'one_axis_order', 'particle_colour', 'field_fog', 'trainers_other', 'trainer_seen', 'no_variant', 'light_bd', 'squared', 'sphere', 'ice01', 'own_grid', 'born_together', 'light_third', 'light_shine', 'child_size', 'bd_push', 'stop_fade', 'converge', 'magnet', 'lit_rim', 'flicker', 'motion_12', 'rim_unseen', 'camera_file', 'stage_light_unseen', 'smoke_tone', 'light_norml', 'model_program', 'dissolve', 'sphere_parts', 'sphere_table'))
 # How far a distortion's shift reaches: the number its program adds to the projected place, in units of the game's world.
 BEND_REACH = 25.0
 
@@ -940,6 +940,25 @@ def as_program(made, block, programs):
         made['no_third'] = True
 
 
+def rimmed(made, block, programs):
+    """The rim the emitter's own program lights (`lit_rim` [from, to, power, strength]), and the first colour alone where the
+    program mixes it with itself (BUG-5e1a7c2f: FIRE SPIN's white-hot). Where a program adds the rim and its numbers are not
+    where the reader knows them, the emitter is named in `unread`."""
+    number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]
+    vertex, fragment = programs[number] if number < len(programs) else (None, None)
+    if 'lit_rim' not in ON:
+        return
+    if lg_program.mixes_itself(fragment):
+        made['combine'] = 'colour'
+        made.pop('mix', None)
+    if not lg_program.adds_rim(fragment):
+        return
+    if 'buf6[1472]' in fragment and vertex and 'buf6[1664]' in vertex:
+        made['lit_rim'] = [round(_f(block, at), 4) for at in (0x5c8, 0x5cc, 0x680, 0x684)]
+    else:
+        made['unread'] = sorted({*made.get('unread', ()), 'rim'})
+
+
 def own_colour(made, block, programs):
     """A mesh's colour by point goes on only where the emitter's program multiplies by it."""
     mesh = made.get('mesh')
@@ -1077,6 +1096,8 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     # second is added.
                     made['lit'] = [_f(block, 0x680), _f(block, 0x684)]
             as_program(made, block, programs)
+            if not world:
+                rimmed(made, block, programs)
             if parents.get(e['at']) in placed:
                 child(made, block, placed[parents[e['at']]], out[placed[parents[e['at']]]]['life'], out[placed[parents[e['at']]]]['size'], out[placed[parents[e['at']]]])
                 takes_colour(made, out[placed[parents[e['at']]]])

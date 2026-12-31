@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image  # noqa: E402
-from moves import lg_particles, made  # noqa: E402
+from moves import lg_particles, lg_program, made  # noqa: E402
 
 
 def test_a_world_effect_s_stripe_fades_as_its_file_says():
@@ -214,3 +214,41 @@ def test_a_circle_in_equal_parts_says_its_parts_with_no_speed_out():
     e = of(5, 1.5)
     assert e['parts'] == 5 and e['outward'] == 1.5
     assert 'parts' not in of(1, 0.0) and 'parts' not in of(1, 1.5)
+
+
+_RIM = '''POW.F32 R2.x, R2.x, fragment.attrib[4].y;
+MUL.F32 R1.x, R2, fragment.attrib[5].y;
+MAD.F32 result_color0.xyz, fragment.attrib[1], R1.x, R0;
+'''
+_SELF = '''MAD.F32 R1.xyz, fragment.attrib[0], -R0, fragment.attrib[0];
+MAD.F32 R0.xyz, fragment.attrib[0], R0, R1;
+'''
+
+
+def _programmed(fragment, vertex='LDC.F32X4 R0.xyz, buf6[1664];', floats=()):
+    b = bytearray(lg_particles.BLOCK)
+    for at, v in floats:
+        struct.pack_into('<f', b, at, v)
+    made = {'combine': 'add', 'mix': True}
+    lg_particles.rimmed(made, bytes(b), [(vertex, fragment)])
+    return made
+
+
+def test_a_program_that_adds_its_second_colour_by_the_rim_says_so():
+    """BUG-5e1a7c2f: FIRE SPIN's bands are white-hot where they turn edge on."""
+    floats = [(0x5cc, 1.0), (0x680, 1.0), (0x684, 2.5)]
+    assert _programmed('LDC.F32X4 R2.zw, buf6[1472];\n' + _RIM, floats=floats)['lit_rim'] == [0.0, 1.0, 1.0, 2.5]
+    assert lg_program.adds_rim(_RIM) and not lg_program.adds_rim('MUL.F32 R0.w, R0, R1;')
+    unknown = _programmed(_RIM, floats=floats)
+    assert 'lit_rim' not in unknown and unknown['unread'] == ['rim']
+
+
+def test_a_program_that_mixes_its_first_colour_with_itself_takes_no_colour_of_its_pictures():
+    made = _programmed(_SELF)
+    assert made['combine'] == 'colour' and 'mix' not in made
+    assert _programmed('MUL.F32 R0.w, R0, R1;')['combine'] == 'add'
+
+
+def test_the_rim_is_a_drawn_word():
+    move = {'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}
+    assert made.lacks(move, {'f': [{'lit_rim': [0, 1, 1, 2.5]}]}, {}) == []

@@ -2600,3 +2600,10 @@ def test_digs_heap_stands_in_equal_parts():
     """BUG-5e1a7c27 on Let's Go's own file."""
     held = real_emitters('ew091', 'ew091_in_ground.ptcl')
     assert held['rock_l_back2']['parts'] == 5 and held['rock_l_front2']['parts'] == 5
+
+
+def test_the_ring_of_fire_spin_says_its_rim():
+    """BUG-5e1a7c2f on Let's Go's own file."""
+    held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
+    assert held['ring_wind']['lit_rim'] == [0.0, 1.0, 1.0, 2.5] and held['ring_wind']['combine'] == 'colour'
+    assert 'lit_rim' not in held['Emitter1']
