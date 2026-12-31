@@ -54,3 +54,11 @@ Battles no longer close the game when a move's camera cuts in, and Victory Road 
 - White foam lies along shores, round sea rocks and at the feet of waterfalls again.
 - People FireRed seats on a chair sit on it.
 - Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
+- THUNDERBOLT, HYPER BEAM, HYDRO PUMP, FLAMETHROWER, PSYCHIC and some fifty more moves have their Let's Go effects again.
+- TAKE DOWN's comet shows once and is gone after the hit.
+- Hit sparks, beams and glows of moves have deeper colours.
+- BUBBLE BEAM's bubbles are clear with bright rims, and AURORA BEAM's ring lightens what is behind it.
+- WATERFALL's splash rises with your Pokémon.
+- EARTHQUAKE shows its own ground in place of the arena the first time too.
+- Behind EARTHQUAKE's cracks and SEISMIC TOSS's flight it is black, not sky.
+- DARK PULSE's haze takes the game's own tint.
