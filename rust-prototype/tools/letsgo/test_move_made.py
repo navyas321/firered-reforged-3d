@@ -2810,6 +2810,20 @@ def test_a_worn_sheet_plays_by_its_own_words():
     assert (second(2, 8, table=range(8), every=3.0)['play'], second(3, 8, table=range(8), every=3.0)['play']) == ('clamp', 'loop')
 
 
+def test_a_shifted_meshs_pictures_are_laid_as_any_meshs():
+    """BUG-5e1a7bfe, D-2360 B (DARK PULSE's pink cloud always over the head): a mesh whose first picture only shifts the second
+    lost each picture's start, chance and middle; they go with their pictures as the two change places."""
+    slots = [{'slot': k, 'file': f, 'wrap': ['repeat', 'repeat'], 'across': 1, 'down': 1, 'frames': 1} for k, f in enumerate(('map', 'seen'))]
+    places = [{'at': [0.2, 0.0], 'chance': [0.0, 0.0]}, {'at': [0.0, 0.4], 'chance': [1.0, 1.0]}]
+    record = lambda: {'mesh': {}, 'slide': [[2.0, 1.0, 0.1, 0.0], [1.0, 3.0, 0.0, 0.2]], 'places': copy.deepcopy(places), 'middle': [True, True]}
+    plain, shift = dict(record(), picture={'file': 'pictures/map.png'}), record()
+    made.wear(plain, slots)
+    made.shifted(shift, slots[1], slots[0], slots)
+    for key in ('slide_at', 'slide_chance', 'slide'):
+        assert shift[key] == plain[key][::-1], key
+    assert shift['slide_chance'] == [[1.0, 1.0], [0.0, 0.0]]
+
+
 def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():
     """BUG-5e1a7c42 (the flying fist of FIRE PUNCH and ICE PUNCH an empty outline): a sheet with no play showed any of its cells."""
     of = lambda *a: lg_particle.slot_of(_sheet_block(*a), 0, {7: 'p'}, {'p': {'w': 64, 'h': 16}}).get('rest')
