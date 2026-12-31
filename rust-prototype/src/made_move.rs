@@ -3344,6 +3344,11 @@ impl Made {
             let z = t[2][0] * (1. - t[2][1] * r(18)) + turn;
             move |v: [f32; 3]| tilted(tilted(tilted(v, [0., -ny, 0.]), [0., 0., z]), [x, 0., 0.])
         });
+        // A flat mesh born turned holds that turn over its lay, its spin about the upright: WRAP's tubes, turned a quarter, stand
+        // on their axes again and their swirls run round level (BUG-5e1a7c59: laid alone, they hung as upright arcs).
+        let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then_some(e.turn3).flatten().and(turn3).map(|[x, ny, _]| {
+            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [0., -ny, 0.]), [x, 0., 0.]), [0., turn, 0.])
+        });
         // A mesh lying flat in a set tipped out of the level takes the set's turn as a mesh of its own plane does (SOLAR BEAM's
         // rings round the foe lay level and showed edge on, BUG-5e1a7bf7).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
@@ -3351,7 +3356,7 @@ impl Made {
             x != 0. || z != 0.
         };
         let turn3 = if e.draw == "flat" && !tipped {
-            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]))))
+            born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])))).or_else(|| born_mesh.map(euler_yxz))
         } else if e.draw == "own" || tipped {
             let yaw = origin(if follows { frame } else { born }).1;
             let still = if e.mesh.is_some() { [0., turn, 0.] } else { plane.map_or([0., 0., turn], |p| [p[0], p[1], turn + p[2]]) };
@@ -5864,6 +5869,22 @@ mod tests {
         let tipped = made(r#",{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[135,0,0]}"#).sprites(2., anchor)[0].clone();
         let [x, _, z] = tipped.turn3.expect("the set's turn");
         assert!((x - 135f32.to_radians()).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", tipped.turn3);
+    }
+
+    /// WRAP's swirls (BUG-5e1a7c59): a flat mesh born a quarter turned about x stands on its own axis, level, not laid on edge.
+    #[test]
+    fn a_flat_mesh_born_turned_holds_its_turn_over_its_lay() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[
+            {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}]},
+          "files":{"f":[{"count":1,"every":100,"duration":1,"life":60,"size":[100,100,100],"draw":"flat","turn3":[[1.5708,0],[0,0],[0,0]],
+            "mesh":{"pos":[[50,0,0],[0,100,50],[-50,0,0],[0,100,-50]],"uv":[[0,0],[1,0],[1,1],[0,1]],"tris":[0,1,2,0,2,3]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let [x, y, z] = made.sprites(2., anchor)[0].turn3.expect("its own turn over the lay");
+        let up = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+        assert!(up[1] > 0.999, "the mesh's axis points {up:?}");
     }
 
     /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
