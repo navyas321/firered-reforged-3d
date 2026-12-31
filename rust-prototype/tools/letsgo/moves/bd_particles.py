@@ -1026,7 +1026,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if bursts:
         first = bursts[0]
         e['count'] = _n(first['countCurve']['scalar'])
-        e['every'] = round(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
+        e['every'] = _n(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
         if len(bursts) > 1:
             e['more_bursts'] = [[round(b['time'] * RATE), _n(b['countCurve']['scalar'])] for b in bursts[1:]]
     rate = out['rateOverTime']['scalar'] if out.get('enabled') else 0

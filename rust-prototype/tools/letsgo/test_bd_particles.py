@@ -934,3 +934,14 @@ def test_earth_powers_slabs_sink_by_diamonds_own_clip(tmp_path):
         rest = rows[name]['path'][0][2]
         got = [round(path[f - rows[name]['delay']][1] - rest, 1) for f in (14, 24, 32, 36, 40, 44)]
         assert all(abs(a - b) <= 0.5 for a, b in zip(got, (0, -7.4, -30.7, -50.4, -76.7, -110.3))), (name, rows[name]['delay'], got)
+
+
+def test_a_bursts_interval_keeps_its_fraction():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): 0.05 s is 1.5 frames; said as 2, a quarter of FLAME WHEEL's clumps were
+    never born, and nine streams of 0.3 were one burst."""
+    from test_move_particles import constant, system
+
+    def every(seconds, cycles=0):
+        burst = {'time': 0.0, 'countCurve': constant(3.0), 'repeatInterval': seconds, 'cycleCount': cycles}
+        return bd_particles.emitter('made', dict(system(), EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'm_Bursts': [burst]}))['every']
+    assert [every(0.05), every(0.01), every(0.1), every(0.05, cycles=1)] == [1.5, 0.3, 3, 0]
