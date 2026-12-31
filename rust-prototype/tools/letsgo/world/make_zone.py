@@ -126,17 +126,49 @@ def record_of(zone, asked):
     return hashlib.sha256(json.dumps([MADE, zone, asked] + parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def dressed_of(zone):
-    """A hash of what of dress.json dresses this place: its kind's row and the skins it names, the place's own rows, and the tables
-    every kind shares. It is kept beside record_of's hash (the Tanoby chambers kept Pokemon Tower's stone through a whole run)."""
+def read_of(table, zone, kind):
+    """dress.json's shared tables as `zone` (dressed as `kind`) reads them, so that a new entry no cell of it wears remakes nothing (2.2.9
+    made every place again for two new keys of `ground_from`). Read by key: `ground_from` (the grounds of its floor's kinds, the kind a
+    kind is laid as, and its mass's rock; a room has no made ground), `room_sets` and `cave_sets` (its tileset's entry) and `made` (its
+    kind). Every other table is taken whole: its reads cannot be told from the place."""
+    shared = {k: v for k, v in table.items() if k not in ('about', 'second', 'kinds', 'skins', 'places', 'furnished')}
+    worn = set()
+    if not str(kind).startswith('room'):
+        worn = set((zone.get('floor_kinds') or {}).values()) | {'rock'}
+        worn |= {'ice'} if worn & {'thin_ice', 'frost'} else set()
+        worn |= {'plank'} if 'pier' in worn or zone.get('hall_deck') else set()
+    if 'ground_from' in shared:
+        shared['ground_from'] = {k: v for k, v in shared['ground_from'].items() if k in worn}
+    name = zone.get('tileset') or ''
+    for sets in ('room_sets', 'cave_sets'):
+        if sets in shared:
+            key = '_gym' if name.endswith('_gym') else name
+            shared[sets] = {key: shared[sets][key]} if sets == '%s_sets' % zone.get('kind') and key in shared[sets] else {}
+    if 'made' in shared:
+        shared['made'] = kind in shared['made']
+    return shared
+
+
+def dressed_of(zone, whole=False):
+    """A hash of what of dress.json dresses this place: its kind's row and the skins it names, the place's own rows, and what it reads of
+    the tables every kind shares (read_of; `whole`: those tables as they stand, as records were hashed up to 2.2.9). It is kept beside
+    record_of's hash (the Tanoby chambers kept Pokemon Tower's stone through a whole run)."""
     with open(DRESS, encoding='utf-8') as f:
         table = json.load(f)
-    row = table['kinds'].get(dress_kind(zone)) or {}
+    kind = dress_kind(zone)
+    row = table['kinds'].get(kind) or {}
     skins = [row.get('skin'), (row.get('lone') or {}).get('skin'), (row.get('stone') or {}).get('skin')]
     name = zone.get('zone')
     own = [row, [table['skins'][s] for s in skins if s], table.get('places', {}).get(name), table.get('furnished', {}).get(name)]
-    shared = {k: v for k, v in table.items() if k not in ('about', 'second', 'kinds', 'skins', 'places', 'furnished')}
+    shared = {k: v for k, v in table.items() if k not in ('about', 'second', 'kinds', 'skins', 'places', 'furnished')} if whole else read_of(table, zone, kind)
     return hashlib.sha256(json.dumps([own, shared], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def dress_stale(zone, then):
+    """(the hash a record of `zone` holds from now on, whether the place is made again) for one that held `then`. A record hashed the whole
+    way, its tables as they stand, is kept and takes the new hash: the change of hashing itself remakes nothing."""
+    today = dressed_of(zone)
+    return today, then not in (None, today) and then != dressed_of(zone, whole=True)
 
 
 def dressed_then(record):
@@ -7248,11 +7280,12 @@ class Maker:
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
             # writes every zone file anew)
             made_of, rows, drawn = recorded(record)
-            today, then = dressed_of(zones[name]) if record else None, dressed_then(record)
-            if made_of != held[name] or then not in (None, today):
+            then = dressed_then(record)
+            today, stale = dress_stale(zones[name], then) if record else (None, False)
+            if made_of != held[name] or stale:
                 left.append(name)
             else:
-                if record and then is None:      # a record from before dresses were noted takes today's
+                if record and then != today:      # a record from before dresses were noted, or hashed the whole way, takes today's
                     goes_on.record_model(world, name, [made_of, rows, drawn, today], record[1])
                 lay_again(world, name, zones[name], rows, drawn)
                 count()
