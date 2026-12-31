@@ -3650,7 +3650,7 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
         kinds = json.load(f)['kinds']
     for kind, donor in (('cave', 'r010d0101'), ('cave_moon', 'r004d0101'), ('cave_diglett', 'r011d0101'), ('mountain', 'r023d0101'), ('cave_cerulean', 't004d0103')):
         assert kinds[kind]['lone'] == {'from': donor, 'boulder': True}, kind
-    assert kinds['cave_navel']['lone'] == {'from': 't004d0103', 'boulder': True, 'skin': 'pale'}
+    assert kinds['cave_navel']['lone'] == {'from': 't004d0103', 'boulder': True, 'skin': 'white', 'slate': 'pale'}
 
     class Pieces:
         low = {}
