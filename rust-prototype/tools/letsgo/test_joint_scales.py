@@ -36,6 +36,39 @@ def test_a_scaled_and_turned_middle_joint_by_hand():
     assert np.allclose(w[3][:3, 3], (-1, 2.5, 0), atol=1e-6)
 
 
+def test_a_scale_goes_to_a_child_that_does_not_hold_it_back():
+    # SEISMIC TOSS's beam: the joint grows 0.1 to 5 and the core under it (100 units up) must reach 500 and be as long again.
+    bones = [dict(name='a', parent=-1), dict(name='beam', parent=0), dict(name='core', parent=1, own_scale=False),
+             dict(name='joint', parent=1, own_scale=True), dict(name='tip', parent=2, own_scale=True)]
+    locs = [((0, 0, 0), Q0, (1, 1, 1)), ((0, 0, 0), Q0, (1, 5, 1)), ((0, 100, 0), Q0, (1, 1, 1)), ((0, 100, 0), Q0, (1, 1, 1)),
+            ((0, 2, 0), Q0, (1, 1, 1))]
+    w = char2glb.world_matrices(bones, locs)
+    assert np.allclose(w[2][:3, 3], (0, 500, 0)) and np.allclose(np.diag(w[2][:3, :3]), (1, 5, 1))
+    assert np.allclose(w[3][:3, 3], (0, 500, 0)) and np.allclose(np.diag(w[3][:3, :3]), (1, 1, 1))
+    assert np.allclose(w[4][:3, 3], (0, 510, 0)) and np.allclose(np.diag(w[4][:3, :3]), (1, 5, 1))
+
+
+def test_the_file_hands_the_scale_down_for_a_move_model_alone(tmp_path, monkeypatch):
+    import test_shiny_one_conversion as made
+    model = made.model('body')
+    at = lambda name, parent, y, own: dict(name=name, parent=parent, rot=(0, 0, 0), trans=(0, y, 0), scale=(1, 1, 1), rigid=False, own_scale=own)
+    model['bones'] = [at('root', -1, 0, False), at('beam', 0, 0, False), at('core', 1, 100, False), at('joint', 1, 100, True), at('tip', 2, 2, True)]
+    monkeypatch.setattr(char2glb.gfbmdl, 'load', lambda d: model)
+    tex = tmp_path / 'tex'
+    tex.mkdir()
+    made.Image.new('RGBA', (4, 4), (255, 0, 0, 255)).save(tex / 'body.png')
+    idle = dict(frames=2, fps=30, bones={'beam': dict(trans=[], rot=[], scale=[(0, (1.0, 0.1, 1.0)), (1, (1.0, 5.0, 1.0))])})
+    for hand_down, core_long, tip_up in ((True, 5.0, 510.0), (False, 1.0, 502.0)):
+        out = str(tmp_path / ('%d.glb' % hand_down))
+        char2glb.convert('zz.gfpak', out, clips={'Idle': idle}, size_rule=lambda h: 1.0, files=[(0, b'\x20\x00\x00\x00P')],
+                         texdir=str(tex), hand_down=hand_down)
+        worlds, _ = glb_joint_worlds(out, 'Idle', 1 / 30)
+        k = worlds[0][0, 0]
+        root, beam, core, joint, tip = [(m[1, 3] / k, m[1, 1] / k) for m in worlds]
+        assert np.allclose(core, (500.0, core_long)) and np.allclose(joint, (500.0, 1.0)), (hand_down, core, joint)
+        assert np.allclose(tip[0], tip_up), (hand_down, tip)
+
+
 def test_the_helper_is_never_a_joint_and_todays_eight_clips_stay_first():
     import stride_speed, import_letsgo_pokemon as ip
     rig = stride_speed.Rig.__new__(stride_speed.Rig)

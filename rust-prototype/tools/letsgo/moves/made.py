@@ -483,7 +483,7 @@ def table_picture(waza, source, name, out_dir):
             found = list(bntx.textures(f.read()))
         picture = next((t for t in found if t['name'] == name), found[0])
         os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
-        bntx.to_image(picture).convert('RGBA').save(os.path.join(out_dir, out))
+        bntx.written(picture).convert('RGBA').save(os.path.join(out_dir, out))
     except (OSError, ValueError, AssertionError, IndexError, struct.error):
         return None
     return out.replace(os.sep, '/')
@@ -2325,8 +2325,14 @@ def far_cameras(move):
 
 
 # A model the game sizes by the Pokemon it comes at, which no word of its file says (D-2060, a reading of frames): JUMP KICK's foot
-# is 2.18 of the foe's heights long (POLIWAG, measured at equal age, D-2145). `tall`: the length in metres the file's own scale draws it.
-FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.18, 'tall': 1.66}}
+# covers 0.70 of the picture's height on POLIWAG. It is tipped and seen shortened, so it is told more than it shows: told 2.18 of the
+# foe's height it showed 1.8 (0.60), and 2.6 shows 2.2 (BUG-5e1a7c64). `tall`: the length in metres the file's own scale draws it.
+FITTED = {'ew026_foot_u.gfbmdl': {'of_body': 2.6, 'tall': 1.66}}
+
+
+# A line's particle file whose bursts are left as they were: GUILLOTINE's smoke rings, five to a burst on a line of two parts, which
+# one at each part would thin (D-2342, not settled).
+LINES_AS_THEY_WERE = ('ew012_smoke.ptcl',)
 
 
 def fitted(move):
@@ -2361,7 +2367,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                 rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                 with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                     data = f.read()
-                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True)
+                records[step['file']] = lg_particles.read(data, spins=True, places=True, goes_on=True, every=step['file'] not in LINES_AS_THEY_WERE)
                 reading = lg_particle.read(data)
                 infos[step['file']] = dict(reading['pictures'])
                 steps[step['file']] = tables(data, reading)

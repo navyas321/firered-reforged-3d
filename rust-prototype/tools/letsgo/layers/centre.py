@@ -2,6 +2,10 @@
 counter straight north of Let's Go's heal spot, and a made storage PC on the first floor cell east of the counter."""
 
 
+import json
+import os
+
+
 def lay(place, zone, plan):
     """Moves the nurse in `plan` (whoever had her spot takes hers) and returns the PC {"cell", "from"}; None where there is no such rule to lay."""
     heal = next((s for s in zone["spots"] if s["kind"] == "heal"), None)
@@ -64,3 +68,60 @@ def under(pc, walked, held, faced):
     if after != before - {east} or any(before & set(around(c)) and not after & set(around(c)) for c in faced):
         return None
     return east
+
+
+def front(pc, cells, floor, held, things=()):
+    """Whoever stands on the one cell the PC is used from (pc["from"]) takes the nearest floor that is nobody's and nothing's and leaves
+    everything else reached from there still reached. Moves `cells`; -> the ids moved."""
+    at, moved = tuple(pc["from"]), []
+    shut = {tuple(c) for c in held} | {tuple(pc["cell"]), at}
+
+    def reached(open_):
+        seen, todo = {at}, [at]
+        while todo:
+            x, z = todo.pop()
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in open_ and n not in seen:
+                    seen.add(n)
+                    todo.append(n)
+        return seen
+
+    for ident in sorted(k for k in cells if k.startswith("npc:") and k not in things and tuple(cells[k]) == at):
+        taken = shut | {tuple(c) for i, c in cells.items() if i != ident and not i.startswith("trigger:")}
+        open_ = (floor - taken) | {at}
+        before = len(reached(open_))
+        for c in sorted(floor - taken, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0])):
+            if c in reached(open_) and len(reached(open_ - {c})) >= before - 1:
+                cells[ident] = c
+                moved.append(ident)
+                break
+    return moved
+
+
+def front_world(world):
+    """front over every written layer with a PC: the passes after the plan move people too. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        lines = []
+        for layer in [data] + data.get("also", []):
+            pc, path = layer.get("pc"), os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            if not pc or not pc.get("from") or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            floor = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."}
+            held = [c for k in ("stands", "trees") for c in layer.get(k, [])] + [p["cell"] for k in ("blocked", "doors_made") for p in layer.get(k, [])]
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            for ident in front(pc, cells, floor, held, layer.get("things", ())):
+                layer["cells"][ident] = list(cells[ident])
+                layer.get("spots", {}).pop(ident, None)
+                lines.append("%s: %s moved off the cell the PC is used from" % (name[:-5], ident))
+        if lines:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out += lines
+    return out
