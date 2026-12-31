@@ -358,6 +358,21 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7c3b: a body alone, tilted by its middle, asked the eye to step back 17 to 23 times, 11 to 34 metres.
+    #[test]
+    fn a_lone_body_s_view_is_told_from_its_feet() {
+        for tenths in 3..=37 {
+            let h = tenths as f32 / 10.;
+            let own = body(NEAR, h);
+            let alone = Row { far: None, ..row([h, h], &[]) };
+            let view = home(&alone, safe());
+            let off = ((view.eye[0] - NEAR[0]).powi(2) + (view.eye[2] - NEAR[2]).powi(2)).sqrt();
+            let first = (1.4 + 2. * h).max(2.4);
+            assert!(off <= first * 1.07_f32.powi(4) + 0.01, "{h} m: {off} m off, first {first}");
+            assert!(seen(view, own, &[red()], safe()), "{h} m: not seen {view:?}");
+        }
+    }
+
     #[test]
     fn every_place_of_the_slow_turn_has_the_far_one_seen() {
         for p in PAIRS {

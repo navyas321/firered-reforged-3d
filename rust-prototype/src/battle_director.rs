@@ -5750,6 +5750,76 @@ fainted!".into(), id: None },
         }
     }
 
+    /// The faint's camera, made up: two frames of a view.
+    fn falls_file() -> &'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made> {
+        let made = firered_native_prototype::made_move::Made::parse(
+            r#"{"format":1,"marks":{"unseen":89},"move":{"rate":60,"end":150,"steps":[{"at":89,"to":89,"do":"visible","who":0,"visible":0}]},"files":{}}"#,
+        )
+        .expect("the made-up faint reads");
+        let mut made = made;
+        made.view = Some(firered_native_prototype::battle_waiting::Clip { fps: 30., position: vec![[0.; 3]; 90], rotation: vec![[0., 0., 0., 1.]; 90], ..Default::default() });
+        Box::leak(Box::new([("ee620", made)].into_iter().collect()))
+    }
+
+    /// Steps a made-up turn and says, picture by picture, whose faint camera looks and whether any shot of ours is on.
+    fn falls(wild: bool, files: Option<&'static std::collections::HashMap<&'static str, firered_native_prototype::made_move::Made>>, beats: Vec<Beat>) -> (Vec<Option<usize>>, Vec<bool>, Player) {
+        let mut p = Player { light_files: files, ..Default::default() };
+        p.wild = wild;
+        p.balls = [4; 4];
+        p.scenes = true;
+        p.battle_scenes = firered_native_prototype::big_moments::Scenes::Full;
+        p.chosen(beats);
+        let (mut views, mut shots) = (Vec::new(), Vec::new());
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            views.push(p.light_view().map(|(side, ..)| side));
+            shots.push(p.shot.is_some());
+        }
+        (views, shots, p)
+    }
+
+    fn fall_beats(sides: &[usize]) -> Vec<Beat> {
+        let mut beats: Vec<Beat> = sides.iter().flat_map(|side| turn_beats(&[ShowEvent::FaintAnimation { side: *side as u8 }], false, "", true)).collect();
+        beats.extend([Beat::Line("fainted!".into()), Beat::Choose]);
+        beats
+    }
+
+    /// How often the view's source changes, and from where to where it is the faller's.
+    fn cuts(views: &[Option<usize>]) -> (usize, usize) {
+        (views.windows(2).filter(|w| w[0] != w[1]).count() + usize::from(views[0].is_some()), views.iter().filter(|v| v.is_some()).count())
+    }
+
+    #[test]
+    fn a_faint_has_no_shot_of_ours() {
+        for (wild, side) in [(false, 1usize), (false, 0), (true, 1)] {
+            let (_, shots, _) = falls(wild, Some(falls_file()), fall_beats(&[side]));
+            assert!(!shots.iter().any(|s| *s), "wild {wild} side {side}");
+        }
+    }
+
+    #[test]
+    fn a_fall_is_one_cut_near_and_one_cut_back() {
+        for (wild, side) in [(false, 1usize), (false, 0), (true, 1)] {
+            let (views, _, p) = falls(wild, Some(falls_file()), fall_beats(&[side]));
+            let (changes, long) = cuts(&views);
+            assert_eq!(changes, 2, "wild {wild} side {side}: {views:?}");
+            assert!(long >= 15 && views.iter().flatten().all(|b| *b == side), "wild {wild} side {side}: {long}");
+            assert!(p.gone[side]);
+            let (views, _, _) = falls(wild, Some(Box::leak(Box::default())), fall_beats(&[side]));
+            assert_eq!(cuts(&views), (0, 0), "wild {wild} side {side}: with no file, no cut");
+        }
+    }
+
+    #[test]
+    fn two_falls_in_a_row_cut_once_between_them() {
+        for wild in [false, true] {
+            let (views, _, _) = falls(wild, Some(falls_file()), fall_beats(&[1, 3]));
+            let seen: Vec<usize> = views.windows(2).filter(|w| w[0] != w[1]).filter_map(|w| w[1]).collect();
+            assert_eq!(seen, [1, 3], "wild {wild}: {views:?}");
+            assert_eq!(cuts(&views).0, 3, "wild {wild}: one near, one across, one back");
+        }
+    }
+
     /// A double's two send-outs each play their own light on their own Pokemon, and each ball is gone 8 frames after its own
     /// opening.
     #[test]
@@ -7068,7 +7138,7 @@ RATTATA") } else { name.to_string() };
     }
 
     /// BATTLE SCENES (MO-26), each preset's own value through the director: the same turn (a hit that faints its target) is played with the scenes the
-    /// rules give, and the camera takes its shots (the faint's moment, wide and a little low) under FULL (Modern's) and never under PLAIN (FireRed's).
+    /// rules give, and the camera takes its shots (a critical hit's push in) under FULL (Modern's) and never under PLAIN (FireRed's).
     pub(crate) fn the_camera_shots_play_only_under_the_full_battle_scenes_row() {
         use firered_native_prototype::{big_moments::Scenes, core::Rules};
         let shots = |rules: Rules| {
@@ -7098,9 +7168,17 @@ RATTATA") } else { name.to_string() };
         let (firered_scenes, firered_first) = shots(Rules::firered());
         assert_eq!((modern_scenes, firered_scenes), (Scenes::Full, Scenes::Plain));
         assert_eq!(firered_first, None, "PLAIN plays none of the added camera");
-        // The faint's moment (MomentKind::Faint, update_shot): taken from the other side (0) at the one that fainted (1), the middle shot only (weights 0, 1, 0), wide
-        // and a little low (the middle shot's pick Wide, up -0.3).
-        assert_eq!(modern_first, Some((0, 1, [0., 1., 0.], true, -0.3)), "FULL's first shot is the faint's");
+        assert_eq!(modern_first, None, "a fall has no shot of ours (V4)");
+        let crit = |rules: Rules| {
+            let mut p = Player::default();
+            p.battle_scenes = Scenes::from_index(rules.battle_scenes());
+            p.chosen(vec![Beat::Moment(MomentKind::Crit), Beat::Choose]);
+            (0..60).any(|_| {
+                p.step(1. / 60., false, false);
+                p.shot.is_some()
+            })
+        };
+        assert_eq!((crit(Rules::modern()), crit(Rules::firered())), (true, false), "a critical hit's shot under FULL only");
     }
 
     /// The engine says a side is back before its release look; the Pokemon is shown after that look, not before it (and a cancelled
