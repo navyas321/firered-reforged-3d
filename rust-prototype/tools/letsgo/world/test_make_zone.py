@@ -3037,8 +3037,10 @@ def test_an_added_cave_s_kind_is_by_fire_red_s_tileset_and_its_wall_is_the_low_c
         ['cave'] * 3 + ['mountain'] * 2 + ['cave_seafoam', 'cave_navel', 'cave_diglett']
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
-    assert not [n for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))]
-    for kind in set(table['cave_sets'].values()):
+    # one cave has a dress of its own: Altering Cave, which FireRed draws blue-grey on Rock Tunnel's tiles (BUG-5e1a7c4c)
+    own = {n: table['places'][n] for n in table['places'] if 'cave' in n and table['places'][n].startswith(('cave', 'mountain'))}
+    assert own == {'altering_cave': 'cave_altering'}
+    for kind in set(table['cave_sets'].values()) | set(own.values()):
         assert kind in table['made'] and table['kinds'][kind]['rock']['material'] == 'cliff001_01', kind
 
 
@@ -4881,7 +4883,7 @@ def test_a_tanoby_chamber_stands_in_the_pokemon_tower_s_stone_not_a_cave():
     assert 'room_tanoby' in table['made'] and entry['from'] == 't005r0303'
     assert entry['floor'] == 'floor01_t005r03_ref' and entry['wall'].endswith('_t005r03')
     assert 'rock' not in entry, 'a cut rock piece has no top: seen from above each free block was a black hole'
-    assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave', 'a natural cave stays one'
+    assert make_zone.dress_kind(dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')) == 'cave_altering', 'a natural cave stays one, in its own tones'
 
 
 def test_a_sea_rock_is_one_whole_rock_of_the_sea_s_in_each_block_and_single_cell():
@@ -8678,7 +8680,7 @@ def test_altering_cave_s_walls_are_fire_red_s_blue_grey():
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
     kinds = table['kinds']
-    assert {k: v for k, v in kinds['cave_altering'].items() if k != 'rock'} == {k: v for k, v in kinds['cave'].items() if k != 'rock'}
+    assert {k: v for k, v in kinds['cave_altering'].items() if k not in ('rock', 'stone')} == {k: v for k, v in kinds['cave'].items() if k not in ('rock', 'stone')}
     red, green, blue = table['skins'][kinds['cave_altering']['rock']['skin']][0]['gain']
     assert blue * 82 > green * 93 > red * 93
 
@@ -8694,3 +8696,16 @@ def test_a_pale_cave_s_whole_band_wears_the_floor_s_own_material_mottled():
     ground = (({'materials': []}, [], 'pictures'), (3, None, 1.0))
     chosen, _ = make_zone.banded('.', zone, dict(band_floor=ground, apart_pale_floor=ground, apart_pale='patch', cave='dark'))
     assert chosen['cave'] is ground and chosen['apart_pale'] is ground
+
+
+def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
+    """BUG-5e1a7c4c: with the white skin its stones showed at 1.75 times the floor's light (the still of 12-31 09:06); FireRed's are 0.95."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    dress = table['kinds']['cave_altering']
+    assert dress['stone']['sets'] == ['rock_tunnel']
+    theirs, white = table['skins'][dress['stone']['skin']], table['skins']['white']
+    assert [r['over'] for r in theirs] == [r['over'] for r in white]
+    for mine, was in zip(theirs, white):
+        assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
+    assert 'cave_altering' in table['made']
