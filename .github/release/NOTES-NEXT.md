@@ -64,3 +64,4 @@ The light at a cave's way out, boulders, ledges and rock walls look as they shou
 - After a Pokémon faints the camera keeps its view; it no longer pulls far back or sinks into the tall grass.
 - Turn the camera round in a room and the near side opens up, so walls no longer hide you.
 - While the screen is black between places, the menu, the party, quick save and the ride key wait as well.
+- The first door, stair or cave after starting the game no longer keeps the screen black for seconds: the game waits only for the place you are entering.
