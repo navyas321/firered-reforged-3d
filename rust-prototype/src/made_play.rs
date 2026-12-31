@@ -33,8 +33,8 @@ const POINTS: [(usize, &str, &str); 14] = [
 /// The one switch of the table's names: off, each number takes only the bone it took before.
 const GAMES_NAMES: bool = true;
 
-/// BUG-c6de142b: within one Diamond set an added part is drawn over its laid-over parts of the same order (a reading: in the game's own
-/// frames the glow's light lies on FLAME WHEEL's wings). Off: their turn falls to the depth sort.
+/// BUG-c6de142b, D-2331: within one Diamond set an added part is drawn after all its laid-over parts of the same order, wherever they
+/// stand (`under_added`; FLAME WHEEL's glow lies over its flames in the game's own frames). Off: their turn falls to the depth sort.
 const ADDED_LAST: bool = true;
 
 /// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
@@ -2101,7 +2101,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
     let tied = tied_order(&sprites);
     let lifted = if world { vec![None; sprites.len()] } else { lifts(&sprites, &tied, &covers, camera) };
-    for (((mut s, files), tied), lifted) in sprites.into_iter().zip(tied).zip(lifted) {
+    let last = under_added(&sprites, &tied, &covers, camera);
+    for ((((mut s, files), tied), lifted), last) in sprites.into_iter().zip(tied).zip(lifted).zip(last) {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
@@ -2264,14 +2265,13 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), blend: s.blend, depth: depth.clone(), order: 0. }
             };
-            let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
-                && files.get(&s.file).is_some_and(|set| set.iter().any(|e| e.blend == Blend::Over && e.order == emitter.order));
+            let over_its_set = last.is_some();
             let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 && !over_its_set {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order) + if over_its_set { 0.005 } else { 0. };
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order);
                 // (never under what its set's turn lays it over)
-                let order = lifted.map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
+                let order = lifted.or(last).map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let key = (s.file.clone(), s.emitter, part);
@@ -2407,8 +2407,8 @@ const GLOW_THRESHOLD_SEEN: f32 = 0.8;
 /// BUG-5e1a7bfd (design/hit-covering-order-design-1231, rule 2; D-2293): while a Let's Go move plays with no glow word of its own on the
 /// frame, light past white glows, so a small dark shape inside summed light is taken by it, as PSYBEAM's stars are in Let's Go. The
 /// threshold is white, which one covering part never passes. The strength is a reading, in no file of the game: the least that takes a
-/// stroke 8 pixels wide inside light of 2.5.
-const STANDING: f32 = 1.5;
+/// star 30 pixels wide in PSYBEAM's white heart, 90 wide, in a picture 720 high.
+const STANDING: f32 = 6.0;
 const STANDING_THRESHOLD: f32 = 1.0;
 /// Over how many of the look's frames the standing glow comes and goes.
 const STANDING_GLIDE: f32 = 12.0;
@@ -2469,6 +2469,28 @@ fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<S
         *at.entry(*place).or_default() += 1;
     }
     sprites.iter().zip(&shared).map(|((s, _), place)| place.filter(|p| at[p] > 1).map(|_| 0.01 * s.emitter as f32)).collect()
+}
+
+/// For each added part of a Diamond move, the view depth it is drawn at or past: 0.005 over the nearest drawn of its set's
+/// covering parts of the same order number; none where its set has none (D-2331). A trail has no one place and counts for none.
+fn under_added(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>>)], tied: &[Option<f32>], covers: &HashMap<String, Vec<(usize, f32)>>, camera: &Transform) -> Vec<Option<f32>> {
+    let of = |s: &made_move::Sprite, files: &HashMap<String, Vec<made_move::Emitter>>| files.get(&s.file).and_then(|f| f.get(s.emitter)).filter(|_| ADDED_LAST && s.screen).map(|e| e.order);
+    let mut nearest: HashMap<(&str, i32, Option<(usize, u32, u32)>), f32> = HashMap::new();
+    for ((s, files), tied) in sprites.iter().zip(tied) {
+        let Some(order) = of(s, files) else { continue };
+        let Some(emitter) = files[&s.file].get(s.emitter).filter(|e| e.picture.is_some()) else { continue };
+        if s.blend != Blend::Over || s.lens || !s.strip.is_empty() || shows_nothing(s.rgba[3], s.erode, 1.) {
+            continue;
+        }
+        let place = if emitter.mesh.is_none() { drawn(&emitter.draw, emitter.pivot, false, s, camera.rotation).translation } else { Vec3::from(s.pos) };
+        let cover = cover_of(s, files, emitter, *tied, covers);
+        let at = view_depth(camera, place) + order_bias(camera, s.file_place, cover, s.emitter, place) + tied.unwrap_or(0.) + said_bias(order);
+        nearest.entry((s.file.as_str(), order, s.turn_of)).and_modify(|n| *n = n.max(at)).or_insert(at);
+    }
+    sprites.iter().map(|(s, files)| {
+        let order = of(s, files).filter(|_| matches!(s.blend, Blend::Add | Blend::Screen))?;
+        nearest.get(&(s.file.as_str(), order, s.turn_of)).map(|at| at + 0.005)
+    }).collect()
 }
 
 fn view_depth(camera: &Transform, p: Vec3) -> f32 {
@@ -4109,6 +4131,11 @@ mod tests {
 
     /// The orders of the two materials a made-up set of a laid-over and an added card is laid with, over first.
     fn orders_of(screen: bool, added_order: i32) -> (f32, f32) {
+        orders_at(screen, added_order, [0., 0.])
+    }
+
+    /// The same two cards, each `depth` along the eye's line (a larger number is nearer the eye).
+    fn orders_at(screen: bool, added_order: i32, [flame, glow]: [f32; 2]) -> (f32, f32) {
         use bevy::ecs::system::RunSystemOnce;
         let (mut app, depth) = lay_app();
         app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
@@ -4116,7 +4143,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"wing.png","across":1,"down":1,"frames":1,"second":{"file":"noise.png","across":1,"down":1,"frames":1}}"#).unwrap();
             let emitter = |blend, order| made_move::Emitter { picture: Some(picture.clone()), blend, order, ..Default::default() };
             let files = std::collections::HashMap::from([("f".to_string(), vec![emitter(Blend::Over, 0), emitter(Blend::Add, added_order)])]);
-            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0., 0., [flame, glow][n]], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: Some([0.; 3]), combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0, Blend::Over), &files), (sprite(1, Blend::Add), &files)].into_iter(),
@@ -4135,6 +4162,16 @@ mod tests {
         assert!((added - over - 0.005).abs() < 1e-6, "{over} {added}");
         assert_eq!(orders_of(true, -5), (0., 500.), "a part with its own order keeps it");
         assert_eq!(orders_of(false, 0), (0., 0.01), "Let's Go's sets are as they were: the line's cover order alone, no half step added");
+    }
+
+    /// D-2331 (FLAME WHEEL's yellow glow behind its flames): in a Diamond move a part that adds light is drawn after all the
+    /// covering parts of its set with the same order number, wherever they stand.
+    #[test]
+    fn a_diamond_glow_is_drawn_after_its_sets_flame_however_much_nearer_that_stands() {
+        let (flame, glow) = orders_at(true, 0, [-2., -2.5]);
+        assert!(((-2.5 + glow) - (-2. + flame) - 0.005).abs() < 1e-5, "{flame} {glow}");
+        assert_eq!(orders_at(true, 0, [-2.5, -2.]), (0., 0.), "a glow already nearer is drawn last where it stands");
+        assert_eq!(orders_at(false, 0, [-2., -2.5]).0, 0., "Let's Go's flame is where it was");
     }
 
     #[test]
@@ -4926,6 +4963,45 @@ mod glare_tests {
         assert!(seen(256) >= 1.5, "the ball: {}", seen(256));
         let soft = (256..=456).filter(|&x| (0.5..0.9).contains(&((seen(x).min(1.) - 0.15) / 0.85))).count();
         assert!(soft >= 6, "the fall takes {soft} pixels: {}", row());
+    }
+
+    const WIDE: usize = 512;
+
+    /// The standing glow laid on a square picture made by `light` at each texel.
+    fn under_the_standing_glow(light: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+        let picture: Vec<f32> = (0..WIDE * WIDE).map(|p| light((p % WIDE) as f32 + 0.5, (p / WIDE) as f32 + 0.5)).collect();
+        glowed(&picture, WIDE, &glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD))
+    }
+
+    /// BUG-5e1a7bfd: PSYBEAM's stars, 21 wide in a white heart 64 wide at the film's own size, stayed dark under a glow of 1.5.
+    #[test]
+    fn a_star_in_a_white_heart_is_taken_at_the_films_own_size() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if r <= 10.5 { 0. } else if r <= 32. { 1.75 } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] >= 0.305, "the star's middle: {}", out[256 * WIDE + 256]);
+    }
+
+    /// Grains of SURF's foam run into one band, the water under it stays itself.
+    #[test]
+    fn grains_of_foam_run_together() {
+        let out = under_the_standing_glow(|x, y| {
+            let near = |v: f32, from: f32, count: f32| from + ((v - from) / 14.).round().clamp(0., count - 1.) * 14.;
+            if (x - near(x, 4., 37.)).hypot(y - near(y, 228., 5.)) <= 5. { 1.75 } else { 0.35 }
+        });
+        let (between, under) = (out[249 * WIDE + 263], out[330 * WIDE + 256]);
+        assert!(between >= 0.48 && under <= 0.37, "between the grains {between}, the water under {under}");
+    }
+
+    /// HYPER BEAM's bolt on its young ball stays dark under the standing glow.
+    #[test]
+    fn a_bolt_on_a_young_ball_stays_dark() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if (y - 256.).abs() <= 1.5 { 0. } else if r <= 5. { 1.3 } else if r <= 12. { 1. } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] <= 0.01, "{}", out[256 * WIDE + 256]);
     }
 
     fn a_move(game: &str, steps: &str) -> made_move::Made {
