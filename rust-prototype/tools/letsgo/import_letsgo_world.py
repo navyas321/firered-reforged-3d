@@ -512,12 +512,18 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         finally:
             shutil.rmtree(bd, ignore_errors=True)
         import sight
+        import plan
+        for line in plan.stand_world(world):      # ahead of the judge: it leaves who sits where he is
+            say(line)
         for line in sight.judge(world, data):
             say(line)
     # Nobody where a PC is used from, asked once more after every step: the added places are written after the layers step's ask, and
     # the judge above moves people (BUG-5e1a7c7b: PEWTER's, SAFFRON's and FOUR ISLAND's stayed shut in a whole run).
     import centre
     for line in centre.front_world(world):
+        say(line)
+    import plan      # and whoever now has no seat under him stands, asked after every step too (BUG-5e1a7c80)
+    for line in plan.stand_world(world):
         say(line)
     from world import bare
     # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
