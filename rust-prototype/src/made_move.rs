@@ -7571,7 +7571,7 @@ mod by_size_tests {
     fn the_stat_falls_cone_clears_a_wide_body_and_keeps_to_a_small_one() {
         let dir = std::env::temp_dir().join(format!("made-fall-size-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo_effects/made")).expect("folder");
-        let fall = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,1.0,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":15,"pos":[0,20,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[80,80,80],"shape":"points","points":[[0,0,-60,0]]}]}}"#;
+        let fall = r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[0.9,1.0,0.9]},{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":15,"pos":[0,20,0]}]},"files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[80,80,80],"shape":"points","points":[[0,0,-60,0,0,0]]}]}}"#;
         std::fs::write(dir.join("letsgo_effects/made/es009.json"), fall).expect("file");
         let found = read(&dir);
         std::fs::remove_dir_all(&dir).expect("gone");
