@@ -2861,7 +2861,8 @@ pub(super) fn camera(
     let held = director.player.look.as_ref().filter(|l| l.delay <= 0.).and_then(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).map(|m| m.seen_by(l.side)));
     let told = told_from_home(held);
     if told {
-        shots_stand_down(&mut state.side_k, &mut state.path.move_k);
+        let StageState { side_k, path, .. } = &mut *state;
+        shots_stand_down(side_k, &mut path.move_k);
     }
     if let (Some(_), true) = (home, told) {
         *camera.0 = Transform::from_translation(world(over_lawn(eye, BATTLE_NEAR, battle_strip::in_world()))).looking_at(world(look), Vec3::Y);
