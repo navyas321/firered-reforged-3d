@@ -5745,8 +5745,9 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     lawn = {'grass'} if dress.get('lawn') else set()      # the lawn under grass cells stands on a second dress's floor: the tufts grow from it
     for donor, wear in by_donor.values():      # the walls and the floor in pieces of their own: a second dress takes the floor's alone
         parts = {}
-        for r, w in wear.items():      # a ground apart in a piece of its own: a second dress keeps it (sinnoh_dress.APART)
-            parts.setdefault('wall' if standing(r) else True if r in lawn else 'apart' if r in apart else FLOOR, {})[r] = w
+        for r, w in wear.items():      # a ground apart in a piece of its own: a second dress keeps it (sinnoh_dress.APART); so it keeps the
+            # sand under the lawn's leaf rim, which is a lawn's edge and no floor of its own (BUG-5e1a7c39)
+            parts.setdefault('wall' if standing(r) else True if r in lawn or r == 'beach' else 'apart' if r in apart else FLOOR, {})[r] = w
         for mark, part in sorted(parts.items(), key=lambda p: ('wall', FLOOR, 'apart', True).index(p[0])):      # walls first
             mark = FLOOR if mark == 'apart' else mark
             if not part:

@@ -7938,3 +7938,18 @@ def test_a_sitter_s_seat_stays_under_him_and_no_seat_is_moved_into_the_table(tmp
     assert out[0]['at'] == desk and out[2]['at'] == east, 'the man\'s chair stands under him'
     x, z = out[1]['at'][0], out[1]['at'][2]
     assert abs(x - desk[0]) >= (0.77 + 1.76) / 2 - 0.05 or abs(z - desk[2]) >= (0.91 + 0.94) / 2 - 0.05, ('a seat in the table', (x, z), rows)
+
+
+def test_the_mountain_s_sand_wears_the_lawn_s_leaf_rim_and_the_second_dress_keeps_it(tmp_path, monkeypatch):
+    """BUG-5e1a7c39: the mountain's dress named no sand-under-lawn, so sand and lawn met in one ruled line; and a piece that wears the lawn's
+    rim is no floor the second dress takes out."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    assert kinds['mountain'].get('beach') == kinds['route']['beach']
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor, rim=(): dict(meshes=[], roles=sorted(shapes)))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model=' '.join(model['roles'])), set()))
+    monkeypatch.setattr(make_zone, 'clear_of_gates', lambda model, zone: model)
+    zone = dict(kind='route', cells=['..', '..'], floor=['gg', 'ss'], floor_kinds={'g': 'grass', 's': 'sand'}, heights=[[150, 150], [150, 150]])
+    dress = dict(ground=[(('floor',), dict(grass='g', sand='s')), (('road',), dict(beach='b'))])
+    pieces, _ = make_zone.ground_of_place(str(tmp_path), zone, dress)
+    assert {p['model']: p['dress'] for p in pieces}['beach'] is True, pieces
