@@ -131,7 +131,7 @@ pub(super) fn update(
     let seen = |statue: bool| if statue && !shows { Visibility::Hidden } else { Visibility::Inherited };
     for (entity, part, mut transform) in &mut parts {
         if let Some(w) = wanted.iter().find(|w| w.0 == part.id) {
-            c.entity(entity).insert(seen(w.1 == STATUE.as_slice()));
+            c.entity(entity).try_insert(seen(w.1 == STATUE.as_slice()));
         }
         match wanted.iter().find(|w| w.0 == part.id) {
             Some(w) => *transform = Transform { translation: w.2, rotation: Quat::from_rotation_y(w.3), scale: transform.scale },
