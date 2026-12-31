@@ -134,8 +134,13 @@ def stepped(e, found):
         in_step({'picture': e['picture']['second']}, found[1])
 
 
-def worn_slots(r):
-    """{emitter's number: {slot: how its sheet runs when worn}} (`lg_particle.worn_words`) of a particle file read."""
+def worn_slots(data, r):
+    """{emitter's number: {slot: how its sheet runs when worn}} (`lg_particle.worn_words`) of the particle file `data`, read as `r`;
+    a picture of another file has its words in this one's emitter (as `tables`)."""
+    import lg_particle
+    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
+    if ids:
+        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
     return {n: {s['slot']: s['worn'] for s in e.get('slots') or () if 'worn' in s} for n, e in enumerate(r['emitters'])}
 
 
@@ -2416,7 +2421,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                 reading = lg_particle.read(data)
                 infos[step['file']] = dict(reading['pictures'])
                 steps[step['file']] = tables(data, reading)
-                worn[step['file']] = worn_slots(reading)
+                worn[step['file']] = worn_slots(data, reading)
                 further[step['file']] = {}
                 lies[step['file']] = {}
                 lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
