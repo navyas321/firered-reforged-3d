@@ -787,12 +787,93 @@ mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
 
+    /// BUG-5e1a7c57 (design/move-shot-lens-design-1231.md): where `p`, a point of a model at size 1, stands in the picture of a
+    /// camera of `lens` degrees, in half heights from the middle (across, up).
+    fn seen(m: &made_move::Model, camera: &Transform, lens: f32, p: [f32; 3]) -> Vec2 {
+        let at = model_place(m, camera, lens.to_radians()).transform_point(Vec3::from(p));
+        let own = camera.rotation.inverse() * (at - camera.translation);
+        Vec2::new(own.x, own.y) / (-own.z * (lens.to_radians() * 0.5).tan())
+    }
+
+    #[test]
+    fn the_screen_lens_takes_the_shot_s_lens_out() {
+        for (lens, k) in [(30_f32, 1.), (34.5, 1.159), (18.5, 0.608), (60., 2.155)] {
+            let got = paste_measure(lens.to_radians());
+            assert!((got - k).abs() < 0.001, "{lens}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_model_hung_on_the_camera_keeps_its_share_at_any_lens() {
+        let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(3., 2., 0.), Vec3::Y);
+        let hung = made_move::Model { handle: 9, file: "t".into(), pos: [0.03, 0.02, 0.2], rot: [0., std::f32::consts::PI, 0.], scale: [0.1; 3], clip: 0, secs: None, light: None, lens: true };
+        for p in [[0., 0., 0.], [1., 0.5, -0.4], [-0.6, -1., 0.3]] {
+            let at_screen = seen(&hung, &camera, 30., p);
+            for lens in [20., 34.5, 45.] {
+                assert!(seen(&hung, &camera, lens, p).distance(at_screen) < 1e-4, "{lens} {p:?}: {} and {at_screen}", seen(&hung, &camera, lens, p));
+            }
+        }
+        let stands = made_move::Model { lens: false, ..hung };
+        assert_eq!(model_place(&stands, &camera, 20_f32.to_radians()), model_place(&stands, &camera, 45_f32.to_radians()));
+    }
+
+    #[test]
+    fn no_end_of_leech_life_s_fangs_lies_in_the_picture() {
+        let text = r#"{"format":1,"move":{"rate":60,"end":214,"steps":[
+            {"at":24,"to":24,"do":"camera_to","who":1,"node":5,"pos":[100,80,250],"look":[0,20,0],"by_size":1},
+            {"at":30,"to":129,"do":"model","handle":9,"file":"tooth"},{"at":30,"to":30,"do":"model_move","handle":9,"pos":[0,0,10.6]},
+            {"at":30,"to":30,"do":"model_scale","handle":9,"scale":[0.16,0.16,0.16]},{"at":30,"to":30,"do":"model_turn","handle":9,"rot":[0,180,0]},
+            {"at":57,"to":106,"do":"particle","handle":1,"file":"f","draw_type":1},{"at":57,"to":57,"do":"particle_follow_model","handle":1,"model":9,"on_pos":1,"offset":[0,0,0]},
+            {"at":108,"to":148,"do":"camera_reset","ease":3}]},"files":{},"models":{"tooth":"models/tooth.glb"}}"#;
+        let m = made_move::Made::parse(text).expect("the made-up move reads");
+        let anchor = |_: usize, _: u32| Anchor { pos: [0., 1., 0.], yaw: 0. };
+        let fangs = m.models(100., anchor).remove(0);
+        assert!(fangs.lens);
+        let shot = shot_pose(m.camera(100.).to, anchor, (Vec3::ZERO, Vec3::Z, 0.524)).2.to_degrees();
+        let camera = Transform::from_xyz(1., 1.5, 3.).looking_at(Vec3::new(0., 0.5, -2.), Vec3::Y);
+        for lens in [shot, 30., 42., 45.] {
+            for p in [[-0.742, 0.412, -0.82], [0.742, 0.412, -0.82], [-0.388, -0.412, -0.82], [0.388, -0.412, -0.82]] {
+                let up = seen(&fangs, &camera, lens, p).y.abs();
+                assert!(up > 1., "{lens}: an open end at {up} of the half height");
+            }
+            for p in [[-0.63, -0.408, -1.171], [0.63, -0.408, -1.171], [-0.5, 0.408, -1.171], [0.5, 0.408, -1.171]] {
+                let up = seen(&fangs, &camera, lens, p).y.abs();
+                assert!(up < 0.9, "{lens}: a tip at {up}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_particle_keeps_its_share_at_any_lens() {
+        let sprite = |x: f32| made_move::Sprite {
+            water: None,
+            file_place: None, turn_of: None,
+            file: "f".into(), emitter: 0, pos: [x, 0., 0.3], size: [0.08, 0.08], deep: 0.08, rgba: [1.; 4], cell: 0, worn_cell: 0, turn: 0., blend: made_move::Blend::Over,
+            second: None, combine: made_move::Combine::Product, screen: false, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None,
+            lens: true, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None,
+        };
+        let apart = |lens: f32| {
+            let mut two = [sprite(-0.04), sprite(0.04)];
+            two.iter_mut().for_each(|s| paste(s, lens.to_radians()));
+            ((two[1].pos[0] - two[0].pos[0]) / (2. * 0.3 * (lens.to_radians() * 0.5).tan() * 16. / 9.), two[0].size[0])
+        };
+        let (wide, size) = apart(34.5);
+        assert!((wide - 0.28).abs() < 0.002, "{wide} of the picture apart");
+        assert!((size - 0.08 * 1.159).abs() < 1e-4, "{size}");
+        let mut at_screen = sprite(0.04);
+        paste(&mut at_screen, 30_f32.to_radians());
+        assert!(at_screen.pos[0] - 0.04 < 1e-6 && (at_screen.size[0] - 0.08).abs() < 1e-6);
+        let mut card = made_move::Sprite { view: true, ..sprite(0.04) };
+        paste(&mut card, 45_f32.to_radians());
+        assert_eq!(card, made_move::Sprite { view: true, ..sprite(0.04) });
+    }
+
     #[test]
     fn a_model_before_the_lens_stands_ahead_of_the_camera() {
         let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(3., 2., 0.), Vec3::Y);
         let fang = || made_move::Model { handle: 9, file: "t".into(), pos: [0., 0., 0.1], rot: [0., std::f32::consts::PI, 0.], scale: [1.; 3], clip: 0, secs: None, light: None, lens: true };
-        assert!(model_place(&fang(), &camera).translation.distance(Vec3::new(3., 2., 4.9)) < 1e-4);
-        assert_eq!(model_place(&made_move::Model { lens: false, ..fang() }, &camera).translation, Vec3::new(0., 0., 0.1));
+        assert!(model_place(&fang(), &camera, SCREEN_LENS).translation.distance(Vec3::new(3., 2., 4.9)) < 1e-4);
+        assert_eq!(model_place(&made_move::Model { lens: false, ..fang() }, &camera, SCREEN_LENS).translation, Vec3::new(0., 0., 0.1));
     }
 
     use bevy::ecs::world::World;
@@ -1200,8 +1281,20 @@ fn laid_along(way: Vec3, axes: Option<[[f32; 3]; 2]>) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(side, way, side.cross(way)))
 }
 
+/// The lens Let's Go draws what a move hangs on the camera through, whatever lens the shot has (radians: 30 degrees, its
+/// `Cmn_ScreenPasteCAM.gfbcama`; BUG-5e1a7c57).
+const SCREEN_LENS: f32 = 0.523599;
+
+/// What a thing hung on the camera is times across and up under a shot of `lens` (radians).
+fn paste_measure(_lens: f32) -> f32 {
+    1.
+}
+
+/// A screen particle's place and size in the lens's own space under a shot of `lens`; a screen card (`view`) keeps its share already.
+fn paste(_s: &mut made_move::Sprite, _lens: f32) {}
+
 /// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
-fn model_place(m: &made_move::Model, camera: &Transform) -> Transform {
+fn model_place(m: &made_move::Model, camera: &Transform, _lens: f32) -> Transform {
     let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
     let [x, y, z] = m.pos;
     let (translation, rotation) = match m.lens {
@@ -1547,7 +1640,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for s in standing {
-        let place = model_place(&s, &camera.0);
+        let place = model_place(&s, &camera.0, SCREEN_LENS);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
