@@ -486,7 +486,7 @@ pub(super) struct ZoneRead {
     model: String,
     placed: Vec<firered_native_prototype::world_zone::Placed>,
     clip: Option<std::sync::Arc<super::scene_anim::SceneAnimData>>,
-    doors: Vec<([f32; 3], Vec<Cell>)>,
+    doors: Vec<([f32; 3], Vec<Cell>, bool)>,
     healers: Vec<[f32; 3]>,
     heals: Vec<firered_native_prototype::world_zone::Heal>,
     taken: Vec<([f32; 3], Cell)>,
