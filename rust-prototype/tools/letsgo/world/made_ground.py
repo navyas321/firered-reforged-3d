@@ -17,6 +17,7 @@ TOP = 1.0      # cells: how far a mass of rock's flat top stands over the highes
 GATE_ROCK, GATE_DEEP = 2.25, 4     # cells: how high the rock stands by a cave's gate (its lid's top: 2.35 over the walk), and how many rows north of its door it reaches
 LID, GATE_OVER, LID_FREE = 2.37, 2.5, 1.45
 MOUND_OVER = 1.56      # cells over the door's floor: the rock behind a mound's door (its slab and dark are 1.48 tall)      # a gate's lid; the one sheet over its rear; how far behind the arch that begins (Let's Go's own gates)
+BAND_REACH = 6      # cells: how far along its row a band's top is looked for (rule X)
 KERB = 0.5      # cells: rock with one height all round it and no top stands half a course over that ground
 LEAN = 0.5      # cells: how far back from its foot a cave's wall runs
 PIT = 1.0      # cells: how deep the pit of a ladder down lies
@@ -153,13 +154,50 @@ def laid(zone, under=(), taken=(), wells=()):
     cells `wells` (a stair down)."""
     if zone.get('boulders') and 'lanes' not in zone:
         zone = dict(zone, lanes=sorted(list(c) for c in boulder_lanes(zone)))
+    drawn = zone.get('cells', [])
     zone = decked(cornered(closed(zone)))
     cells = zone.get('cells', [])
+    walled = {(x, z) for z, row in enumerate(drawn) for x, c in enumerate(row) if c == '.' and cells[z][x] == '#'}
     shut = {(x, z) for x, z in (*under, *taken) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'}
     if shut:
         zone = dict(zone, cells=[''.join('.' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)])
-    zone = gate_floored(shut_ground(zone), shut)
+    zone = based(gate_floored(shut_ground(zone), shut), shut, walled)
     return dict(zone, wells=sorted(wells)) if wells else zone
+
+
+def based(zone, floored, walled):
+    """Rule Y (BUG-5e1a7bc1): `zone` with the `bases` of its buildings: the runs of FireRed's south wall (`south_faces` 'U', side by side in a
+    row) with no rock of FireRed's north of one of their cells: the floor laid under a building (`floored`) or a walk closed() shut (`walled`).
+    A shut walk beside that floor lies as the floor does, at the door's height."""
+    marks = zone.get('south_faces')
+    if not marks or not floored:
+        return zone
+    runs = []
+    for z, row in enumerate(marks):
+        for x, mark in enumerate(row):
+            if mark == 'U':
+                if runs and runs[-1][-1] == (x - 1, z):
+                    runs[-1].append((x, z))
+                else:
+                    runs.append([(x, z)])
+    bases = [run for run in runs if any((x, z - 1) in floored or (x, z - 1) in walled for x, z in run)]
+    cells, heights, floor = [list(r) for r in zone['cells']], [list(r) for r in zone.get('heights') or ()], zone.get('floor')
+    floor = [list(r) for r in floor] if floor else None
+    for x, z in walled:
+        beside = next(((a, b) for a, b in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)) if (a, b) in floored), None)
+        if beside:
+            a, b = beside
+            cells[z][x] = '.'
+            if heights:
+                heights[z][x] = heights[b][a]
+            if floor:
+                floor[z][x] = floor[b][a]
+    out = dict(zone, cells=[''.join(r) for r in cells], bases=bases)
+    if heights:
+        out['heights'] = heights
+    if floor:
+        out['floor'] = [''.join(r) for r in floor]
+    return out
 
 
 def gate_floored(zone, floored):
@@ -495,6 +533,11 @@ def clear_of_walks(zone, cells, heights, tops, faces):
             if far is not None and far > high + 0.05:
                 for cell in run:
                     up[cell] = max(far, up.get(cell, far))
+    for run in zone.get('bases', ()):      # a building's base rises whole or not at all (rule Y)
+        stands = [c for c in run if c in faces and c not in kept]
+        raised = [up.pop(c) for c in stands if c in up]
+        if raised and len(raised) == len(stands):
+            up.update(dict.fromkeys(stands, min(raised)))
     for cell, high in up.items():
         faces[cell] = (high, 'rock')
     # (read on the ground as it now stands: the upper cell of a cliff two cells thick is no thin rim once the lower one stands beside it)
@@ -561,6 +604,20 @@ def rock_field(zone, way=None):
             return round(heights[z][x] / 100 + added_cells.BANK / UNITS, 4)
         return None
     out = {}
+    # a band is the flank of the top at its own row's end, reached through bands of its own side (rule X): no nearer top hands it a height
+    banded, marks = {}, zone.get('band_faces')
+    for x, z in face if marks else ():
+        side = marks[z][x]
+        step = {'W': 1, 'E': -1}.get(side)
+        if not step:
+            continue
+        for far in range(1, BAND_REACH + 2):
+            at = x + step * far
+            if (at, z) in tops:
+                banded[x, z] = tops[at, z]
+                break
+            if not (0 <= at < len(marks[z]) and (at, z) in face and marks[z][at] == side):
+                break
     for patch in components(face):
         round_ = {n for cell in patch for n in near(*cell) if n not in patch}
         given = [f for n in round_ if (f := source(*n))]
@@ -570,6 +627,9 @@ def rock_field(zone, way=None):
             out.update({cell: (round(under + KERB, 4), 'lid') for cell in patch})
             continue
         todo = set(patch)
+        for x, z in todo & banded.keys():
+            out[x, z] = (banded[x, z], 'rock')
+        todo -= banded.keys()
         while todo:
             ring = {}
             for x, z in todo:
@@ -603,6 +663,12 @@ def rock_field(zone, way=None):
         if ground == 'sand' and not any(walked(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
             out[x, z] = (high, 'rock')
     stood_up(zone, cells, heights, rock, out)
+    for run in zone.get('bases', ()):      # a building's base stands a course over the walk at its foot (rule Y)
+        foot = [heights[z + 1][x] / 100 for x, z in run if z + 1 < len(cells) and cells[z + 1][x] not in '#~ ']
+        held_ = kept_cells(zone, cells, heights, out)
+        for c in run:
+            if foot and c in out and c not in held_:
+                out[c] = (round(min(foot) + TOP, 4), 'rock')
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     flight_sides(zone, heights, tops, out)
