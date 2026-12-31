@@ -45,7 +45,7 @@ def _keys(b, where, wide):
 
 
 # how the picture is laid on what is behind it
-BLENDS = ('over', 'add', 'subtract', 'screen', 'multiply')
+BLENDS = ('over', 'add', 'subtract', 'multiply', 'screen')
 # the volume particles are born in, by its number (circle: the edge; disc: all of it; ball: a filled sphere; drum: a filled cylinder;
 # line_z: a line along the emitter's z, in equal parts (13) or by chance (12); its length, centre and parts are words of its own)
 SHAPES = ('point', 'circle', 'circle', 'disc', 'sphere', 'sphere', 'sphere', 'ball', 'cylinder', 'drum', 'box', 'block', 'line_z', 'line_z',
@@ -1005,10 +1005,15 @@ def born_together(emitters, blocks):
                 first[key] = i
 
 
-def guide(name):
-    """An emitter its makers placed to build an effect by (EARTHQUAKE's `pri_guid`: a plain red floor, four metres round, under the
-    cracked one), which the real game does not show (a reading, by films of it; the files hold one such)."""
-    return 'guid' in name.lower()
+DRAWN = 0x750
+
+
+def undrawn(made, block):
+    """An emitter its file says is not drawn (the byte at 0x750 is nothing: 34 of them, carriers of children, copies switched off, and
+    EARTHQUAKE's `pri_guid`) has no card and no trail; its children are born as before (BUG-5e1a7be6: TAKE DOWN's comet twice)."""
+    if not block[DRAWN]:
+        made['draw'] = 'none'
+        made.pop('trail', None)
 
 
 def program_says(made, block, vertex, fragment):
@@ -1072,6 +1077,11 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 slots = lg_program.squared_slots(programs[number][1], said(block))
                 if slots:
                     made['squared_slots'] = slots
+                # A picture whose colour alone the program squares; the first is squared whole already where `squared` says so.
+                whole = set(slots) | ({0} if made.get('squared') else set())
+                colour = [k for k in lg_program.colour_squared_slots(programs[number][1]) if k not in whole]
+                if colour:
+                    made['colour_squared'] = colour
             made.update(program_says(made, block, *(programs[number] if number < len(programs) else (None, None))))
             if not world:                   # (a world effect born on a mesh is left as it stands)
                 born_on(made, block, meshes)
@@ -1136,5 +1146,6 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             if not world:
                 lies_across(out[-1], programs[number][0] if number < len(programs) else None)
                 flickers(out[-1], block, programs[number][0] if number < len(programs) else None)
+            undrawn(out[-1], block)
     born_together(out, own)
-    return [e for e in out if not guide(e['name'])]
+    return out

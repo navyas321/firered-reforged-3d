@@ -2532,14 +2532,14 @@ impl Made {
                 }
                 // A model that goes with a Pokemon's point: there while it is on. Let go (`on` 0: no arm), it stays.
                 Some("_follow") if kind == "model" && s.on != 0 => {
-                    let beside = anchor(s.who, s.node);
+                    let beside = self.moved(anchor, s.who, s.node, frame);
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
                 Some("_follow") if kind == "particle" && s.on != 0 && self.only_follows(handle) => {
                     let Some(whom) = s.whom else { continue };
                     let whom = (whom as usize).min(1);
-                    let beside = stood.then(frame, whom, s.node).unwrap_or_else(|| anchor(whom, s.node));
+                    let beside = stood.then(frame, whom, s.node).unwrap_or_else(|| self.moved(anchor, whom, s.node, frame));
                     yaw = beside.yaw;
                     beside.place(s.offset)
                 }
@@ -2566,6 +2566,17 @@ impl Made {
             return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
+    }
+
+    /// A Pokemon's point for what follows it at `frame`. Its feet (node 0) are no bone of its model: where the move has carried
+    /// the Pokemon by then is added.
+    fn moved(&self, anchor: &dyn Fn(usize, u32) -> Anchor, who: usize, node: u32, frame: f32) -> Anchor {
+        let mut at = anchor(who, node);
+        if node == 0 && who < 2 {
+            let by = self.stage(frame, anchor).offset[who];
+            at.pos = std::array::from_fn(|i| at.pos[i] + by[i]);
+        }
+        at
     }
 
     /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
@@ -7868,6 +7879,26 @@ mod by_size_tests {
     fn a_followed_particle_stands_at_its_pokemons_point() {
         let at = made(r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":1,"node":5,"offset":[0,0,0]}"#).sprites(10., anchor).remove(0).pos;
         assert!((at[1] - 1.).abs() < 1e-4 && (at[2] - 6.).abs() < 1e-4, "{at:?}");
+    }
+
+    /// WATERFALL (BUG-5e1a7c38): the splash follows the user's feet and the user rides 14 m up; ours left it where the user had stood.
+    #[test]
+    fn what_follows_a_pokemons_feet_goes_up_with_it() {
+        // (WATERFALL's own file lets the user off the ground first: without that a `move_to` stays on it)
+        let moved = r#"{"at":0,"to":0,"do":"float","who":0,"on":1},{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
+        let follow = r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":0,"node":0,"offset":[0,20,0]}"#;
+        let at = made(&format!("{moved}{follow}")).sprites(20., anchor).remove(0).pos;
+        assert!((at[1] - 14.2).abs() < 1e-3, "{at:?}");
+    }
+
+    /// FLY, DIG and JUMP KICK follow no feet: a point a bone names already moves with the model, so nothing is added to it.
+    #[test]
+    fn what_follows_a_named_point_is_not_moved_twice() {
+        // (WATERFALL's own file lets the user off the ground first: without that a `move_to` stays on it)
+        let moved = r#"{"at":0,"to":0,"do":"float","who":0,"on":1},{"at":0,"to":10,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},"#;
+        let follow = r#"{"at":0,"to":60,"do":"particle_follow","handle":1,"on":1,"whom":0,"node":5,"offset":[0,0,0]}"#;
+        let at = made(&format!("{moved}{follow}")).sprites(20., anchor).remove(0).pos;
+        assert!(at[1].abs() < 1e-3, "{at:?}");
     }
 
     /// EARTHQUAKE brings the ground it plays on: the black that stands for a hidden arena would cover that ground past the target.
