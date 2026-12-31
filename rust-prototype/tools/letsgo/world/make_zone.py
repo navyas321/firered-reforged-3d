@@ -2829,7 +2829,7 @@ STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor'
 def cliff_cuts(romfs, world, work, asked):
     """(dress['stairs'], files) cut from Let's Go's own stair as dress.json `cliffs` names it."""
     want = asked.get('stair')
-    from_ = want and edge_source(romfs, world, work, {'from': want['from']})
+    from_ = want and edge_source(romfs, world, work, {k: want[k] for k in ('from', 'skin') if k in want})
     stairs, files = {}, set()
 
     def kept(found):
@@ -6245,12 +6245,17 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
 
 def skinned(romfs, world, work, texdir, name):
     """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
-    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing.
+    A row with `grey` [darkest, lightest] has no other picture: each picture of `over` keeps its own lines, its tones grey between the two."""
     if not name:
         return
     with open(DRESS, encoding='utf-8') as f:
         rows = json.load(f)['skins'][name]
     for row in rows:
+        if 'grey' in row:
+            for over in row['over']:
+                greyed(os.path.join(texdir, over + '.png'), *row['grey'])
+            continue
         path = os.path.join(world, 'zones', row['from'] + '.json')
         if not os.path.isfile(path):
             continue
@@ -6270,6 +6275,18 @@ def skinned(romfs, world, work, texdir, name):
             target = os.path.join(texdir, over + '.png')
             if os.path.isfile(target):
                 picture.save(target)
+
+
+def greyed(path, darkest, lightest):
+    """The picture at `path`, where one is, in grey: its darkest tone at `darkest`, its lightest at `lightest`, its alpha kept."""
+    if not os.path.isfile(path):
+        return
+    with Image.open(path) as picture:
+        picture = picture.convert('RGBA')
+    tone = picture.convert('L')
+    low, high = tone.getextrema()
+    tone = tone.point([round(darkest + (min(max(v, low), high) - low) * (lightest - darkest) / max(high - low, 1)) for v in range(256)])
+    Image.merge('RGBA', (tone, tone, tone, picture.getchannel('A'))).save(path)
 
 
 def edge_source(romfs, world, work, asked):
