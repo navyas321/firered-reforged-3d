@@ -234,6 +234,19 @@ def rubble(place, cells, found):
     return [[x, z] for x, z, wide, _ in found if wide == 1 and place['cells'][z * len(cells[0]) + x] & METATILE == 0x283]
 
 
+# Navel Rock's slate (BUG-5e1a7c4c): its tiles FireRed paints with palette 12 and none of the white rock's palette 8, and 0x338, the
+# base's one dark tile of palette 6. Its boulders there are dark on purpose.
+SLATE = {0x2f2, 0x302, *range(0x30b, 0x30e), *range(0x310, 0x313), 0x314, 0x316, 0x317, 0x31a, 0x31b, *range(0x320, 0x33c), 0x340}
+
+
+def slate(place, cells):
+    """[[x, z]] of the shut cells FireRed draws slate (SLATE)."""
+    if 'secondary/navel_rock' not in (place.get('tilesets') or ()):
+        return []
+    width = len(cells[0])
+    return [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and place['cells'][z * width + x] & METATILE in SLATE]
+
+
 def of(place, cells):
     """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
     width, out = len(cells[0]), []
