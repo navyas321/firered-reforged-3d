@@ -2310,7 +2310,10 @@ impl Made {
                     let part = if s.rate > 0. { s.rate / 100. } else { 1. };
                     // Along the ground, unless it is let off it; a `move_to` over the ground point that says a height jumps there
                     // (a reading of Let's Go's film of WITHDRAW, whose user jumps with no `float`).
-                    let up = if aloft[who] { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
+                    // (a `float` of the step's own frame holds for it, wherever it is listed there: WATERFALL lists its foe's rise
+                    // ahead of the `float` that lets it, and neither body left the ground, BUG-5e1a7c38)
+                    let lifted = aloft[who] || self.steps.iter().any(|f| f.what == "float" && f.who.min(1) == who && f.at == s.at && f.on != 0);
+                    let up = if lifted { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
                     let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
                     // An axis it does not go along keeps where the body has got to (another step may be moving it there).
                     let mut next = mixed(out.offset[who], to);
@@ -6299,6 +6302,18 @@ mod tests {
         assert_eq!(lift(150., -100., 50.), lift(150., -100., 100.), "the view does not ride the body down");
         assert_eq!(lift(150., 90., 50.), 0., "aimed over the point: from the ground, as told");
         assert_eq!(lift(-100., -100., 50.), 0., "a body that sinks takes no view with it");
+    }
+
+    /// BUG-5e1a7c38: WATERFALL's frame 25 lists the foe's `move_pos` up ahead of its `float`, and the foe stayed on the ground.
+    #[test]
+    fn a_float_of_the_same_frame_lifts_a_move_listed_ahead_of_it() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":40,"steps":[{"at":10,"to":10,"do":"move_pos","who":1,"pos":[0,500,0]},
+            {"at":10,"to":10,"do":"float","who":1,"on":1},{"at":20,"to":20,"do":"move_pos","who":0,"pos":[0,500,0]},
+            {"at":30,"to":30,"do":"float","who":0,"on":1}]},"files":{}}"#).expect("reads");
+        let stand = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
+        let stage = m.stage(35., stand);
+        assert!(stage.offset[1][1] > 1., "the foe rose: {:?}", stage.offset[1]);
+        assert_eq!(stage.offset[0][1], 0., "a later float does not reach back");
     }
 
     /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
