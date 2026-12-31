@@ -2389,6 +2389,343 @@ def _covers(tri, x, z):
     return all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns)
 
 
+# Rock cells left off their row (BUG-5e1a7bc1, design/rock-slope-rows-design-1230.md): rows cut from the standing zone files as they stand.
+def rows_field(zone, under=()):
+    """(tops, faces) of `zone` laid, its surface and faces run to their end."""
+    laid = made_ground.laid(zone, under=under)
+    field = made_ground.rock_field(laid)
+    made_ground.surface(laid, {'r': 1.0})
+    made_ground.faces(laid, {'r': 1.0}, lambda role: 'cliff')
+    return field
+
+
+def stands(field, cell):
+    tops, faces = field
+    return tops.get(cell, faces.get(cell, (None,))[0])
+
+
+FOUR_ROWS = {      # four_island, x 34..46, z 7..18
+    'kind': 'town',
+    'cells': [
+        '#############',
+        '#############',
+        '#############',
+        '#############',
+        '#############',
+        '####.########',
+        '~~.....######',
+        '~~.....######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+        '~~~~~~~######',
+    ],
+    'walls': [
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrrrrrrrrrrr',
+        'rrrr rrrrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+        '       rrrrrr',
+    ],
+    'tops': [
+        'TTTTTTTTTTTTT',
+        '            T',
+        'TTTTTTTTTTT T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+        '          T T',
+    ],
+    'floor': [
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '    g        ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+        'ggggggg      ',
+    ],
+    'south_walls': [
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+        '             ',
+    ],
+    'heights': [
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+        [0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31],
+    ],
+    'floor_kinds': {'g': 'grass'},
+    'gate_floors': [[2, 4, 31, 'g'], [2, 5, 31, 'g'], [3, 4, 31, 'g'], [3, 5, 31, 'g'], [4, 4, 31, 'g'], [4, 5, 31, 'g'], [5, 4, 31, 'g'], [5, 5, 31, 'g'], [6, 4, 31, 'g'], [6, 5, 31, 'g']],
+    'mouths': [[4, 5]],
+    'mouth_bodies': [[2.840299999999999, 7.159700000000001, 2.3398000000000003, 4.2486999999999995, 1, 4, 5]],
+    'mouth_boxes': [[3.6148000000000025, 5.3851999999999975, 0.31, 2.1008, 2.0, 4.2486999999999995]],
+    'mouth_darks': [3.1999999999999993],
+    'mounds': [None],
+    'spots': [{'cell': [2, 6]}],
+    'doors': [{'cells': [[4, 5]]}],
+}
+
+
+NAVEL_ROWS = {      # navel_rock_exterior, x 0..18, z 0..12
+    'kind': 'route',
+    'cells': [
+        '~~~~~~~~~~~~~~~~~~~',
+        '~~~~###########~~~~',
+        '~~~#############~~~',
+        '~~####.#####.####~~',
+        '~~###############~~',
+        '~~###.#######.###~~',
+        '~~###.#######.###~~',
+        '~~###########.###~~',
+        '~~####.##.#######~~',
+        '~~#####.....#####~~',
+        '~~#####.....#####~~',
+        '~~~#####...#####~~~',
+        '~~~~~~~~...~~~~~~~~',
+    ],
+    'walls': [
+        '                   ',
+        '    rrrrrrrrrrr    ',
+        '   rrrrrrrrrrrrr   ',
+        '  rrrr rrrrr rrrr  ',
+        '  rrrwrrrrrrrwrrr  ',
+        '  rrr rrrrrrr rrr  ',
+        '  rrr rrrrrrr rrr  ',
+        '  rrrwrrrrrrr rrr  ',
+        '  rrrr rr rrwrrrr  ',
+        '  rrrrr     rrrrr  ',
+        '  rrrrr     rrrrr  ',
+        '   rrrrr   rrrrr   ',
+        '                   ',
+    ],
+    'tops': [
+        '                   ',
+        '                   ',
+        '    T         T    ',
+        '        TTT        ',
+        '        TTT        ',
+        '        TTT        ',
+        '         T         ',
+        '                   ',
+        '    T         T    ',
+        '     T       T     ',
+        '                   ',
+        '                   ',
+        '                   ',
+    ],
+    'floor': [
+        'ggggggggggggggggggg',
+        'gggg           gggg',
+        'ggg             ggg',
+        'gg    p     p    gg',
+        'gg               gg',
+        'gg   p       p   gg',
+        'gg   p       p   gg',
+        'gg           p   gg',
+        'gg    p  g       gg',
+        'gg     ppppp     gg',
+        'gg     ppppp     gg',
+        'ggg     xxx     ggg',
+        'ggggggggkkkgggggggg',
+    ],
+    'heights': [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0, 0, 0],
+        [0, 0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 81, 0, 0],
+        [0, 0, 0, 81, 81, 81, 81, 81, 56, 56, 56, 81, 81, 81, 81, 81, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 31, 31, 31, 0, 0, 0, 0, 0, 0, 0, 0],
+    ],
+    'floor_kinds': {'g': 'grass', 'p': 'path', 'x': 'stairs', 'k': 'plank'},
+    'boulders': [[5, 4, 1, 1], [13, 4, 1, 1], [5, 7, 1, 1], [12, 8, 1, 1]],
+    'gate_floors': [[7, 7, 81, 'g'], [7, 8, 81, 'g'], [8, 7, 81, 'g'], [8, 8, 81, 'g'], [9, 7, 81, 'g'], [9, 8, 81, 'g'], [10, 7, 81, 'g'], [10, 8, 81, 'g'], [11, 7, 81, 'g'], [11, 8, 81, 'g']],
+    'mouths': [[9, 8]],
+    'mouth_bodies': [[7.8403, 12.1597, 5.3398, 7.2487, 1, 9, 8]],
+    'mouth_boxes': [[8.6148, 10.3852, 0.81, 2.6008, 5.0, 7.2487]],
+    'mouth_darks': [6.2],
+    'mounds': [None],
+    'doors': [{'cells': [[9, 8]]}],
+}
+
+
+def test_a_cell_left_in_a_hole_by_the_walk_steps_is_filled_last():
+    assert stands(rows_field(FOUR_ROWS), (7, 8)) == 1.31
+
+
+def test_no_lane_of_rock_one_cell_wide_lies_under_the_rock_on_both_its_sides():
+    field = rows_field(NAVEL_ROWS)
+    lane = [(2, 5), (3, 5), (4, 5), (14, 5), (15, 5), (16, 5), (6, 7)]
+    assert [stands(field, c) for c in lane] == [1.81] * 7
+    for x, z in ((5, 5), (5, 6), (13, 5), (13, 6), (13, 7)):
+        assert NAVEL_ROWS['cells'][z][x] == '.' and NAVEL_ROWS['heights'][z][x] == 81 and (x, z) not in field[1]
+
+
+def test_filling_moves_no_held_cell():
+    field = rows_field(NAVEL_ROWS)
+    assert [stands(field, (9, v)) for v in (6, 7)] == [0.81, 0.81]
+    laid = made_ground.laid(NAVEL_ROWS)
+    for x, z in ((5, 4), (13, 4), (5, 7), (12, 8)):
+        assert laid['floor'][z][x] == NAVEL_ROWS['floor'][z][x]
+
+
+def test_after_the_rock_field_no_free_rock_cell_has_three_higher_sides():
+    chance = random.Random(1230)
+    for n in range(60):
+        blocks = [[(chance.choice('r.~'), chance.choice((31, 81, 131))) for _ in range(4)] for _ in range(4)]
+        marked = [[chance.random() < 1 / 3 for _ in range(4)] for _ in range(4)]
+        rows = {'cells': [], 'walls': [], 'tops': [], 'floor': [], 'heights': []}
+        for z in range(8):
+            row = [blocks[z // 2][x // 2] for x in range(8)]
+            rows['cells'].append(''.join('#' if k == 'r' else k for k, _ in row))
+            rows['walls'].append(''.join('r' if k == 'r' else ' ' for k, _ in row))
+            rows['tops'].append(''.join('T' if k == 'r' and marked[z // 2][x // 2] else ' ' for x, (k, _) in enumerate(row)))
+            rows['floor'].append('g' * 8)
+            rows['heights'].append([0 if k == '~' else h for k, h in row])
+        tops, faces = rows_field(dict(rows, kind='route', floor_kinds={'g': 'grass'}))
+        for x in range(1, 7):
+            for z in range(1, 7):
+                if (x, z) not in tops and (x, z) not in faces:
+                    continue
+                high = stands((tops, faces), (x, z))
+                up = [stands((tops, faces), c) for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))]
+                over = [u is not None and u >= high + 0.5 for u in up]
+                assert not (sum(over) >= 3 or over[0] and over[1] or over[2] and over[3]), (n, x, z, high, up)
+
+
+TANOBY_ROWS = {      # tanoby_ruins, x 112..126, z 5..15
+    'kind': 'route',
+    'cells': [
+        '~~~..#######..#',
+        '~~..#########..',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###########.',
+        '~~.###.#.#.###.',
+        '~~.####...####.',
+        '~~..###...###..',
+        '~~~..##...##..~',
+        '~~~~..........~',
+        '~~~~~......~~~~',
+    ],
+    'walls': [
+        '     rrrrrrr  w',
+        '    rrrrrrrrr  ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrgrrrrrgrr ',
+        '   rrr r r rrr ',
+        '   rrrr   rrrr ',
+        '    rrr   rrr  ',
+        '     rr   rr   ',
+        '               ',
+        '               ',
+    ],
+    'tops': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'floor': [
+        'gggss       ss ',
+        'ggss         ss',
+        'ggs           s',
+        'ggs           s',
+        'ggs           s',
+        'ggs   s s s   s',
+        'ggs    sss    s',
+        'ggss   xxx   ss',
+        'gggss  xxx  ssg',
+        'ggggssssssssssg',
+        'gggggssssssgggg',
+    ],
+    'south_walls': [
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+        '               ',
+    ],
+    'heights': [
+        [0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 31, 31, 31, 131, 31, 31, 31, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 131, 131, 131, 131, 131, 131, 131, 31, 31, 31],
+        [0, 0, 31, 31, 31, 106, 106, 106, 106, 106, 106, 106, 31, 31, 31],
+        [0, 0, 0, 31, 31, 31, 56, 56, 56, 56, 56, 31, 31, 31, 0],
+        [0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0],
+        [0, 0, 0, 0, 0, 31, 31, 31, 31, 31, 31, 0, 0, 0, 0],
+    ],
+    'floor_kinds': {'g': 'grass', 's': 'sand', 'x': 'stairs'},
+    'spots': [{'cell': [9, 6]}, {'cell': [13, 0]}],
+    'doors': [{'cells': [[8, 5]]}],
+}
+
+
+def test_a_flight_s_cheek_stands_at_its_head_from_head_to_foot():
+    field = rows_field(TANOBY_ROWS, under=[(7, 5), (9, 5)])
+    assert [stands(field, c) for c in ((6, 7), (6, 8), (10, 7), (10, 8))] == [1.31] * 4
+
+
 def test_a_small_mound_of_snow_has_no_raised_spine():
     """BUG-5e1a7c4b: south of 1F's pillars the white mound had a course one cell wide standing out of it, bare rock in the white."""
     cells = ['.......', '.###...', '.###...', '.###...', '.###...', '.###...', '.......']
