@@ -45,3 +45,4 @@ Setup makes Icefall Cave's four floors to the end again, and rooms, the turned s
 - Outdoor rock beside some boulders keeps its height, with no sunk path beside it.
 - In Icefall Cave the snow lies level and its small heaps stand on it, without the green-blue plates.
 - In several caves, low walls behind people stand a whole step high with level tops.
+- Bookshelves, paintings and signs in some houses that could not be read can be read again.
