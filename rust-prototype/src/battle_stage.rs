@@ -402,6 +402,20 @@ fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterato
         .chain(stages.sky.iter().filter(move |_| outdoor))
 }
 
+/// The arena a battle of this place stands in: a made zone's by its ground, an old map's by battle.json; None: the far set.
+fn place_arena(stages: &Stages, id: &str, map: Option<&firered_native_prototype::Map>, cell: usize, surfing: bool) -> Option<String> {
+    match map {
+        Some(map) if !map.heights.is_empty() => made_arena(map, cell, surfing, |n| stages.files.contains_key(n)),
+        _ if map.map_or(FarSet::Outdoor, far_set) != FarSet::Outdoor => None,
+        _ => Some(stages.by_map.get(id).cloned().unwrap_or_else(|| "btl_N_grass".into())),
+    }
+}
+
+/// Every file a battle of this place may put on the screen: what the warm-up draws ahead.
+fn place_scenes(_stages: &Stages, _id: &str, _map: Option<&firered_native_prototype::Map>, _cell: usize, _surfing: bool) -> Vec<String> {
+    Vec::new()
+}
+
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.files.is_empty()
 }
@@ -1048,11 +1062,8 @@ pub(super) fn update(
         let map = s.world.maps.iter().find(|m| m.id == s.game.map);
         let set = if screen.film.is_some() { FarSet::Outdoor } else { map.map_or(FarSet::Outdoor, far_set) };
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
-        let arena = match map {
-            Some(map) if !map.heights.is_empty() => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
-            _ if set != FarSet::Outdoor => None,
-            _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
-        };
+        let here = map.map_or(0, |map| s.game.position.1 as usize * map.width() + s.game.position.0 as usize);
+        let arena = place_arena(&stages, &s.game.map, map, here, s.game.surf.is_some());
         let arena = arena_named(screen.film.is_some(), arena);
         state.behind = arena.as_ref().filter(|name| set == FarSet::Cave && name.starts_with("btl_N_cave")).and_then(|name| stages.far.get(name))
             .and_then(|file| std::fs::read(super::models::asset_root().join(file)).ok()).and_then(|bytes| wall_colour(&bytes));
@@ -7051,3 +7062,24 @@ mod model_piece_view_tests {
 #[cfg(test)]
 #[path = "battle_stage_field_hold_tests.rs"]
 mod field_hold_tests;
+
+#[cfg(test)]
+mod arena_warm_list_tests {
+    use super::*;
+
+    /// MEW's battle stood about five seconds behind the cover for its pipelines: whatever arena a place's battle stands in, each
+    /// of its files is one the warm-up draws while RED walks.
+    #[test]
+    fn every_arena_of_a_place_is_in_the_warm_up_s_list() {
+        let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_grass": { "path": "grass.glb", "far": "ring.glb" },
+            "btl_N_cave": { "path": "cave.glb", "far": "wall.glb" }, "btl_N_indoorB": { "path": "room.glb" } }));
+        for (kind, name, set) in [("MAP_TYPE_ROUTE", "btl_N_grass", FarSet::Outdoor), ("MAP_TYPE_UNDERGROUND", "btl_N_cave", FarSet::Cave), ("MAP_TYPE_INDOOR", "btl_N_indoorB", FarSet::Room)] {
+            let mut map = firered_native_prototype::Map::empty("place", vec![".".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new()], cells: vec![0], water: None, other: Some(name.into()) };
+            let listed = place_scenes(&stages, "place", Some(&map), 0, false);
+            let drawn: Vec<_> = stage_scenes(&stages, name, set).collect();
+            assert!(!drawn.is_empty() && drawn.iter().all(|file| listed.contains(*file)), "{name}: {listed:?}");
+        }
+    }
+}
