@@ -598,8 +598,29 @@ def test_the_round_marks_of_altering_cave_s_floor_are_named_as_navel_rock_s():
     assert cells == {(x + i, z + k) for x, z in ((17, 13), (20, 15), (18, 17)) for i in (0, 1) for k in (0, 1)}
 
 
+def test_the_shut_cells_firered_draws_slate_are_told():
+    """BUG-5e1a7c4c: Navel Rock's base is slate, palette 12; its boulders are dark there."""
+    cells = ['##.', '##.']
+    place = dict(tilesets=['primary/general', 'secondary/navel_rock'], cells=[0x317, 0x32d, 0x32c, 0x282, 0x291, 0x32c])
+    assert wall_kinds.slate(place, cells) == [[0, 0], [1, 0]]
+    assert wall_kinds.slate(dict(place, tilesets=['primary/general', 'secondary/cave']), cells) == []
+
+
 def test_firered_s_small_rubble_is_told_apart_from_its_boulder():
     place = real("dotted_hole_b2f")
     cells = ["#" * len(place["tiles"][0])] * len(place["tiles"])
     found = wall_kinds.bouldered(place, cells, cells)[1]
     assert wall_kinds.rubble(place, cells, found) == [[8, 3], [2, 7], [9, 8]]
+
+
+def test_the_small_ice_pebbles_of_icefall_cave_s_floor_are_named_on_every_cell_that_wears_them():
+    """BUG-5e1a7c34: a 2x2 block of small pebble heaps (tiles 0x2D5, 0x2D6 over 0x2DD, 0x2DE of the Seafoam set) had nothing of ours."""
+    tiles, seen = {0x2D5, 0x2D6, 0x2DD, 0x2DE}, []
+    for name in ("icefall_cave_entrance", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f", "seafoam_islands_b4f"):
+        place = real(name)
+        assert place["tilesets"][1].endswith("/seafoam_islands"), name
+        w = len(place["tiles"][0])
+        worn = {(i % w, i // w) for i, c in enumerate(place["cells"]) if c & 0x3FF in tiles}
+        assert worn == {(x, z) for x, z, mark in make.marks_of(place) if mark == "pebble_heap"}, name
+        seen += [(name, c) for c in worn]
+    assert ("icefall_cave_entrance", (10, 22)) in seen and ("icefall_cave_b1f", (8, 9)) in seen

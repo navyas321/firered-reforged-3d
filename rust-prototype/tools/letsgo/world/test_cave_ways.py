@@ -1,10 +1,16 @@
 """A way out of a cave room through its west, east or south side shows: a dark doorway in the rock at a side way, the rock cut there,
 and a strip of light on the floor at a south way. All places made up."""
 import json
+import os
+import struct
+import tempfile
+
+import pytest
 
 import made_gates
 import make_zone
 from world import made_edges
+from test_make_zone import folder, mouth
 
 
 class Pieces:
@@ -55,6 +61,59 @@ def test_a_south_way_wears_let_s_go_s_light_lying_on_its_floor_and_nothing_hangs
     assert not made_gates.parts.__code__.co_consts.count('way_light'), 'no plate of ours is left to stand or hang'
 
 
+def test_a_south_way_s_light_stands_nowhere_and_fills_the_way_from_side_to_side(tmp_path, monkeypatch):
+    """BUG-5e1a7c4c: the sheet was pressed into the way's cell with its climbing faces, which stood one cell high on the flat floor."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'r004d0101.json').write_text(json.dumps(dict(source={'pack': 'x'})))
+    tex = folder(tmp_path / 'tex', light=(255, 235, 214, 255))
+    model, settings = mouth()
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: (model, settings, tex))
+    pieces = make_zone.Pieces('', str(tmp_path), str(tmp_path))
+    zone = room()
+    zone['heights'] = [[50] * 10 for _ in range(4)]
+    for cells, west, east in (([[4, 2]], 4.0, 5.0), ([[4, 2], [5, 2]], 4.0, 6.0)):
+        zone['doors'][2]['cells'] = cells
+        (row,), _ = make_zone.way_sheets(zone, pieces)
+        stood = [[v * s + a for v, s, a in zip(c, row['scale'], row['at'])] for t in pieces.triangles(row['model']) if len(t) for c in t.reshape(-1, 3)]
+        assert max(c[1] for c in stood) <= 0.52, 'nothing stands up over the floor'
+        assert (min(c[0] for c in stood), max(c[0] for c in stood)) == pytest.approx((west, east), abs=0.01)
+        assert min(c[2] for c in stood) == pytest.approx(1.0, abs=0.01), 'its inner rim two cells north of the wall\'s cell'
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_LG_ROMFS'), reason="Let's Go's own files")
+def test_mt_moon_s_way_light_cut_flat_is_its_floor_soft_at_its_inner_rim():
+    """BUG-5e1a7c4c: the real sheet. 30 of its 220 faces are floor; its inner rim is clear, so the light fades into the floor."""
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'zones'))
+        with open(os.path.join(tmp, 'zones', 'r004d0101.json'), 'w', encoding='utf-8') as f:
+            json.dump(dict(source=dict(pack='r004d01/r004d0101_00')), f)
+        pieces = make_zone.Pieces(os.environ['FIRERED_LG_ROMFS'], tmp, tmp)
+        uri, _, wide, deep = pieces.way_sheet()
+        corners = [c for t in pieces.triangles(uri) if len(t) for c in t.reshape(-1, 3).tolist()]
+        assert len(corners) == 30 * 3
+        assert max(c[1] for c in corners) - min(c[1] for c in corners) <= 0.001
+        assert (wide, deep) == (pytest.approx(2.748, abs=0.005), pytest.approx(2.549, abs=0.005))
+        with open(os.path.join(tmp, uri), 'rb') as f:
+            glb = f.read()
+        head = struct.unpack_from('<I', glb, 12)[0]
+        said, body = json.loads(glb[20:20 + head]), glb[20 + head + 8:]
+        rim = []
+        for mesh in said['meshes']:
+            for prim in mesh['primitives']:
+                at, colour = (said['accessors'][prim['attributes'][k]] for k in ('POSITION', 'COLOR_0'))
+                def read(acc, k):
+                    view = said['bufferViews'][acc['bufferView']]
+                    size, form, over = {5126: (4, 'f', 1.0), 5121: (1, 'B', 255.0), 5123: (2, 'H', 65535.0)}[acc['componentType']]
+                    n = {'VEC3': 3, 'VEC4': 4}[acc['type']]
+                    step = view.get('byteStride') or size * n
+                    start = view.get('byteOffset', 0) + acc.get('byteOffset', 0) + k * step
+                    return [v / over for v in struct.unpack_from('<%d%s' % (n, form), body, start)]
+                for k in range(at['count']):
+                    rim.append((read(at, k)[2], read(colour, k)[3]))
+        inner = min(z for z, _ in rim)
+        assert [a for z, a in rim if z - inner < 1e-3] and max(a for z, a in rim if z - inner < 1e-3) <= 0.01
+
+
 def test_a_cave_way_with_firereds_stair_beyond_it_keeps_the_stair():
     zone = room()
     zone['floor'] = ['          ', '          ', 's         ', '          ']
@@ -84,6 +143,9 @@ def test_a_side_way_is_four_even_sides_of_one_black_lying_in_the_wall_s_face():
 def test_every_picture_a_pale_rock_wears_is_one_the_skin_paints():
     """BUG-5e1a7c4c: the boulders of the cave's donor wear cliff002, the rocks in a line cliff001: unpainted, a white rock stood navy."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        painted = {over for row in json.load(f)['skins']['pale'] if row['picture'] == 'cliff01_01_area03' for over in row['over']}
-    worn = {'cliff001_%02d_t004d01' % n for n in (1, 2, 3)} | {'cliff002_%02d_t004d01' % n for n in (1, 2, 3, 4)}
-    assert worn <= painted, sorted(worn - painted)
+        skins = json.load(f)['skins']
+    painted = lambda skin: {over for row in skins[skin] if row['picture'] == 'cliff01_01_area03' for over in row['over']}
+    rocks = {'cliff002_%02d_t004d01' % n for n in (1, 2, 3, 4)}
+    worn = {'cliff001_%02d_t004d01' % n for n in (1, 2, 3)} | rocks
+    assert worn <= painted('pale'), sorted(worn - painted('pale'))
+    assert rocks == painted('white'), 'the boulders\' pictures and no wall\'s'

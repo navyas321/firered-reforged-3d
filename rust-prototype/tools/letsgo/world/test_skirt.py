@@ -136,3 +136,14 @@ def test_every_side_whose_edge_is_water_is_a_sea_side_whatever_lies_behind_its_o
     assert skirt.water_sides(dict(blank, kind='cave')) == []
     joined = dict(blank, joins=[dict(side='south', to='other')])
     assert 'south' not in skirt.water_sides(joined)
+
+
+def test_no_ground_is_carried_past_a_water_side_from_the_shut_row_that_frames_the_water():
+    # Route 13: the route ends in a shut column and row past its water; ground carried out from them stood on the far sea (BUG-5e1a7c5e)
+    rows = ['..~~~~~#', '..~~~~~#', '..~~~~~#', '########']
+    zone = {'zone': 'z', 'kind': 'route', 'width': 8, 'height': 4, 'cells': rows, 'heights': [[0] * 8 for _ in rows]}
+    cells, _ = skirt.skirt(zone, ['south', 'east'], reach=2)
+    assert not [c for c in cells if c[0] >= 8]                                     # nothing past the east side
+    assert sorted({c[0] for c in cells if c[1] >= 4}) == [0, 1]                     # past the land of the south, none past its water
+    land = dict(zone, cells=['.......#'] * 3 + ['########'])                       # a side of land carries its ground as ever
+    assert [c for c in skirt.skirt(land, ['east'], reach=1)[0]]
