@@ -3552,26 +3552,25 @@ def test_let_s_go_s_forest_shade_card_only_casts_its_shadow(tmp_path):
 
 
 def test_a_cave_of_our_own_wears_let_s_go_s_litter_on_free_cells():
-    """A FireRed-only cave was one even floor and bare wall feet. Let's Go's own floor-rock spots lie on some cells beside the rock, its second
-    floor patch on some inner floor: never under a door or a thing, never over the rock, the same cells every run. Walking is not changed."""
+    """A FireRed-only cave was one even floor. Let's Go's second floor patch lies on some inner floor: never under a door or a thing, never
+    over the rock, the same cells every run. Walking is not changed. Its floor-rock spot is not laid: that piece is a cut-out card whose
+    picture is half a mark, two brown scraps with a knife-straight upper edge (BUG-5e1a7c2c)."""
     cells = ['#' * 16] + ['#' + '.' * 14 + '#'] * 10 + ['#' * 16]
     zone = dict(zone='isle_cave', kind='cave', width=16, height=12, cells=cells, doors=[dict(id='isle_cave:door:0', cells=[[1, 1], [2, 1]])])
-    litter = dict(spot=('pieces/spot.glb', 0.01), patch=('pieces/patch.glb', 0.01, (4, 2)))
+    litter = dict(patch=('pieces/patch.glb', 0.01, (4, 2)))
     dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb', litter=litter)
     busy = {(x, 10) for x in range(1, 15)}
     out = make_zone.dressed(zone, dress, busy=busy)
-    spots = [(int(p['at'][0]), int(p['at'][2])) for p in out if p['model'] == 'pieces/spot.glb']
     patches = [p['at'] for p in out if p['model'] == 'pieces/patch.glb']
     open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '.'}
     beside = {(x, z) for x, z in open_ if x in (1, 14) or z in (1, 10)}
-    assert spots and set(spots) <= beside - busy - {(1, 1), (2, 1)} and len(spots) == len(set(spots)) and len(spots) < len(beside) / 2
     assert patches
     for x, _, z in patches:      # its footprint: four cells by two about its middle, all inner floor
         under = {(cx, cz) for cx in range(int(x) - 2, int(x) + 2) for cz in range(int(z) - 1, int(z) + 1)}
         assert under <= open_ - beside - busy
     assert out == make_zone.dressed(zone, dress, busy=busy)
     bare_dress = dict(floor=dress['floor'], wall=dress['wall'])
-    assert [p for p in out if p['model'] not in ('pieces/spot.glb', 'pieces/patch.glb')] == make_zone.dressed(zone, bare_dress)
+    assert [p for p in out if p['model'] != 'pieces/patch.glb'] == make_zone.dressed(zone, bare_dress), 'nothing else is laid'
 
 
 def test_a_cave_where_fire_red_draws_a_second_ground_takes_no_patch_of_litter():
@@ -3579,16 +3578,27 @@ def test_a_cave_where_fire_red_draws_a_second_ground_takes_no_patch_of_litter():
     cells = ['#' * 16] + ['#' + '.' * 14 + '#'] * 10 + ['#' * 16]
     zone = dict(zone='isle_cave', kind='cave', width=16, height=12, cells=cells, floor=['c' * 16] * 5 + ['c' * 7 + 'ss' + 'c' * 7] + ['c' * 16] * 6,
                 floor_kinds={'c': 'cave', 's': 'sand'})
-    litter = dict(spot=('pieces/spot.glb', 0.01), patch=('pieces/patch.glb', 0.01, (4, 2)))
+    litter = dict(patch=('pieces/patch.glb', 0.01, (4, 2)))
     out = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb', litter=litter))
-    models = [p['model'] for p in out]
-    assert 'pieces/patch.glb' not in models and 'pieces/spot.glb' in models
+    assert not [p for p in out if p['model'] == 'pieces/patch.glb']
 
 
-def test_the_cave_dress_names_let_s_go_s_litter():
+def test_the_cave_dress_names_let_s_go_s_litter(monkeypatch, tmp_path):
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
-    assert kinds['cave']['litter'] == {'from': 'r004d0101', 'spot': 'rockmask02_r004d01', 'patch': 'grd007_r004d01'}
+    assert kinds['cave']['litter'] == {'from': 'r004d0101', 'patch': 'grd007_r004d01'}
+    # the step to its end: the patch alone is cut from the named zone's model
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones/r004d0101.json').write_text(json.dumps({'source': 'x'}))
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: ({'m': 1}, {}, str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'one_piece', lambda model, name: ({}, (0, 0), 0.0) if name == 'grd007_r004d01' else None)
+    monkeypatch.setattr(make_zone, 'Pictures', lambda *a: None)
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda *a, **k: (b'glb', {}))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'triangles', lambda cut, at: [(0, [(0, 0, 0), (3.5, 0, 1.5)], 0)])
+    made, files = make_zone.litter_pieces('r', str(tmp_path), 'w', kinds['cave']['litter'])
+    assert set(made) == {'patch'} and made['patch'][2] == (4, 2) and files
 
 
 def test_a_cave_s_boulders_are_the_single_rocks_in_let_s_go_s_merged_rock_meshes():

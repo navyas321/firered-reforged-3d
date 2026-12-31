@@ -3670,9 +3670,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
 
 
 def litter(zone, pieces, open_, kept, height):
-    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `spot` (piece, lift) on some open
-    cells beside the rock, `patch` (piece, lift, its (width, depth) in cells) on some inner floor its whole footprint is free on. Flat on the
-    ground; no cell's walking changes."""
+    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `patch` (piece, lift, its (width,
+    depth) in cells) on some inner floor its whole footprint is free on. Flat on the ground; no cell's walking changes. (Let's Go's floor-rock
+    spot is not laid: it is a cut-out card whose picture is half a mark, scraps with a knife-straight edge, BUG-5e1a7c2c.)"""
     cells, out = zone['cells'], []
     shut = lambda c: any(0 <= c[1] + dz < len(cells) and 0 <= c[0] + dx < len(cells[0]) and cells[c[1] + dz][c[0] + dx] == '#'
                          for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
@@ -3685,9 +3685,6 @@ def litter(zone, pieces, open_, kept, height):
     for x, z in sorted(open_ - kept, key=lambda c: (c[1], c[0])):
         n = number(x, z)
         if shut((x, z)):
-            if n % 4 == 0:
-                uri, lift = pieces['spot']
-                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=FLOOR))
             continue
         uri, lift, (wide, deep) = pieces['patch']
         x0, z0 = x - wide // 2, z - deep // 2
@@ -3699,8 +3696,8 @@ def litter(zone, pieces, open_, kept, height):
 
 
 def litter_pieces(romfs, world, work, asked):
-    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor-rock spots and one of its floor patches, each the
-    smallest of its material in the named zone's model; (None, set()) where the world or the model lacks one."""
+    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor patches, the smallest of its material in the
+    named zone's model; (None, set()) where the world or the model lacks one."""
     path = os.path.join(world, 'zones', asked['from'] + '.json')
     if not os.path.isfile(path):
         return None, set()
@@ -3710,21 +3707,17 @@ def litter_pieces(romfs, world, work, asked):
         return None, set()
     model, settings, texdir = read_source(romfs, source, work)
     pictures, made, files = Pictures(world, texdir), {}, set()
-    for part in ('spot', 'patch'):
-        found = one_piece(model, asked[part])
-        if not found:
-            return None, set()
-        cut, (mx, mz), low = found
-        data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
-        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(world, uri), data)
-        lift = round(0.012 - low, 4)      # its foot a hair above the floor piece
-        if part == 'spot':
-            made[part] = uri, lift
-        else:
-            points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
-            made[part] = uri, lift, tuple(math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
-        files |= {uri, *worn(data)}
+    found = one_piece(model, asked['patch'])
+    if not found:
+        return None, set()
+    cut, (mx, mz), low = found
+    data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
+    wide, deep = (math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
+    made['patch'] = uri, round(0.012 - low, 4), (wide, deep)      # its foot a hair above the floor piece
+    files |= {uri, *worn(data)}
     return made, files
 
 
