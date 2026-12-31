@@ -80,7 +80,7 @@ pub fn statue_turn(facing: (i32, i32)) -> f32 {
 pub const HANDS: f32 = 0.15;
 /// How far the truck has rolled when the statue is first drawn: its back edge is then over the plinth's near face, so the statue comes
 /// into the picture under the truck and nothing of it shows between the wheels before the push.
-pub const STATUE_SHOWS: f32 = 0.25;
+pub const STATUE_SHOWS: f32 = 0.1;
 
 /// Whether the statue is seen: not while the truck has yet to roll off its near face.
 pub fn statue_shows(actors: &Actors) -> bool {
