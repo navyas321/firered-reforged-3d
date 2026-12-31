@@ -716,8 +716,8 @@ impl Controller {
     pub fn begin_motion(&mut self) {
         self.jump_from = self.position;
     }
-    /// The body presses against the edge of the cell `d` from `game.position` (within the body's radius of its border and across the cell
-    /// within the lane of its middle): what the jump onto land and the push of a boulder wait for, as the ledge's jump does.
+    /// The body presses against the edge of the cell `d` from `game.position` (within the body's radius of its border, wherever across the
+    /// cell, BUG-5e1a7c7b): what the jump onto land and the push of a boulder wait for, as the ledge's jump does.
     fn at_edge(&self, game: &Game, axis: usize, d: Cell) -> bool {
         let (along, edge) = if axis == 0 {
             (self.position[0], game.position.0 as f32 + d.0 as f32 * 0.5)
