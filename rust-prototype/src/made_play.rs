@@ -82,10 +82,16 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// A body's size for a move's set or model sized by it: the Pokemon's battle size where its file says one, else the height it is
-/// drawn at. Whole: made_move.rs holds it to 1 but for DIG's earth (`effect_size`).
-fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
-    battle.unwrap_or(height)
+/// What a move asks of a Pokemon's size for its sized shot, set or model: all take the one measure (D-2347).
+fn sized(node: u32, measure: f32) -> Option<Anchor> {
+    (node & (made_move::SHOT | made_move::BATTLE) != 0).then_some(Anchor { pos: [0., measure, 0.], yaw: 0. })
+}
+
+/// Where a camera's shot takes a Pokemon's point to be: the place its own frame's record took where it has such a twin, else
+/// `still`'s.
+fn hung(placed: &made_move::Stood, shot: Option<Shot>, who: usize, node: u32, still: impl Fn() -> Anchor) -> Anchor {
+    let sized = node & (made_move::SIZE | made_move::SHOT) != 0;
+    shot.and_then(|s| s.twin).filter(|_| !sized).and_then(|frame| placed.held_at(frame, who, node)).unwrap_or_else(still)
 }
 
 /// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
@@ -536,7 +542,7 @@ fn a_step_starts_from_where_the_view_is() {
 #[test]
 fn an_offset_on_the_battle_s_view_draws_back_and_up() {
     let home = (Vec3::new(3., 1., 6.), Vec3::new(0.6, 1., 2.8), 30f32.to_radians());
-    let blizzard = Shot { who: 0, node: 0, eye: [0., 50., 200.], look: [0.; 3], fov: 30., own: true };
+    let blizzard = Shot { who: 0, node: 0, eye: [0., 50., 200.], look: [0.; 3], fov: 30., own: true, twin: None };
     let (eye, look, lens) = shot_pose(Some(blizzard), |_, _| Anchor { pos: [0.; 3], yaw: std::f32::consts::PI }, home);
     assert!(eye.distance(Vec3::new(4.2, 1.5, 7.6)) < 0.001, "{eye}");
     assert!(look.distance(home.1) < 0.001 && (lens - home.2).abs() < 1e-5, "{look} {lens}");
@@ -571,13 +577,41 @@ fn a_body_that_hops_moves_no_view() {
     }
 }
 
+/// BUG-5e1a7bb2 (D-2347): SWORDS DANCE's swords and the shot on them are times one figure; SCYTHER, CLEFABLE, GEODUDE, CUBONE.
+#[test]
+fn a_sized_effect_and_a_sized_shot_take_one_measure() {
+    for measure in [1.50_f32, 1.30, shot_measure(0.55, Some(1.2), Some(0.377)), 0.53] {
+        for node in [made_move::SIZE | made_move::BATTLE, made_move::SIZE | made_move::SHOT] {
+            assert_eq!(sized(node, measure).map(|a| a.pos[1]), Some(measure), "{node:x}");
+        }
+    }
+    assert!(sized(made_move::SIZE, 1.5).is_none() && sized(5, 1.5).is_none());
+}
+
+/// D-2347 (2): a shot and a set naming one Pokemon, point and frame hang on one place, taken once at that frame.
+#[test]
+fn a_shot_and_an_effect_of_one_point_and_frame_hang_on_one_place() {
+    let m = steps(r#"{"at":10,"to":10,"do":"camera_to","who":0,"node":6,"pos":[200,0,200],"look":[60,40,0],"by_size":1},
+        {"at":10,"to":10,"do":"particle_place","handle":1,"who":0,"node":6,"pos":[0,60,0],"by_size":1},
+        {"at":20,"to":20,"do":"camera_to","who":0,"node":6,"pos":[50,0,450],"look":[0,0,0]}"#);
+    let (at_ten, at_first) = (Anchor { pos: [0., 1., 1.2], yaw: 0. }, Anchor { pos: [0., 1., 0.], yaw: 0. });
+    let mut placed = made_move::Stood::default();
+    placed.take((1, 0), &m, 10., |_, _| at_ten);
+    let shot = m.camera(10.).to;
+    assert_eq!(hung(&placed, shot, 0, 6, || at_first).pos, at_ten.pos, "the swords' own place");
+    // (moved on since: the same one place)
+    placed.take((1, 0), &m, 15., |_, _| at_first);
+    assert_eq!(hung(&placed, shot, 0, 6, || at_first).pos, at_ten.pos);
+    assert_eq!(hung(&placed, m.camera(20.).to, 0, 6, || at_first).pos, at_first.pos, "a shot with no twin keeps the look's first point");
+}
+
 /// BUG-5e1a7c57: GEODUDE (0.55 m, a battle size of 1.2, drawn 0.377 by Let's Go) filled the picture in LEECH LIFE.
 #[test]
 fn a_sized_shot_stands_by_the_battle_size() {
     assert!((shot_measure(0.55, Some(1.2), Some(0.377)) - 1.751).abs() < 0.005);
     assert!((shot_measure(0.7, Some(0.62), Some(0.622)) - 0.7).abs() < 0.007, "BULBASAUR: no change");
     assert_eq!(shot_measure(0.4, None, None), 0.4);
-    let row = Shot { who: 1, node: 5 | made_move::SIZE, eye: [100., 80., 250.], look: [0., 20., 0.], fov: 0., own: false };
+    let row = Shot { who: 1, node: 5 | made_move::SIZE, eye: [100., 80., 250.], look: [0., 20., 0.], fov: 0., own: false, twin: None };
     let anchor = |_: usize, node: u32| Anchor { pos: if node & made_move::SIZE != 0 { [0., shot_measure(0.55, Some(1.2), Some(0.377)), 0.] } else { [0., 0.275, 0.] }, yaw: 0. };
     let (eye, _, lens) = shot_pose(Some(row), anchor, (Vec3::ZERO, Vec3::Z, 0.6));
     let far = eye.distance(Vec3::new(0., 0.275, 0.));
@@ -1782,12 +1816,8 @@ fn beside(look: Option<&battle_director::Look>, director: &battle_director::Dire
     let key = director.player.kind_on(side, director.directing(), &screen.battle);
     let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
     let spot = battle_stage::Layout::of(screen).battler(side);
-    let battle = catalog.battle_size(&key);
-    let grown = body_beside(height, catalog.battle_drawn(&key));
-    made.sprites_stood(at, &made_move::Stood::default().beside([grown; 2]), move |_, node| match node & made_move::BATTLE {
-        0 => anchor_at(hovering(spot, float, node), side, height, node, None),
-        _ => Anchor { pos: [0., effect_measure(height, battle), 0.], yaw: 0. },
-    }).into_iter().map(|s| (s, &made.files)).collect()
+    let (grown, measure) = (body_beside(height, catalog.battle_drawn(&key)), shot_measure(height, catalog.battle_size(&key), catalog.battle_drawn(&key)));
+    made.sprites_stood(at, &made_move::Stood::default().beside([grown; 2]), move |_, node| sized(node, measure).unwrap_or_else(|| anchor_at(hovering(spot, float, node), side, height, node, None))).into_iter().map(|s| (s, &made.files)).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1892,11 +1922,8 @@ pub(super) fn draw(
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
-        if node & made_move::SHOT != 0 {
-            return Anchor { pos: [0., measures[who], 0.], yaw: 0. };
-        }
-        if node & made_move::BATTLE != 0 {
-            return Anchor { pos: [0., effect_measure(heights[who], battle_sizes[who]), 0.], yaw: 0. };
+        if let Some(size) = sized(node, measures[who]) {
+            return size;
         }
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
@@ -1940,7 +1967,7 @@ pub(super) fn draw(
     };
     let grown = if m.lets_go() { grown } else { [1.; 2] };
     let moved_by = stage.offset;
-    let pose = |shot: Option<Shot>| shot_pose_beside(shot, &still, (eye, eye + forward * AHEAD_M, lens), grown);
+    let pose = |shot: Option<Shot>| shot_pose_beside(shot, |who, node| hung(&held.placed, shot, who, node, || still(who, node)), (eye, eye + forward * AHEAD_M, lens), grown);
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let (mut from, mut to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
@@ -2926,7 +2953,7 @@ mod tests {
         // The user at the origin facing +z, the target 6 m off facing it.
         let anchor = |who: usize, _: u32| if who == 0 { Anchor { pos: [0.; 3], yaw: 0. } } else { Anchor { pos: [0., 0., 6.], yaw: std::f32::consts::PI } };
         let own = (Vec3::new(1., 2., 3.), Vec3::ZERO, 0.7);
-        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false }), anchor, own);
+        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false, twin: None }), anchor, own);
         let (user, target) = (of(0, [300., 30., 350.], [50., 10., 0.]), of(1, [250., 40., 350.], [0., 20., 0.]));
         for (share, side) in [(0., -3.0), (0.5, -2.75), (1., -2.5)] {
             let eye = user.0.lerp(target.0, share);
@@ -2944,7 +2971,7 @@ mod tests {
         use super::{made_move::{Anchor, Shot}, shot_pose};
         use bevy::prelude::Vec3;
         let mouth = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-        let shot = Shot { who: 0, node: 2, eye: [150., 90., 700.], look: [-120., -40., 0.], fov: 30., own: false };
+        let shot = Shot { who: 0, node: 2, eye: [150., 90., 700.], look: [-120., -40., 0.], fov: 30., own: false, twin: None };
         let (eye, look, lens) = shot_pose(Some(shot), mouth, (Vec3::ONE, Vec3::ZERO, 0.7));
         let ahead = (look - eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
@@ -2975,7 +3002,7 @@ mod tests {
         let mut all = m.sprites(2., user);
         let ring = all.iter().position(|s| s.emitter == 3).map(|n| all.remove(n)).expect("the ring");
         all.sort_by_key(|s| s.emitter);
-        let shot = Shot { who: 0, node: 5, eye: [200., 20., 450.], look: [0., 280., 50.], fov: 34.5, own: false };
+        let shot = Shot { who: 0, node: 5, eye: [200., 20., 450.], look: [0., 280., 50.], fov: 34.5, own: false, twin: None };
         let (eye, look, lens) = shot_pose(Some(shot), user, (Vec3::ONE, Vec3::ZERO, 0.7));
         let ahead = (look - eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
@@ -3028,7 +3055,7 @@ mod tests {
     fn a_spot_camera_is_measured_from_the_standing_place() {
         let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 0. } else { 6. }], yaw: 0. };
         let own = (Vec3::ZERO, Vec3::Z, 1.);
-        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false }), anchor, own);
+        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false, twin: None }), anchor, own);
         // Computed places: compared within a hundredth of a millimetre, never to the last digit.
         let near = |a: Vec3, b: Vec3| assert!(a.abs_diff_eq(b, 1e-5), "{a} {b}");
         near(of(0).0, Vec3::new(0., 1., 5.));
@@ -3323,19 +3350,11 @@ mod tests {
     /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
     /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
     #[test]
-    fn an_effects_measure_is_the_bodys_battle_size_and_no_more_than_1() {
-        use super::{body_beside, body_measure, effect_measure};
-
-    #[test]
     fn a_body_beside_lets_gos_is_its_drawn_height_over_its_battle_height() {
+        use super::{body_beside, body_measure};
         assert!((body_beside(2.02, Some(1.496)) - 1.35).abs() < 1e-3);
         assert!((body_beside(0.60, Some(0.642)) - 0.935).abs() < 1e-3);
         assert_eq!(body_beside(0.63, None), 1.);
-    }
-        assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
-        assert_eq!(effect_measure(1.37, Some(1.19)), 1.19);
-        assert_eq!(effect_measure(2.2, Some(2.8)), 2.8);
-        assert_eq!(effect_measure(0.63, None), 0.63);
         // the camera's measure stays the drawn height
         assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));
     }
@@ -4525,7 +4544,7 @@ mod tests {
         assert_eq!(Vec3::from(still(0, 2).pos), Vec3::from(anchor_at(Vec3::ZERO, 0, 2.02, 2, at[2]).pos), "the shot's point is the ball's");
         // HYPER BEAM's two rows on SNORLAX (his body's number 1.35): his ears, and his toes 0.40 ahead on the ground
         for eye in [[120., 160., 200.], [120., 60., 300.]] {
-            let shot = Shot { who: 0, node: 2, eye, look: [0.; 3], fov: 30., own: false };
+            let shot = Shot { who: 0, node: 2, eye, look: [0.; 3], fov: 30., own: false, twin: None };
             let (from, look, lens) = shot_pose_beside(Some(shot), still, (Vec3::ONE, Vec3::ZERO, 0.7), [1.35, 1.]);
             let view = Transform::from_translation(from).looking_at(look, Vec3::Y).compute_affine().inverse();
             for (what, point) in [("ears", Vec3::Y * 2.02), ("toes", battle_stage::facing(0) * Vec3::Z * 0.40)] {
@@ -4595,7 +4614,7 @@ mod lens_tests {
     fn a_shot_with_no_lens_of_its_own_is_seen_with_the_game_s_lens_not_the_battle_view_s() {
         let own = (Vec3::new(0., 2., 5.), Vec3::ZERO, 42_f32.to_radians());
         let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov, own: false });
+        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov, own: false, twin: None });
         assert!((shot_pose(shot(0.), anchor, own).2.to_degrees() - 34.5).abs() < 1e-3);
         assert!((shot_pose(shot(40.), anchor, own).2.to_degrees() - 40.).abs() < 1e-3, "a lens the record says stands");
         assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
@@ -4764,7 +4783,7 @@ mod by_size_tests {
     #[test]
     fn a_sized_shot_stands_nearer_a_small_body() {
         let anchor = |_: usize, node: u32| Anchor { pos: [0., if node & made_move::SIZE != 0 { 0.5 } else { 0. }, 0.], yaw: 0. };
-        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
+        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false, twin: None }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
         let (plain, sized) = (of(5), of(5 | 0x200));
         assert!((sized - plain * 0.5).length() < 1e-4, "{plain:?} {sized:?}");
     }
@@ -5140,7 +5159,7 @@ mod own_shot_size_tests {
     }
 
     fn plain(who: usize, node: u32) -> Shot {
-        Shot { who, node, eye: [120., 60., 300.], look: [0.; 3], fov: 30., own: false }
+        Shot { who, node, eye: [120., 60., 300.], look: [0.; 3], fov: 30., own: false, twin: None }
     }
 
     /// The angle at the eye between the head's top and the feet.
@@ -5277,7 +5296,7 @@ mod node0_camera_tests {
     }
 
     fn row(node: u32, at: Vec3, eye: [f32; 3], look: [f32; 3], height: f32) -> (Vec3, Vec3, f32) {
-        let shot = Shot { who: 1, node, eye, look, fov: 0., own: false };
+        let shot = Shot { who: 1, node, eye, look, fov: 0., own: false, twin: None };
         shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, Some(at)), OWN)
     }
 
@@ -5289,7 +5308,7 @@ mod node0_camera_tests {
     #[test]
     fn a_ground_row_without_a_lens_keeps_the_file_s_centimetres() {
         let of = |height| {
-            let shot = Shot { who: 1, node: 0, eye: [300., 50., 450.], look: [0., 20., 0.], fov: 0., own: false };
+            let shot = Shot { who: 1, node: 0, eye: [300., 50., 450.], look: [0., 20., 0.], fov: 0., own: false, twin: None };
             shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, None), OWN)
         };
         assert_eq!(of(0.6), of(2.0));
@@ -5319,7 +5338,7 @@ mod node0_camera_tests {
         let (foe, user, red) = (stand(0., -3.8, 0.65, 0.35), stand(0., 1.6, 1.5, 0.5), stand(-0.3, 3.9, 1.6, 0.35));
         let home = View { eye: Vec3::new(0.9, 1.5, 5.6), look: Vec3::new(-0.1, 0.45, -1.), lens: 42. };
         let node = foe.feet + Vec3::Y * 0.33 + ahead() * 0.3;
-        let shot = Shot { who: 1, node: 5 | made_move::SIZE, eye: [280., 80., 400.], look: [0., 30., 0.], fov: 0., own: false };
+        let shot = Shot { who: 1, node: 5 | made_move::SIZE, eye: [280., 80., 400.], look: [0., 30., 0.], fov: 0., own: false, twin: None };
         let anchor = |side, number| {
             if number & made_move::SIZE != 0 { anchor_at(foe.feet, side, foe.height, number, None) } else { anchor_at(foe.feet, side, foe.height, number, Some(node)) }
         };

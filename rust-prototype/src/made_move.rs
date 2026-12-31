@@ -1115,7 +1115,12 @@ impl Stood {
     }
 
     fn of(&self, s: &Step) -> Option<Anchor> {
-        self.at.get(&(s.at.to_bits(), s.who, s.node)).copied()
+        self.held_at(s.at, s.who, s.node)
+    }
+
+    /// The place a record of `frame` took for the Pokemon's point, if one did.
+    pub fn held_at(&self, frame: f32, who: usize, node: u32) -> Option<Anchor> {
+        self.at.get(&(frame.to_bits(), who, node)).copied()
     }
 }
 
@@ -1153,16 +1158,11 @@ pub fn shot_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
     anchor(who.min(1), SIZE | SHOT).pos[1]
 }
 
-/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the Pokemon's battle size, no more than 1
-/// (D-2066's cap, over the file's own measure: a small body shrinks an effect, a large one does not enlarge it). The camera takes the
-/// drawn height, whole.
+/// What a particle set or a model is times where the file sizes it by the body (`by_size`): the same figure as a sized shot's
+/// (`made_play::shot_measure`), however large (D-2347: one figure for shot and effect puts Let's Go's SWORDS DANCE where it is).
 fn effect_size(anchor: &dyn Fn(usize, u32) -> Anchor, who: usize) -> f32 {
-    anchor(who.min(1), SIZE | BATTLE).pos[1].min(1.)
+    anchor(who.min(1), SIZE | BATTLE).pos[1]
 }
-/// DIG's own earth sets (move 91): they follow the whole battle size, up as well as down, where `effect_size` holds every other
-/// set to 1. No word of the file tells them apart, so they are named. Real frames: Let's Go's heap is about 1.4 times GOLEM's
-/// width and about 1.5 of CLEFAIRY's heights (D-2298).
-const DIGS_EARTH: &str = "ew091_";
 /// The game's number for the mouth.
 const MOUTH: u32 = 2;
 /// A trainer's waist, in the game's units (Brilliant Diamond places the far point of the ball's light at 120).
@@ -1179,6 +1179,9 @@ pub struct Shot {
     /// `eye` and `look` are offsets from the battle's own view, in that view's axes (x to its right, y up, z away from what it looks
     /// at); `who` and `node` say nothing.
     pub own: bool,
+    /// The frame of this shot where a place record names the same Pokemon and point in it: the two hang on the one place taken
+    /// then (D-2347, `made_play::hung`).
+    pub twin: Option<f32>,
 }
 
 /// Let's Go's thin dark tint behind the Pokemon falls from the sky: SWORDS DANCE's red is near black at the top and leaves the walls
@@ -2094,11 +2097,16 @@ impl Made {
     /// Each camera the file places by a Pokemon or a standing place, with the other camera of its pair.
     pub fn cuts(&self) -> Vec<(Shot, Option<Shot>)> {
         let of = |s: &Step| match s.what.as_str() {
-            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
-            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
+            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
             _ => None,
         };
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
+    }
+
+    /// The frame of the shot `s` where a place record names the same Pokemon and point in it (`Shot::twin`).
+    fn twin(&self, s: &Step) -> Option<f32> {
+        self.steps.iter().any(|p| p.what.ends_with("_place") && (p.who, p.node, p.at) == (s.who, s.node, s.at)).then_some(s.at)
     }
 
     /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
@@ -2141,9 +2149,9 @@ impl Made {
                 continue;
             }
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
                 // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
-                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false }),
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's); a place instead of it says nothing we can place.
@@ -2152,7 +2160,7 @@ impl Made {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
-                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true }),
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, twin: None }),
                     None => continue,
                 },
                 _ => continue,
@@ -3065,9 +3073,7 @@ impl Made {
     /// What a place record's set or model and its offset are times. By its body where the file says so (`effect_size`); else, in a
     /// Let's Go file, by how much larger we draw the body than Let's Go's battle does, its metres being for that one (BUG-5e1a7ba6).
     fn measure(&self, p: &Step, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> f32 {
-        if p.by_size != 0 && self.steps.iter().any(|s| s.what == "particle" && s.handle == p.handle && s.file.starts_with(DIGS_EARTH)) {
-            anchor(p.who.min(1), SIZE | BATTLE).pos[1]
-        } else if p.by_size != 0 {
+        if p.by_size != 0 {
             effect_size(anchor, p.who)
         } else {
             stood.beside.filter(|_| self.lets_go()).map_or(1., |b| b[p.who.min(1)])
@@ -8921,24 +8927,21 @@ mod by_size_tests {
             let across = 1.03 * heap("ew091_in_ground.ptcl", battle) / one;
             assert!((across - 1.03 * battle).abs() < 1e-3, "{battle}: {across} m");
         }
-        assert!((heap("ew094_hit.ptcl", 1.46) - heap("ew094_hit.ptcl", 1.)).abs() < 1e-4, "another move's set keeps the hold of 1");
     }
 
-    /// Where the file sizes a set by the body, a small body shrinks it and a large one does not enlarge it: the factor is the dex
-    /// height, no more than 1 (D-2066, a READING from four measured cases: DARK PULSE's pool on PERSIAN-ALOLA 1.1 m and GENGAR 1.5 m,
-    /// HARDEN's stars on METAPOD 0.7 m and KINGLER 1.3 m; 102 steps in 52 moves set it on a particle set, 34 in 12 on a model).
+    /// BUG-5e1a7bb2 (D-2347): what the file sizes by the body takes the shot's own measure, however large, its offset too.
     #[test]
-    fn a_large_body_does_not_enlarge_a_part_and_a_small_one_shrinks_it() {
-        let of = |tall: f32, flag: u32| {
+    fn a_large_body_enlarges_a_sized_part() {
+        let of = |measure: f32, flag: u32| {
             made(&format!(r#"{{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":5,"pos":[0,0,200],"by_size":{flag}}}"#))
-                .sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., tall, 0.], yaw: 0. } } else { anchor(who, node) })
+                .sprites(10., move |who, node| if node & SIZE != 0 { Anchor { pos: [0., measure, 0.], yaw: 0. } } else { anchor(who, node) })
                 .remove(0)
         };
         let plain = of(1.5, 0);
-        for (tall, factor) in [(1.5, 1.0), (1.3, 1.0), (0.7, 0.7)] {
-            let sized = of(tall, 1);
-            assert!((sized.size[0] - plain.size[0] * factor).abs() < 1e-4, "{tall}: {} of {}", sized.size[0], plain.size[0]);
-            assert!((sized.pos[2] - (6. + 2. * factor)).abs() < 1e-4, "{tall}: {}", sized.pos[2]);
+        for measure in [1.75_f32, 1.30, 0.53] {
+            let sized = of(measure, 1);
+            assert!((sized.size[0] - plain.size[0] * measure).abs() < 1e-4, "{measure}: {} of {}", sized.size[0], plain.size[0]);
+            assert!((sized.pos[2] - (6. + 2. * measure)).abs() < 1e-4, "{measure}: {}", sized.pos[2]);
         }
     }
 
