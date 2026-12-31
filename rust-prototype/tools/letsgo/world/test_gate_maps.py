@@ -41,7 +41,7 @@ class Gates:
 
     def doorway(self, *a, black=False, dim=1.0):
         # (a gate's and a mound's dark is asked at the cave mouth's shade, not flat black)
-        return 'pieces/%s.glb' % ('dark' if dim == make_zone.MOUTH_LIT and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
+        return 'pieces/%s.glb' % ('dark' if dim == make_zone.GATE_SHADE and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
     def piece(self, *a, **k):
         return None

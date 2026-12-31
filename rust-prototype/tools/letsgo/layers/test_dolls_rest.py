@@ -84,14 +84,15 @@ def test_all_sixteen_dolls_stand_on_the_made_houses_own_pieces_and_are_seen():
         with open(os.path.join(world, 'models', zone['zone'] + '.json'), encoding='utf-8') as f:
             tops = json.load(f)
         dolls, people = [], []
+        triangles, names = seen.drawn(world, zone['zone'])
+        solid = triangles[[not n.endswith('_fourthwall') for n in names]]
         for n, npc in enumerate(maps[house]['npcs'], 1):
             if npc.get('script', '').endswith('_EventScript_Doll'):
                 who, cell = '%s %s' % (house, npc['graphics'].replace('OBJ_EVENT_GFX_', '')), layer['cells']['npc:%d' % n]
-                stand = seen.rested(tops, zone['cells'], zone.get('heights'), cell, 'creature', True, layer.get('shown', {}).get('npc:%d' % n))
+                stand = seen.rested(tops, zone['cells'], zone.get('heights'), cell, 'creature', True, layer.get('shown', {}).get('npc:%d' % n), solid)
                 dolls.append((who, stand))
                 people.append((who, cell, 'creature', stand))
         counted += len(dolls)
-        triangles, names = seen.drawn(world, zone['zone'])
         wrong += faults(dolls, triangles)
         walked = seen.sightline.walked_of(zone['cells'])
         wrong += [(who, 'seen from no cell, behind %s' % before)
