@@ -2208,6 +2208,77 @@ def test_the_floor_round_a_flat_hole_is_its_neighbours_ground():
         assert {half[i, j][1] for i in (4, 5) for j in (2, 3)} == {kind}, kind
 
 
+# BUG-5e1a7c22, BUG-5e1a7c2c: a ground a cave lays apart is the floor material's second ground with a soft band inside its own cells
+def apart_floor_model(rows, floor=None, heights=None, role='pale'):
+    """The made floor of a cave 7 by 7 whose letters are `rows` ('.' plain, 'p' the apart ground, '#' rock, 'o' a pit), as [(x, z, third u,
+    third v)] a corner of each face of the apart ground; with the half cells."""
+    zone = dict(kind='cave', cells=[''.join('#' if c == '#' else '.' for c in row) for row in rows],
+                walls=[''.join('r' if c == '#' else ' ' for c in row) for row in rows],
+                floor=[''.join(' ' if c == '#' else c for c in row) for row in rows], floor_kinds={'.': 'cave', 'p': role, 'o': 'pit'},
+                heights=heights or [[0] * len(row) for row in rows])
+    half = made_ground.surface(zone, {'r': 1.0})
+    shapes = made_ground.faces(zone, {'r': 1.0})
+    wear = {role: (0, made_land.apart_rows({3: [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]}), 0.25)}
+    model = made_ground.model_of({role: shapes[role]}, wear, dict(textures=[], materials=[dict(name='floor')]),
+                                 made_ground.apart_rim(half, (role,), {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == 'o'}), made_land.CAVE_BAND)
+    data = model['meshes'][0]['data']
+    size = struct.calcsize('<6f2f2f4B')
+    corners = [struct.unpack_from('<6f2f2f4B', data, n * size) for n in range(len(data) // size)]
+    return [(c[0] / made_ground.UNITS, c[2] / made_ground.UNITS, c[8], c[9]) for c in corners]
+
+
+PATCH = ['.......', '.......', '..ppp..', '..ppp..', '..ppp..', '.......', '.......']
+STONE, SAND = 1.0 - made_land.CAVE_BAND[0], 1.0 - made_land.CAVE_BAND[1]      # the stored third v on the outline and inside
+
+
+def near(a, b):
+    return abs(a - b) < 1e-4
+
+
+def test_a_pale_platform_in_a_cave_floor_has_a_rim_on_every_side_that_meets_floor():
+    corners = apart_floor_model(PATCH)
+    for axis, line in ((0, 2.0), (0, 5.0), (1, 2.0), (1, 5.0)):      # each outline side, away from the corners
+        side = [c for c in corners if near(c[axis], line) and 2.5 <= c[1 - axis] <= 4.5]
+        assert side and all(near(c[3], STONE) for c in side), (axis, line, side[:3])
+    inner = [c for c in corners if near(c[0], 3.0) and near(c[1], 3.6)]
+    assert inner and all(near(c[3], SAND) for c in inner), inner      # half a cell in, the sand whole
+    assert all(near(c[2], (c[0] + c[1]) * made_land.CAVE_BAND[3]) for c in corners if c[3] < SAND - 1e-3)      # the picture runs on: no run of the line is straight
+
+
+def test_a_patch_s_corner_is_round_not_a_right_angle():
+    corners = apart_floor_model(PATCH)
+    for x, z, sx, sz in ((2, 2, 1, 1), (5, 2, -1, 1), (2, 5, 1, -1), (5, 5, -1, -1)):
+        at = lambda a, b: {round(c[3], 4) for c in corners if near(c[0], x + sx * a) and near(c[1], z + sz * b)}
+        assert at(0.0, 0.0) == {round(STONE, 4)} and at(0.2, 0.2), (x, z)
+        # on the diagonal, as far from both sides, the row lies nearer the stone than beside a straight side: the corner is cut round
+        assert max(at(0.2, 0.2)) < max({round(c[3], 4) for c in corners if near(c[0], x + sx * 0.2) and near(c[1], z + sz * 1.4)}), (x, z)
+
+
+def test_an_apart_ground_runs_whole_to_a_wall_a_drop_and_a_hole():
+    rows = ['.......', '..###..', '..pppo.', '..pppo.', '..pppo.', '.......', '.......']
+    heights = [[0] * 7 for _ in rows]
+    for z in (2, 3, 4):
+        heights[z][1] = -100      # a drop west of it
+    corners = apart_floor_model(rows, heights=heights)
+    assert not [c for c in corners if not (2 - 1e-4 <= c[0] <= 5 + 1e-4 and 2 - 1e-4 <= c[1] <= 5 + 1e-4)]      # nothing outside its cells
+    for where in (lambda c: near(c[0], 2.0) and 2.5 < c[1] < 4.5, lambda c: near(c[1], 2.0) and 3.0 <= c[0] <= 4.0, lambda c: near(c[0], 5.0) and 3.0 <= c[1] <= 4.0):
+        side = [c for c in corners if where(c)]
+        assert side and all(near(c[3], SAND) for c in side), side[:3]      # toward the drop, the wall, the hole
+    floor = [c for c in corners if near(c[1], 5.0) and 2.5 <= c[0] <= 4.5]
+    assert floor and all(near(c[3], STONE) for c in floor), floor
+
+
+def test_icefall_s_growth_has_a_ragged_strip_on_the_floor_beside_it():
+    """BUG-5e1a7c4b: the growth's edge is a strip laid on the floor cell beside it, none toward a shut cell or past the growth itself."""
+    import made_ice
+    zone = dict(zone='icefall_cave_1f', kind='cave', width=4, height=1, cells=['...#'], walls=['   r'], floor=['cmm '], floor_kinds={'c': 'cave', 'm': 'growth'},
+                heights=[[0, 0, 0, 0]])
+    faces = made_ground.faces(zone, {'r': 1.0})
+    wide = made_ice.FROST
+    spans = sorted((min(p[0] for p in q), max(p[0] for p in q)) for q in faces['growth_edge'])
+    assert spans == [(1 - wide, 1)], spans
+
+
 # BUG-5e1a7bc1's pieces left after rules A to F (reports/tall-pieces-left-1228.md, 12-28 20:3x): one field a kind, from the real cells.
 LEFT = {      # NW, NE, SW, SE
     'square_ruin_35_10': [(0.31, G), (0.31, G), (1.81, G), (1.81, R)],      # walked ground on the wall's line: base_point keeps it upright
