@@ -1005,7 +1005,7 @@ pub fn warm_faces(folder: &Path, zone: &str) {
     faces_of(folder, zone);
 }
 
-type Faces = std::collections::HashMap<Cell, Vec<f32>>;
+type Faces = (std::collections::HashMap<Cell, Vec<f32>>, std::collections::HashMap<(i32, i32), [Vec<f32>; 9]>);
 
 /// The faces drawn over each cell of `zone`, read once. (Read outside the lock: a task that reads ahead holds up no frame.)
 fn faces_of(folder: &Path, zone: &str) -> std::sync::Arc<Faces> {
@@ -1014,9 +1014,26 @@ fn faces_of(folder: &Path, zone: &str) -> std::sync::Arc<Faces> {
     if let Some(faces) = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
         return faces.clone();
     }
-    let mut faces = Faces::new();
+    let mut faces = Faces::default();
+    let points = ball_points_of(folder, zone);
     for t in stood(folder, &drawing(folder, zone, Cell(0, 0)).unwrap_or_default()) {
-        under(&t, 0., |cell, height| faces.entry(cell).or_default().push(height));
+        under(&t, 0., |cell, height| faces.0.entry(cell).or_default().push(height));
+        for at in &points {
+            for (n, by) in BALL_ROUND.iter().enumerate() {
+                // (`t` stands in the game's frame, `at` in the file's)
+                let here = placed([at[0] + by[0], 0., at[1] + by[1]]);
+                let moved = t.map(|p| [p[0] - here[0], p[1], p[2] - here[2]]);
+                let spans = |k: usize| moved.iter().any(|p| p[k] <= 0.) && moved.iter().any(|p| p[k] >= 0.);
+                if !(spans(0) && spans(2)) {
+                    continue;
+                }
+                under(&moved, 0., |cell, height| {
+                    if cell == Cell(0, 0) {
+                        faces.1.entry(ball_key(*at)).or_default()[n].push(height);
+                    }
+                });
+            }
+        }
     }
     READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(key).or_insert_with(|| std::sync::Arc::new(faces)).clone()
 }
@@ -1025,7 +1042,7 @@ fn faces_of(folder: &Path, zone: &str) -> std::sync::Arc<Faces> {
 /// none is drawn there; where nothing at all is drawn under the point, the zone's own figure (`rest_top`), up to `most`. A thing with no shown point rests on it: the cell's `tops` and `solid` figures are the highest of anything that reaches
 /// into the cell, and a piece at its corner held item balls in the air (BUG-5e1a7c41). A zone's faces are read once.
 pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) -> Option<f32> {
-    match faces_of(folder, zone).get(&cell) {
+    match faces_of(folder, zone).0.get(&cell) {
         Some(here) => here.iter().copied().filter(|h| *h >= floor - 0.01 && *h - floor <= most).reduce(f32::max),
         None => rest_top(folder, zone, cell, floor, false).map(|(top, _)| top).filter(|top| *top - floor <= most),
     }
@@ -1037,14 +1054,42 @@ pub const BALL_ROUND: [[f32; 2]; 9] =
 /// The most a ball is lifted onto what lies under part of it (a box of papers on a desk).
 const BALL_LIFT: f32 = 0.3;
 
-/// The heights drawn over each point of `BALL_ROUND` about `at` (the zone file's own frame).
-pub fn round_over(_folder: &Path, _zone: &str, _at: [f32; 2]) -> Option<[Vec<f32>; 9]> {
-    None
+/// The heights drawn over each point of `BALL_ROUND` about `at` (the zone file's own frame): a cell a layer gives a thing, or its
+/// shown point. None for another point. Read with the zone's faces, so a crossing reads no file for it (BUG-24511ded).
+pub fn round_over(folder: &Path, zone: &str, at: [f32; 2]) -> Option<[Vec<f32>; 9]> {
+    faces_of(folder, zone).1.get(&ball_key(at)).cloned()
 }
 
-/// A ball resting at height `rest` with `round` drawn about it: how far it moves aside (x, z) and the height it rests at.
-pub fn ball_rest(_round: &[Vec<f32>; 9], rest: f32) -> ([f32; 2], f32) {
-    ([0., 0.], rest)
+fn ball_key(at: [f32; 2]) -> (i32, i32) {
+    ((at[0] * 100.).round() as i32, (at[1] * 100.).round() as i32)
+}
+
+/// The points of `zone` a ball may lie at, in the file's own frame: its shown points and the middles of the cells its layers give.
+fn ball_points_of(folder: &Path, zone: &str) -> Vec<[f32; 2]> {
+    let Ok(layer) = kept_json(&folder.join("layers").join(format!("{zone}.json"))) else { return Vec::new() };
+    let number = |v: &serde_json::Value| v.as_f64().map(|v| v as f32);
+    let mut points = Vec::new();
+    for row in std::iter::once(&*layer).chain(layer["also"].as_array().into_iter().flatten()) {
+        let said = |key: &str| row[key].as_object().into_iter().flatten().filter(|(name, _)| name.starts_with("npc:"));
+        points.extend(said("cells").filter_map(|(_, c)| Some([number(&c[0])? + 0.5, number(&c[1])? + 0.5])));
+        points.extend(said("shown").filter_map(|(_, p)| Some([number(&p[0])?, number(&p[2])?])));
+    }
+    points
+}
+
+/// A ball resting at height `rest` with `round` drawn about it: how far it moves aside (x, z) and the height it rests at. It lies on what
+/// is low under any part of it (BUG-5e1a7c41, the papers on a desk), and moves off what still stands in its round (a locker's corner).
+pub fn ball_rest(round: &[Vec<f32>; 9], rest: f32) -> ([f32; 2], f32) {
+    let top = round.iter().flatten().copied().filter(|h| *h >= rest - 0.01 && *h - rest <= BALL_LIFT).fold(rest, f32::max);
+    let mut from = [0.; 2];
+    for (at, over) in BALL_ROUND.iter().zip(round) {
+        if over.iter().any(|h| *h - top > 0.1 && *h - top <= FURNITURE_MOST) {
+            from = [from[0] + at[0], from[1] + at[1]];
+        }
+    }
+    let long = f32::hypot(from[0], from[1]);
+    let aside = if long > 0.01 { [-from[0] / long * 0.17, -from[1] / long * 0.17] } else { [0., 0.] };
+    (aside, top)
 }
 
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.

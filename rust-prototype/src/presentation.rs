@@ -6963,6 +6963,19 @@ pub(super) fn rebuild(
                         }
                     }
                 }
+                // A ball lies on what is under part of it and keeps out of what stands beside it (BUG-5e1a7c41).
+                if n.graphics.ends_with("ITEM_BALL") {
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let at = match laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                        Some([x, _, z]) => [x, z],
+                        None => [cell.0 as f32 + 0.5, cell.1 as f32 + 0.5],
+                    };
+                    if let Some(round) = folder.and_then(|f| firered_native_prototype::world_zone::round_over(f, made, at)) {
+                        let (aside, height) = firered_native_prototype::world_zone::ball_rest(&round, ground + rest);
+                        (shift, rest) = (shift + Vec2::from(aside), height - ground);
+                    }
+                }
             }
             thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, plan.as_ref().filter(|_| firered_native_prototype::furniture_plan::built(m)), n.is_doll(), seat, shift, m.indoor);
             continue;
