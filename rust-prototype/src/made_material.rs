@@ -342,7 +342,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (alpha < -p.added.w) {
             discard;
         }
-        return vec4<f32>(colour * alpha, 1.0);
+        return vec4<f32>(colour * select(alpha, 1.0, p.kill.z < -0.5), 1.0);
     }
     // kill.z: a cover, its colour times its alpha in the place of what is behind.
     if (p.kill.z > 0.5) {

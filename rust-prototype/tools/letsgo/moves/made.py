@@ -1630,6 +1630,7 @@ DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mes
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'loop', 'clamp', 'spin_keys', 'spin_keys_low', 'spin_across_keys', 'spin_across_keys_low', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'lit_rim', 'fade_out',
                    'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground', 'spread'))
 DRAWN |= {'carry', 'orbit_out'}      # (made_move.rs: `flight`, `free`)
+DRAWN |= {'whole', 'one_alpha'}      # (a tested solid part: made_move.rs, made_play.rs)
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',

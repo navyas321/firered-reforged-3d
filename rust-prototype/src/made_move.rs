@@ -652,6 +652,12 @@ pub struct Emitter {
     /// Brilliant Diamond: the alpha test of a part that shows nothing of what is behind: texels under it are not drawn.
     #[serde(default)]
     pub alpha_ref: Option<f32>,
+    /// Under that test, blend one and zero: the colour stands as it is, not times its alpha.
+    #[serde(default)]
+    pub whole: bool,
+    /// Its program puts one on the finished alpha: the part's own never thins it, not even for the test.
+    #[serde(default)]
+    pub one_alpha: bool,
     /// Brilliant Diamond: 1 or 4: the first colour's alpha wears the picture away, the second's multiplies what is left
     /// (`_AlphaExpression`); 0 none.
     #[serde(default)]
@@ -3815,7 +3821,7 @@ impl Made {
             let gain = || if e.alpha_gain { second_alpha() } else { 1. };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i] * own_colour[i]);
-            let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * own_alpha * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
+            let mut rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid && (e.alpha_ref.is_none() || e.one_alpha) { 1. } else { alpha(&e.alpha, &e.alpha_low) * own_alpha * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
             let mut plus = [0.; 4];
             if !e.plus_colour.is_empty() {
                 plus[..3].copy_from_slice(&std::array::from_fn::<f32, 3, _>(|i| colour(&e.plus_colour, &e.plus_colour_low, i + 1)));

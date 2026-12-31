@@ -829,6 +829,7 @@ def primitive_alpha(e, floats, unread):
             return
     elif expression == 1 and flat(1.0):
         e['solid'] = True               # one more on the finished alpha: never under one
+        e['one_alpha'] = True           # (nor under an alpha test)
         return
     elif flat(0.0):
         return
@@ -1064,6 +1065,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
             if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
                 e['alpha_ref'] = _n(material['_AlphaRef'])
+                # (one and zero: the colour as it is, not times its alpha; BUG-5e1a7c4e)
+                if pair == (1, 0, 0):
+                    e['whole'] = True
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
