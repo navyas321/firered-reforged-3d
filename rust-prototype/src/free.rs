@@ -103,25 +103,28 @@ mod tests {
             let mut c = Controller::new(&g);
             c.warp_ready = true;
             let mut sounds = Vec::new();
-            let (mut opening, mut frames) = (false, 0);
+            let (mut opening, mut frames, mut door_frames) = (false, 0, 0);
             while g.map == "saffron" && frames < 200 {
                 c.tick(&mut g, &w, [0., -1.], false, false);
                 frames += 1;
                 sounds.extend(g.door_sounds.drain(..));
                 opening |= g.door_warp.is_some();
+                door_frames += g.door_warp.is_some() as usize;
             }
             assert_eq!(g.map, "saffron_house", "record: {record}: he gets in");
             assert_eq!(opening, opens, "record: {record}: the door sequence runs only for a door with a record");
             assert_eq!(sounds, if opens { vec![crate::door_anim::DoorSound::Normal] } else { vec![] }, "record: {record}: the sound is made once, before the map changes");
-            assert!(if opens { frames > 50 } else { frames < 30 }, "record: {record}: {frames} frames (a door takes about 58, the plain warp a few)");
+            // D-2173: Let's Go's timing, black within 0.35 s of the key, in place of FireRed's 58 pictures
+            assert!(if opens { door_frames <= 21 } else { frames < 30 }, "record: {record}: {door_frames} pictures of door, {frames} in all");
         }
     }
-    /// Coming out through a door that has a record (Task_ExitDoor) in free movement: he is hidden on the door's cell until it has opened, with its
-    /// sound, then walks one step south and the field is his again.
+    /// D-2173 (design/DESIGN-CROSSING-PAUSE-1222.md), coming out of a building in free movement: the first lit picture shows him outside, south of the
+    /// door and not in its leaf, the door shut, with its sound once; nothing moves him in the dark, and he steps within 18 pictures of the light.
     #[test]
-    fn free_coming_out_of_a_building_through_a_door_with_a_record_opens_the_door() {
+    fn free_coming_out_of_a_building_he_stands_outside_the_shut_door() {
         let w = world();
         let door = Cell(27, 21);
+        let south = Cell(27, 22);
         let mut g = Game::new(&w, "saffron_house");
         g.position = Cell(4, 7);
         g.elevation = w.map("saffron_house").elevation(g.position);
@@ -129,21 +132,26 @@ mod tests {
         let mut c = Controller::new(&g);
         c.warp_ready = true;
         let mut sounds = Vec::new();
-        let mut hidden = false;
         for _ in 0..300 {
             c.tick(&mut g, &w, [0., 1.], false, false);
             sounds.extend(g.door_sounds.drain(..));
-            hidden |= g.door_hidden;
-            g.screen_held = false; // the field lights the screen once the new map is up (the warp's fade, not under test)
-            if g.map == "saffron" && !g.door_arrival {
+            if g.map == "saffron" {
                 break;
             }
         }
-        assert_eq!(g.map, "saffron");
-        assert!(hidden, "he is hidden while the door opens");
+        assert_eq!((g.map.as_str(), g.position, g.door_hidden), ("saffron", south, false), "outside at once, seen, south of the door");
+        assert_eq!(g.door_moving(&|cell| cell == door), crate::door_anim::Door::Closed, "the door is shut behind him");
         assert_eq!(sounds, vec![crate::door_anim::DoorSound::Normal], "the door's sound, once");
-        assert_eq!(g.position, Cell(27, 22), "he walked out to the cell south of the door");
-        assert!(!g.door_hidden);
+        for _ in 0..40 {
+            c.tick(&mut g, &w, [0., 1.], false, false);
+        }
+        assert_eq!(g.position, south, "nobody moves in the dark");
+        g.screen_held = false; // the field lights the screen once the new map is up (the warp's fade, not under test)
+        let lit = c.position;
+        for _ in 0..18 {
+            c.tick(&mut g, &w, [0., 1.], false, false);
+        }
+        assert!(c.position != lit || g.position != south, "he steps within 18 pictures of the light: {:?}", c.position);
     }
     #[test]
     fn arbitrary_angle_is_continuous_and_speed_normalized() {
