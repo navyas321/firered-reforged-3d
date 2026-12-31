@@ -2239,6 +2239,17 @@ impl Made {
         self.shaking(frame).map_or(0, |s| s.axis)
     }
 
+    /// The frame from which the two bodies stand on one ground line: both lifted by a `move_pos` straight up or down in that
+    /// frame, both let off the ground in it, the arena off by then.
+    fn one_ground_line(&self) -> Option<f32> {
+        let upright = |who: usize, at: f32| {
+            self.steps.iter().any(|s| s.what == "move_pos" && s.who.min(1) == who && s.at == at && s.pos[0] == 0. && s.pos[2] == 0.)
+                && self.steps.iter().any(|s| s.what == "float" && s.who.min(1) == who && s.at == at && s.on != 0)
+        };
+        let dark = |at: f32| self.steps.iter().rev().find(|s| s.what == "background" && s.at <= at).is_some_and(|s| s.visible == 0);
+        self.steps.iter().find(|s| s.what == "move_pos" && upright(0, s.at) && upright(1, s.at) && dark(s.at)).map(|s| s.at)
+    }
+
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
@@ -2246,6 +2257,10 @@ impl Made {
         let mut arena = true;
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
+        // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
+        // two stand on one ground line, the user under the foe, and the user rises past it (Let's Go's film, 620.0 to 621.0). Our
+        // two spots are 5.4 m apart, and the eye placed beside the foe had the user behind it. No other made move says both.
+        let ride_from = self.one_ground_line();
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
@@ -2314,7 +2329,12 @@ impl Made {
                     // ahead of the `float` that lets it, and neither body left the ground, BUG-5e1a7c38)
                     let lifted = aloft[who] || self.steps.iter().any(|f| f.what == "float" && f.who.min(1) == who && f.at == s.at && f.on != 0);
                     let up = if lifted { (dest[1] - home[1]) * part } else if s.what == "move_to" && on_ground_node(s.node) { s.offset[1] * UNIT * part } else { 0. };
-                    let to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    let mut to = [(dest[0] - home[0]) * part, up, (dest[2] - home[2]) * part];
+                    // On the one ground line, the user's own spot is the foe's ground point.
+                    if who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                        let foe = anchor(1, 0).pos;
+                        (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
+                    }
                     // An axis it does not go along keeps where the body has got to (another step may be moving it there).
                     let mut next = mixed(out.offset[who], to);
                     for (i, on) in s.axes.unwrap_or([1.; 3]).iter().enumerate() {
@@ -6314,6 +6334,30 @@ mod tests {
         let stage = m.stage(35., stand);
         assert!(stage.offset[1][1] > 1., "the foe rose: {:?}", stage.offset[1]);
         assert_eq!(stage.offset[0][1], 0., "a later float does not reach back");
+    }
+
+    /// BUG-5e1a7c38: in WATERFALL's black scene the user rises from under the foe, on the foe's ground point, and goes home at
+    /// the end; a move that lifts one body only leaves each on its own spot.
+    #[test]
+    fn a_move_that_lifts_both_bodies_in_the_dark_stands_the_user_under_the_foe() {
+        let made = |steps: &str| Made::parse(&format!(r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{steps}]}},"files":{{}}}}"#)).expect("reads");
+        let stand = |who: usize, _: u32| Anchor { pos: [0., 0., [1.6, -3.8][who.min(1)]], yaw: 0. };
+        let m = made(
+            r#"{"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,-200,0]},{"at":25,"to":25,"do":"float","who":0,"on":1},
+            {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},{"at":25,"to":25,"do":"float","who":1,"on":1},
+            {"at":25,"to":25,"do":"background","visible":0},
+            {"at":26,"to":122,"do":"move_to","who":0,"toward":0,"node":0,"offset":[0,1400,0]},
+            {"at":154,"to":154,"do":"move_back","who":0},{"at":154,"to":154,"do":"float","who":0,"on":0}"#,
+        );
+        for frame in [25., 60., 122.] {
+            let [x, _, z] = m.stage(frame, stand).offset[0];
+            assert!(x.abs() < 1e-4 && (z + 5.4).abs() < 1e-4, "on the foe's ground point at {frame}: {x} {z}");
+        }
+        assert!(m.stage(25., stand).offset[0][1] < -1.9 && m.stage(122., stand).offset[0][1] > 10., "under the foe, then past it");
+        assert!(m.stage(25., stand).offset[1][2].abs() < 1e-4, "the foe keeps its spot");
+        assert_eq!(m.stage(160., stand).offset[0], [0.; 3], "home again");
+        let one = made(r#"{"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,-200,0]},{"at":25,"to":25,"do":"float","who":0,"on":1},{"at":25,"to":25,"do":"background","visible":0}"#);
+        assert!(one.stage(30., stand).offset[0][2].abs() < 1e-4, "one body lifted stays on its own spot");
     }
 
     /// A user that jumps over something with no `float`, and the view placed at the top of the jump is that much higher.
