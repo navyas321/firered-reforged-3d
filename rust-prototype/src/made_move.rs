@@ -1078,11 +1078,21 @@ pub struct Stood {
     gone: HashMap<(usize, u32), Vec<(f32, Anchor)>>,
     /// The user's and the target's drawn height over the height Let's Go's battle draws them at (BUG-5e1a7ba6); none said: 1.
     beside: Option<[f32; 2]>,
+    /// The set's own place moves this far a frame (metres), and what it has thrown stays where it was born (`left`).
+    going: [f32; 3],
     /// What this use's chances are mixed with (`thrown_for`).
     toss: u32,
 }
 
+/// A set that leaves its particles behind fires this many times as often: at a ship's speed they lay a screen apart (a reading).
+const LEFT_OFTENER: f32 = 10.;
+
 impl Stood {
+    pub fn left(mut self, going: [f32; 3]) -> Stood {
+        self.going = going;
+        self
+    }
+
     pub fn beside(mut self, grown: [f32; 2]) -> Stood {
         self.beside = Some(grown);
         self
@@ -3036,6 +3046,14 @@ impl Made {
             let taken = stop.is_some_and(|p| p.on == 0 && p.at <= frame && p.at < s.to);
             let turned = (!lens).then(|| self.turned(s, emitters, frame, &anchor)).flatten();
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
+            // A set that goes and leaves its particles: none follows it, and each was born where the set was then.
+            let going = stood.going;
+            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / LEFT_OFTENER, ..e.clone() }).collect::<Vec<_>>());
+            let emitters = behind_it.as_deref().unwrap_or(emitters);
+            let origin = |f: f32| {
+                let (at, yaw) = origin(f);
+                (std::array::from_fn(|a| at[a] + going[a] * (f - frame)), yaw)
+            };
             let first = out.len();
             for (n, e) in emitters.iter().enumerate() {
                 // Past its step only what was born in it lives on, and nothing that was meant to stand as long as the step did.

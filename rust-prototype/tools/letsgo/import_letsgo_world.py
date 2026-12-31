@@ -514,6 +514,11 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         import sight
         for line in sight.judge(world, data):
             say(line)
+    # Nobody where a PC is used from, asked once more after every step: the added places are written after the layers step's ask, and
+    # the judge above moves people (BUG-5e1a7c7b: PEWTER's, SAFFRON's and FOUR ISLAND's stayed shut in a whole run).
+    import centre
+    for line in centre.front_world(world):
+        say(line)
     from world import bare
     # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
     bare.report(world, say, only=None if only is None else named_write.touching(world, world, only))

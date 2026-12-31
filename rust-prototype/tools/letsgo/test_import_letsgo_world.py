@@ -613,3 +613,22 @@ def test_a_setup_s_whole_run_takes_the_reading_the_last_one_kept_and_makes_the_s
     (data / 'world.json').write_text('{"new": 1}')
     stage.make('romfs', out, say=lambda line: None, steps=steps)
     assert ran == ['read'] and b'"new": 1' in files()[0]
+
+
+def test_nobody_stands_where_the_pc_is_used_after_every_step(tmp_path):
+    """BUG-5e1a7c7b: a made room (Four Island's) is written after the layers step, and the last judge moved JIGGLYPUFF back."""
+    read, lay, add, make, _ = fakes([])
+
+    def dress(second, world, say):
+        for sub, data in (('zones', {'zone': 'c', 'cells': ['....', '....']}),
+                          ('layers', {'zone': 'c', 'pc': {'cell': [1, 0], 'from': [1, 1]}, 'cells': {'npc:1': [1, 1]}})):
+            os.makedirs(os.path.join(world, sub), exist_ok=True)
+            with open(os.path.join(world, sub, 'c.json'), 'w') as f:
+                json.dump(data, f)
+        return []
+    out = game(tmp_path)
+    said = []
+    stage.make('romfs', out, say=said.append, steps=(read, lay, add, make, dress))
+    with open(os.path.join(out, 'world', 'layers', 'c.json')) as f:
+        assert json.load(f)['cells']['npc:1'] != [1, 1]
+    assert any('npc:1 moved off' in line for line in said)
