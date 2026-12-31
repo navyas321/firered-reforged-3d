@@ -6176,7 +6176,7 @@ mod made_rock_tests {
             assert!(!super::is_made_rock(other), "{other:?}");
         }
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let picture: Handle<Image> = Handle::default();
         let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
         let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
@@ -6202,7 +6202,7 @@ mod made_rock_tests {
     fn a_ways_dark_inside_is_black_under_any_light() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let file = StandardMaterial { base_color: Color::linear_rgb(0.02, 0.02, 0.02), perceptual_roughness: 1., double_sided: true, ..default() };
         let dark = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(file);
         let e = app.world_mut().spawn((MeshMaterial3d(dark), GltfMaterialName("dark_inside".into()))).id();
@@ -6265,7 +6265,7 @@ mod made_rock_tests {
     fn made_rock_with_its_ground_is_lowered_never_thinned() {
         use bevy::gltf::GltfMaterialName;
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default(), Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let wall = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let mesh = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; 4]);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
