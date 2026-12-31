@@ -174,10 +174,14 @@ def added(world, data, say):
         if zone['kind'] == 'cave':      # FireRed's boulders stand as rocks beside a cave's wall too (BUG-5e1a7c05)
             zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone.get('walls') or zone['cells'])[1]
             zone['rubble'] = wall_kinds.rubble(maps[name], zone['cells'], zone['boulders'])
+            zone['slate'] = wall_kinds.slate(maps[name], zone['cells'])
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
             zone['tops'] = wall_kinds.top_rows(maps[name], zone['cells'], topped)
+            faces = wall_kinds.face_rows(maps[name], zone['cells'])
+            if any('U' in row for row in faces):      # a south wall is told by its tile
+                zone['south_faces'] = faces
             rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
             if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
                 zone['south_walls'] = rows

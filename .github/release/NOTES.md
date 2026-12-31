@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.2.10 for Windows
+## FireRed Reforged 3D 2.2.12 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,29 +28,28 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.2.10: battles no longer close the game
+### What's new in 2.2.12: fifty moves have their Let's Go effects again
 
-Battles no longer close the game when a move's camera cuts in, and Victory Road can be walked through again. The list below is everything that changed since the last release.
+Some fifty moves, THUNDERBOLT and HYPER BEAM among them, have their Let's Go effects again. The list below is everything that changed since the last release.
 
-- Battles no longer close the game when a move's camera cuts in.
-- Victory Road can be walked through again: the first boulder switch opens the way on.
-- The exit mat in the Celadon prize room is no longer half hidden under the end of a wall.
-- Walking into a town or onto a route pauses less: the people you are about to see are made as you walk up to the edge.
-- Mt. Ember's summit has a floor under your feet again with Brilliant Diamond's look.
-- The ways up in Icefall Cave, the Lost Cave and the summit path of Mt. Ember show their dark opening in the wall.
-- The Lost Cave's side ways are dark openings set in the wall, not flat black shapes.
-- In Icefall Cave the pointed ice stands as smooth pillars, the rocks wear snow and the floor is less violet.
-- Ruby Path has its small pools again, and Tanoby Key's floor is sand.
-- A cave's way out to the south shows a soft light lying on the floor.
-- The Dotted Hole's rocks are white, and Altering Cave has its round floor marks.
-- Ferns and grass grow at the foot of the woods beside the way.
-- With the camera turned, the sea runs on past the edges of the coastal routes and towns.
-- The rocks that shut Victory Road's ways stand in the gap of the wall.
-- DARK PULSE's ring of teeth stands once round the pool.
-- People on chairs sit in the middle of the seat with their backs to the chair's back.
-- In cutscenes and at a battle's end the camera moves over to what it shows next; it no longer jumps.
-- From a faint to the next send-out, and under a question or a list in battle, the view holds still.
-- The camera turns all the way round again on the new maps, and stays where you leave it.
-- White foam lies along shores, round sea rocks and at the feet of waterfalls again.
-- People FireRed seats on a chair sit on it.
-- Walking over the border between two maps pauses less: what you leave behind is cleared a little at a time, and a door's or gate's files are read on the way.
+- Some fifty moves, THUNDERBOLT, HYPER BEAM, HYDRO PUMP, FLAMETHROWER and PSYCHIC among them, have their Let's Go effects again.
+- TAKE DOWN's comet shows once and is gone after the hit.
+- Hit sparks, beams and glows of moves have deeper colours.
+- BUBBLE BEAM's bubbles are clear with bright rims, and AURORA BEAM's ring lightens what is behind it.
+- WATERFALL's splash rises with your Pokémon.
+- EARTHQUAKE shows its own ground in place of the arena the first time too.
+- Behind EARTHQUAKE's cracks and SEISMIC TOSS's flight it is black, not sky.
+- DARK PULSE's haze takes the game's own tint.
+- In the Celadon Game Corner the way to the Rocket Hideout stays shut until you press the switch behind the poster.
+- Mt. Ember's sandy way is sand again, not the brown of the rock tops.
+- The Safari Zone's round trees show their leaves, and no dark gap runs through the ground before the house in the east.
+- One tree stands on Birth Island where a clump stood, and the bare ground widens from its tip.
+- Rock corners at the water on the Sevii Islands are rounded, with no low squares left beside them.
+- When you run from a wild Pokémon the camera holds its view to the black screen; it no longer flashes another view for a moment.
+- With the camera turned, the ground and rock of routes and caves reach on to the south; a place no longer ends in open air there.
+- Lost Cave's side passages are dark openings in the wall.
+- Cave floors no longer show brown scraps beside the rocks.
+- You step out of a building ready to move: the game no longer plays the door and a step while you wait, and going in you step the moment you press.
+- Walking from one map into the next, the next map is read as you walk towards it, so the crossing itself no longer stalls.
+- Icefall Cave's rocks wear round caps of snow, and its snow mound is whole.
+- In the Rocket Warehouse the chairs stand beside the computer desk, not inside it.

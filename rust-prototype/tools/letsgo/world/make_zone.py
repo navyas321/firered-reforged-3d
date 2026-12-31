@@ -65,6 +65,7 @@ from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
+import sea_carried  # noqa: E402
 import stand  # noqa: E402
 import stopped  # noqa: E402
 
@@ -1803,8 +1804,10 @@ class Pieces:
         return self.made[key]
 
     def way_sheet(self):
-        """(uri, pictures, wide, deep in cells) of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt. Moon's), its
-        foot's height in `low`; None where the world or the model holds none."""
+        """(uri, pictures, wide, deep in cells) of the floor of the light Let's Go lays at a cave's way out (material `bm_comlight`, Mt.
+        Moon's), its height in `low`; None where the world or the model holds none. The faces that climb are a skin on Mt. Moon's own mouth
+        rock and are left out: pressed into one cell of a flat floor they stood as torn curls (BUG-5e1a7c4c). `wide` is the floor's at its
+        far edge, between the walls' feet at the way itself; its two tips at the inner end run out past that and fade to nothing."""
         key = ('way sheet',)
         if key not in self.made:
             self.made[key] = None
@@ -1817,12 +1820,19 @@ class Pieces:
                 model, materials, texdir = read_source(self.romfs, source, self.work)
                 index = next((i for i, m in enumerate(model['materials']) if m['name'].startswith('bm_comlight')), None)
                 faces, runs = runs_of(model, model['groups'], index) if index is not None else ([], [])
+                flat, rim = set(), []
                 if runs:
-                    cut, (mx, mz), low = alone(model, faces, set().union(*runs))
+                    every = set().union(*runs)
+                    foot = min(p[1] for n in every for p in faces[n][3])
+                    flat = {n for n in every if all(p[1] <= foot + 0.02 for p in faces[n][3])}      # the lowest climber is 0.095 higher
+                    corners = [p for n in flat for p in faces[n][3]]
+                    rim = [p[0] for p in corners if p[2] >= max(q[2] for q in corners) - 0.2]
+                if rim and max(rim) > min(rim):
+                    cut, (mx, mz), low = alone(model, faces, flat)
                     data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
-                    wide, deep = (round(max(p[i] for f in faces for p in f[3]) - min(p[i] for f in faces for p in f[3]), 4) for i in (0, 2))
+                    wide, deep = round(max(rim) - min(rim), 4), round(max(p[2] for p in corners) - min(p[2] for p in corners), 4)
                     self.made[key] = uri, worn(data), wide, deep
                     self.low[uri] = low
         return self.made[key]
@@ -2455,10 +2465,6 @@ def behind_closed(world, name, zone, hid):
 GATE_MOUTH = (-0.5, 1.74, 1.76, -2.3, -1.25)
 GATE_EAST = -GATE_MOUTH[0]      # cells, at size 1: what puts the gate's mouth on its door cell (BUG-5e1a7bc5)
 DARK_TALL, DARK_DEEP = 1.8, 1.02      # cells: Let's Go's dark doorway, one wide
-WAY_IN = 0.25      # cells: the cut of a cave's side way reaches this far into the way's own cell
-SIDE_HIGH, SIDE_WIDE = 0.8, 0.8      # cells: a side way's opening, under the top of the wall's first course and with rock at both sides
-
-
 def dark_on_the_way(zone, door):
     """Whether FireRed draws a warp of a cave as a black opening in the wall behind it: a way up (`face` north) on plain cave floor with a
     shut cell north of it (BUG-5e1a7c5c: Icefall Cave (10,21), Lost Cave's rooms, the summit path's; a ladder or a pit is no such way)."""
@@ -2469,7 +2475,7 @@ def dark_on_the_way(zone, door):
 
 def cave_ways(zone, pieces, log=print):
     """(rows, files, no cells) of a cave room's ways out through its west, east and south sides, which the room's rock hid (BUG-5e1a7c11):
-    at a side way Let's Go's dark doorway in the rock cell beyond, open to the room, the zone saying the box the rock is cut by (`side_boxes`);
+    at a side way a black opening lying in the face of the rock cell beyond (made_gates.Opening), the rock not cut;
     a south way, which the camera looks away from, takes Let's Go's light on its floor (way_sheets)."""
     rows, files = [], set()
     heights = zone.get('heights')
@@ -2492,10 +2498,6 @@ def cave_ways(zone, pieces, log=print):
             height = heights[z][x] / UNITS if heights else 0.0
             turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
             rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + 0.02, 4), z + 0.5], turn=turn, scale=[1, 1, 1], way=door['id']))
-            face = x if dx < 0 else x + 1
-            low, high = sorted((face + dx, face - dx * WAY_IN))
-            jamb = (1 - SIDE_WIDE) / 2
-            zone.setdefault('side_boxes', []).append([float(low), float(high), height, round(height + SIDE_HIGH, 4), round(z + jamb + 0.02, 4), round(z + 1 - jamb, 4)])
     return rows, files, set()
 
 
@@ -2654,13 +2656,18 @@ def buildings(zone, zones, pieces, log=print, warps=(), shuts=None, rock_ways=No
         rows.append(row)
         files |= {uri, *pictures}
         stands = made_buildings.covered((x + east, z + south), [v * size for v in covers])
+        # the floor under it lies at its door's height, in the door's ground (made_ground.gate_floored: only its shut cells): FireRed's rock
+        # north of a tower's base lies at 0 in the file and was a pit beside the floor (BUG-5e1a7bc1)
+        letter = zone['floor'][z][x] if zone.get('floor') else ' '
+        under_it = [[a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands)]
+        if not cave:
+            zone.setdefault('gate_floors', []).extend(under_it)
         if cave:
             # its back stands in the rock, as Let's Go's gate stands in its cliff: only its front two rows are free of it
             stands = {c for c in stands if c[1] >= z - 1}
             zone.setdefault('mouths', []).append([x, z])      # the rock behind and beside it stands as tall (made_ground)
             zone.setdefault('mounds', []).append(sorted(mound) if mound else None)
-            letter = zone['floor'][z][x] if zone.get('floor') else ' '
-            zone.setdefault('gate_floors', []).extend([a, b, zone['heights'][z][x] if zone.get('heights') else None, letter] for a, b in sorted(stands))
+            zone.setdefault('gate_floors', []).extend([c for c in under_it if (c[0], c[1]) in stands])
             middle, wide, high, far, near = GATE_MOUTH
             read = getattr(pieces, 'triangles', None)
             found = made_buildings.passage(read(uri), (middle, high / 2, (far + near) / 2)) if read else None
@@ -3678,9 +3685,9 @@ def dressed(zone, dress, taken=(), busy=(), ground=True, under=()):
 
 
 def litter(zone, pieces, open_, kept, height):
-    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `spot` (piece, lift) on some open
-    cells beside the rock, `patch` (piece, lift, its (width, depth) in cells) on some inner floor its whole footprint is free on. Flat on the
-    ground; no cell's walking changes."""
+    """A cave's litter (dress.json `litter`), placed by a fixed number of the cell, so the same every run: `patch` (piece, lift, its (width,
+    depth) in cells) on some inner floor its whole footprint is free on. Flat on the ground; no cell's walking changes. (Let's Go's floor-rock
+    spot is not laid: it is a cut-out card whose picture is half a mark, scraps with a knife-straight edge, BUG-5e1a7c2c.)"""
     cells, out = zone['cells'], []
     shut = lambda c: any(0 <= c[1] + dz < len(cells) and 0 <= c[0] + dx < len(cells[0]) and cells[c[1] + dz][c[0] + dx] == '#'
                          for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
@@ -3693,9 +3700,6 @@ def litter(zone, pieces, open_, kept, height):
     for x, z in sorted(open_ - kept, key=lambda c: (c[1], c[0])):
         n = number(x, z)
         if shut((x, z)):
-            if n % 4 == 0:
-                uri, lift = pieces['spot']
-                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) + lift, 4), z + 0.5], turn=n // 4 % 4 * 90, scale=[1, 1, 1], dress=FLOOR))
             continue
         uri, lift, (wide, deep) = pieces['patch']
         x0, z0 = x - wide // 2, z - deep // 2
@@ -3707,8 +3711,8 @@ def litter(zone, pieces, open_, kept, height):
 
 
 def litter_pieces(romfs, world, work, asked):
-    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor-rock spots and one of its floor patches, each the
-    smallest of its material in the named zone's model; (None, set()) where the world or the model lacks one."""
+    """(dress.json `litter` as dressed() takes it, its files): one of Let's Go's own floor patches, the smallest of its material in the
+    named zone's model; (None, set()) where the world or the model lacks one."""
     path = os.path.join(world, 'zones', asked['from'] + '.json')
     if not os.path.isfile(path):
         return None, set()
@@ -3718,21 +3722,17 @@ def litter_pieces(romfs, world, work, asked):
         return None, set()
     model, settings, texdir = read_source(romfs, source, work)
     pictures, made, files = Pictures(world, texdir), {}, set()
-    for part in ('spot', 'patch'):
-        found = one_piece(model, asked[part])
-        if not found:
-            return None, set()
-        cut, (mx, mz), low = found
-        data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
-        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-        write(os.path.join(world, uri), data)
-        lift = round(0.012 - low, 4)      # its foot a hair above the floor piece
-        if part == 'spot':
-            made[part] = uri, lift
-        else:
-            points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
-            made[part] = uri, lift, tuple(math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
-        files |= {uri, *worn(data)}
+    found = one_piece(model, asked['patch'])
+    if not found:
+        return None, set()
+    cut, (mx, mz), low = found
+    data, _ = zone_glb(cut, settings, pictures, 'piece', {'piece': (mx, mz, 1, 1)})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
+    wide, deep = (math.ceil(round(max(p[i] for p in points) - min(p[i] for p in points), 2)) for i in (0, 2))
+    made['patch'] = uri, round(0.012 - low, 4), (wide, deep)      # its foot a hair above the floor piece
+    files |= {uri, *worn(data)}
     return made, files
 
 
@@ -3918,7 +3918,10 @@ def seated(zone, room, solid, world, name, log):
     needed |= {(x, z) for x0, z0, x1, z1 in layer.get('named', []) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
     order = sorted(solid)
     boxes = [(room[i]['at'][0], room[i]['at'][2], *solid[i]) for i in order]
-    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors)
+    # who FireRed seats keeps his seat under him: moved off his walked cell it stood in the table and he sat in the air (BUG-5e1a7c51)
+    sat = {tuple(t['cell']) for t in zone.get('spots', []) if t.get('event') in layer.get('sits', ())}
+    stays = {k for k, (x, z, _, _) in enumerate(boxes) if (math.floor(x), math.floor(z)) in sat}
+    moves, shut, left = through.clear(cells, boxes, needed, outline(cells), doors, stays)
     room, floored_ = list(room), set()
     for k, (dx, dz) in moves.items():
         i = order[k]
@@ -4173,6 +4176,7 @@ def mounds(zone, kind, pieces, log):
     stone = stone if stone and zone.get('tileset') in stone['sets'] else None      # (Icefall's lumps are of its own ice)
     drawn = {(x, z) for x, z, _, _ in zone.get('boulders', ())} if stone else set()
     rubble = {tuple(c) for c in zone.get('rubble', ())}
+    slate = {tuple(c) for c in zone.get('slate', ())}
     cells = zone.get('cells', []) if lone else []
     open_at = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '# ~'
     stones = {(b[1], b[2]) for b in boulder_blocks(zone)} if lone and zone.get('kind') == 'cave' else set()
@@ -4196,7 +4200,7 @@ def mounds(zone, kind, pieces, log):
                     taken.add((x, z))
                 continue
             word = 'boulder' if lone.get('boulder') else lone['parts'][(x + z) % len(lone['parts'])]
-            made = pieces.boulder(lone['from'], x + z, *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder') else pieces.part(lone['from'], word)
+            made = pieces.boulder(lone['from'], x + z, *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], word)
             if not made:
                 log('world: %s: no %s of %s, the mound at %s stays wall' % (zone['zone'], word, lone['from'], [x, z]))
                 continue
@@ -4208,11 +4212,22 @@ def mounds(zone, kind, pieces, log):
             taken.add((x, z))
     if zone.get('zone', '').startswith(made_ice.SNOWED):      # FireRed's rocks there wear snow (BUG-5e1a7c4b)
         for row in out[first_rock:]:
-            top = max(float(unseen.stood(t, row)[..., 1].max()) for t in pieces.triangles(row['model']) if len(t))
+            stood = [unseen.stood(t, row).reshape(-1, 3) for t in pieces.triangles(row['model']) if len(t)]
+            top = max(float(t[:, 1].max()) for t in stood)
+            # no wider than the rock is where the rim lies: a cap over a narrow head hung in the air
+            reach = max(max(abs(x - row['at'][0]), abs(z - row['at'][2])) for t in stood for x, y, z in t if y >= top - 0.2)
+            wide = round(min(1.0, max(0.45, float(reach) / 0.26)), 4)
             cap, used, _, _ = pieces.by_rule('snow_cap')
-            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[1, 1, 1]))
+            out.append(dict(model=cap, at=[row['at'][0], round(top - 0.1, 4), row['at'][2]], turn=0, scale=[wide, 1, wide]))
             files |= {cap, *used}
     return out, files, taken
+
+
+def rock_skin(lone, slate):
+    """The skin argument, if any, a rock of the kind's own asks: `slate`, its cell is one FireRed draws slate (wall_kinds.slate), and the
+    kind's grey stays there (BUG-5e1a7c4c: Navel Rock's base is dark on purpose)."""
+    skin = lone.get('slate' if slate and 'slate' in lone else 'skin')
+    return [skin] if skin else []
 
 
 def top_rocks(zone, kind, pieces, tops, taken):
@@ -4227,6 +4242,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
     walked = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c != '#']
     half = made_ground.surface(zone, tops)
     edge = made_ground.summit_edge(zone)
+    slate = {tuple(c) for c in zone.get('slate', ())}
     out, files = [], set()
     taken = set(taken) | {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
@@ -4236,7 +4252,7 @@ def top_rocks(zone, kind, pieces, tops, taken):
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
                 continue
-            made = pieces.boulder(lone['from'], len(out), *([lone['skin']] if 'skin' in lone else [])) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
+            made = pieces.boulder(lone['from'], len(out), *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:
                 continue
             uri, used, wide, _ = made
@@ -5560,9 +5576,8 @@ def made_piece(world, model, donor, zone):
 
 
 def clear_of_gates(model, zone):
-    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`) or a cave room's side way (its
-    `side_boxes`, both from buildings())."""
-    boxes = [*zone.get('mouth_boxes', ()), *zone.get('side_boxes', ())]
+    """The ground's `model` with nothing in a cave gate's own way through (the zone's `mouth_boxes`, from buildings())."""
+    boxes = zone.get('mouth_boxes', ())
     if not boxes:
         return model
     return made_edges.hollowed(model, lambda bone, point, normal=False: list(point) if normal else [v / made_ground.UNITS for v in point], boxes)
@@ -7528,6 +7543,7 @@ class Maker:
                         except (OSError, KeyError):
                             log('world: %s: no other half %s to read a current from' % (name, other['pack']))
                     data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks, currents=currents)
+                    data = sea_carried.add(data, zone)      # a sheet of water ends in sight on a side the free camera turns to (BUG-5e1a7c5e)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     if banks:      # the ledge cut over a way by water stands its sides down to it

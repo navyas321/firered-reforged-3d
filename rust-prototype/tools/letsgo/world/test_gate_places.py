@@ -192,3 +192,22 @@ def test_out_of_doors_the_dress_is_handed_the_first_dress_s_floor_faces(monkeypa
         assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind=kind)) == [[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)]]
     assert read == ['floor.glb', 'floor.glb']
     assert sinnoh_dress.outdoor_floor(str(tmp_path), 'ember', dict(kind='cave')) == []
+
+
+def test_a_rock_cell_under_a_building_lies_at_its_door_s_height():
+    """A house's footprint reaches a rock cell of FireRed whose file height is 0 (the cell north of a tower's base): laid as floor at its
+    own height it was a pit beside the floor at the door's (BUG-5e1a7bc1)."""
+    cells = ['.........'] + ['..#####..'] * 4 + ['..##.##..', '.........']
+    walls = [''.join(' ' for c in row) for row in cells]
+    walls[4] = walls[4][:5] + 'r' + walls[4][6:]
+    zone = dict(zone='isle', kind='town', width=9, height=7, cells=cells, walls=walls, heights=[[181] * 9 for _ in cells],
+                floor=[''.join('s' if c == '.' else ' ' for c in row) for row in cells], floor_kinds={'s': 'sand'},
+                doors=[dict(id='isle:door:0', cells=[[4, 5]], to='hut')])
+    zone['heights'][4][5] = 0
+    _, _, under = make_zone.buildings(zone, {'isle': zone, 'hut': dict(kind='room')}, Measured(), log=lambda line: None)
+    assert (5, 4) in under, sorted(under)
+    laid = made_ground.laid(zone, under)
+    assert (laid['heights'][4][5], laid['floor'][4][5]) == (181, 's')
+    half = made_ground.surface(laid, {})
+    assert {half[i, j] for i in (10, 11) for j in (8, 9)} == {(1.81, 'sand')}
+    assert laid['heights'][5][4] == 181 and zone['heights'][0][0] == 181

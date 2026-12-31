@@ -417,3 +417,36 @@ fn a_battle_a_row_catches_is_thrown_and_the_pokemon_is_kept() {
     }
     assert_ne!(app.world().resource::<Session>().state.party[1].species, 0, "the caught Pokemon is in the team");
 }
+
+/// BUG-24511ded (D-2173): he comes out of a door standing outside, with no step of his own onto that cell; a map script of the cell (an
+/// ambush, a rival's call) still runs.
+#[test]
+fn a_script_on_the_cell_outside_a_door_runs_when_he_comes_out_of_it() {
+    let (mut app, _dir) = rig("saffron_house", Cell(4, 7), false, &[]);
+    let (door, out) = (Cell(27, 21), Cell(27, 22));
+    {
+        let mut field = app.world_mut().resource_mut::<Field>();
+        let coords = &mut field.actor_data.maps.get_mut("saffron").unwrap().coords;
+        coords.push(firered_native_prototype::actors::Coord { at: out, elevation: 0, variable: 0, value: 0, script: "EventScript_RepelWoreOff".into() });
+    }
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let Simulation { game, world, .. } = &mut *sim;
+        game.door_cells.entry("saffron".to_string()).or_default().push((door, firered_native_prototype::door_anim::DoorSound::Normal));
+        for _ in 0..100 {
+            game.tick(world, Input { direction: Some(firered_native_prototype::SOUTH), run: false, interact: false });
+            if game.map == "saffron" {
+                break;
+            }
+        }
+        assert_eq!((game.map.as_str(), game.position), ("saffron", out));
+        game.screen_held = false;
+    }
+    for _ in 0..600 {
+        frame(&mut app, false);
+        if app.world().resource::<Simulation>().game.dialogue.is_some() {
+            return;
+        }
+    }
+    panic!("the script of the cell outside the door never ran, waiting on {}", app.world().resource::<Field>().waiting_on());
+}
