@@ -17,7 +17,9 @@ def test_the_leaving_ship_s_smoke_and_water_are_made_with_the_zones_effects(tmp_
     zones.mkdir()
     (zones / 'a.json').write_text(json.dumps({'effects': [{'name': 'fx', 'file': 'bin/a.ptcl'}]}), encoding='utf-8')
     got = made_effects.all_effects(str(tmp_path))
-    assert got == {'fx': 'bin/a.ptcl', 'ev0440_ShipSmoke': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_ShipSmoke.ptcl',
+    # a scene effect of its own joined the list: Let's Go's walking dust (test_field_walk_dust_made.py)
+    assert got == {'fx': 'bin/a.ptcl', 'ef_chara_walk_soil_smoke': 'bin/field/effect/particle/chara_walk_soil/ef_chara_walk_soil_smoke.ptcl',
+                   'ev0440_ShipSmoke': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_ShipSmoke.ptcl',
                    'ev0440_WaterSplash': 'bin/demo/res/effect/ev0440_ship/particle/ev0440_WaterSplash.ptcl'}
 
 

@@ -1,0 +1,1 @@
+{"id": "chairs-turn-to-sitter", "areas": ["one_island_center", "four_island_lorelei_house", "resort_gorgeous_house", "seven_island_house_room1", "rocket_warehouse"], "changes": "A chair turns to whoever sits on it, so he faces as he does in FireRed.", "gains": "The warehouse's scientist sits to his desk.", "at": "2.3.1"}
