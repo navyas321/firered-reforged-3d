@@ -266,6 +266,10 @@ def emitter(name, block):
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
+    # What a part takes from the point it hangs on (the library's follow type, a reading): 0 place, turn and size; 1 nothing after
+    # its birth; 2 the place alone.
+    if block[0x753] == 2:
+        e['place_only'] = True
     if block[0x838] == 2 and not _i(block, DEALT):    # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:

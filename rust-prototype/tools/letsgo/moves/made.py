@@ -9,6 +9,7 @@ import json
 import multiprocessing
 import math
 import os
+import pathlib
 import re
 import shutil
 import time
@@ -2380,6 +2381,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                                  lambda animation: animation_of(waza, animation), lambda source, name: table_picture(waza, source, name, out_dir),
                                  lambda source, material: program_of(waza, source, material, out_dir))
         made['states'] = states_of(made['models'], manifest.get('models', {}))
+        points.turns(made['move'], {name: path.read_bytes() for name, rel in made['models'].items() if (path := pathlib.Path(out_dir, rel)).is_file()}, made['states'])
         before, told = copy.deepcopy(made['files']), with_further(manifest['particles'], further)
         lay(made['files'], infos, out_dir)
         square_ends(made['files'], out_dir)
