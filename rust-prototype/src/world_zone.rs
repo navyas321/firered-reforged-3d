@@ -1031,6 +1031,22 @@ pub fn face_under(folder: &Path, zone: &str, cell: Cell, floor: f32, most: f32) 
     }
 }
 
+/// Where an item ball's round is looked at: its middle, then eight points on it (cells, x and z from the ball's own point).
+pub const BALL_ROUND: [[f32; 2]; 9] =
+    [[0., 0.], [0.17, 0.], [-0.17, 0.], [0., 0.17], [0., -0.17], [0.12, 0.12], [-0.12, 0.12], [0.12, -0.12], [-0.12, -0.12]];
+/// The most a ball is lifted onto what lies under part of it (a box of papers on a desk).
+const BALL_LIFT: f32 = 0.3;
+
+/// The heights drawn over each point of `BALL_ROUND` about `at` (the zone file's own frame).
+pub fn round_over(_folder: &Path, _zone: &str, _at: [f32; 2]) -> Option<[Vec<f32>; 9]> {
+    None
+}
+
+/// A ball resting at height `rest` with `round` drawn about it: how far it moves aside (x, z) and the height it rests at.
+pub fn ball_rest(_round: &[Vec<f32>; 9], rest: f32) -> ([f32; 2], f32) {
+    ([0., 0.], rest)
+}
+
 /// FORM.md's `light_level` of `zones/<zone>.json`: the share of full daylight the place is drawn at.
 pub fn light_level(folder: &Path, zone: &str) -> Option<f32> {
     kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?["light_level"].as_f64().map(|level| level as f32)
@@ -1671,6 +1687,27 @@ mod tests {
         assert_eq!((at(3, 1.5), at(3, 0.25)), (Some(0.49), None), "nothing drawn there at all: the zone's own figure");
         assert_eq!(at(2, 1.5), Some(0.65), "on the table");
         assert_eq!(at(2, 0.25), None, "a walked cell takes a step, not a table");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// BUG-5e1a7c41: a ball buried in the papers on a desk (Silph Co. 4F) and one a quarter inside a locker's corner (Power Plant).
+    #[test]
+    fn a_ball_lies_on_what_is_under_part_of_it_and_moves_away_from_what_stands_in_its_round() {
+        // Maker's frame: a floor under cell (1, 0) with a locker over its east side; a desk under cell (3, 0) with a box on its west half.
+        let quad = |x0: f32, x1: f32, h: f32| [[x0, h, 0.], [x1, h, 0.], [x1, h, 1.], [x0, h, 1.]];
+        let file = |a: [[f32; 3]; 4], b: [[f32; 3]; 4]| made_glb(&std::array::from_fn(|i| if i < 4 { a[i] } else { b[i - 4] }), [0, 0], serde_json::json!({}));
+        let dir = std::env::temp_dir().join(format!("fr3d-ball-round-{}", crate::test_run_id()));
+        for sub in ["models", "pieces", "layers"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::rename(file(quad(1., 2., 0.), quad(1.6, 2., 1.25)), dir.join("models").join("plant.glb")).unwrap();
+        std::fs::rename(file(quad(3., 4., 0.65), quad(3., 3.5, 0.9)), dir.join("pieces").join("desk.glb")).unwrap();
+        std::fs::write(dir.join("models").join("plant.json"), r#"{"pieces": [{"model": "pieces/desk.glb", "at": [0, 0, 0]}]}"#).unwrap();
+        std::fs::write(dir.join("layers").join("plant.json"), r#"{"cells": {"npc:2": [1, 0]}, "shown": {"npc:8": [3.5, 0.65, 0.5]}}"#).unwrap();
+        let (aside, height) = ball_rest(&round_over(&dir, "plant", [1.5, 0.5]).expect("a ball's own cell"), 0.);
+        assert!(aside[0] < -0.1 && height == 0., "away from the locker, on the floor: {aside:?} {height}");
+        let (aside, height) = ball_rest(&round_over(&dir, "plant", [3.5, 0.5]).expect("a shown point"), 0.65);
+        assert_eq!((aside, height), ([0., 0.], 0.9), "on the box, not in it");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
