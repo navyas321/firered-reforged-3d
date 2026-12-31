@@ -1,0 +1,1 @@
+{"id": "south-wall-under-its-top", "areas": ["mt_ember_exterior"], "changes": "a wall under a ledge top takes its height from that top, not a higher one beside it", "gains": "A stray wedge of rock by a Mt. Ember doorway is gone", "at": "2.2.14"}

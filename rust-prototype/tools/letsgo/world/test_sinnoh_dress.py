@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 
+import pytest
 from PIL import Image
 
 import made_ground
@@ -628,3 +629,96 @@ def test_a_cave_s_walls_under_fire_red_s_ratio_of_its_second_floor_are_lifted(tm
         got = float(sinnoh_dress.mips.rgba(f.read())[..., 0].mean())
     assert abs(got / 130 - 0.963) < 0.05, got
     assert sinnoh_dress.lit_walls(str(tmp_path), 'room', dict(zone, tileset='none'), [], None, None) == {}
+
+
+def test_a_pale_cave_s_floor_round_its_pale_stone_is_the_darker_band_in_the_second_dress():
+    """BUG-5e1a7c22: the set laid its brown earth where FireRed draws the darker band of a pale floor (Ruby Path B4F)."""
+    zone = dict(zone='z', kind='cave', floor=['eeeee', 'eccce', 'eeeee'], floor_kinds={'e': 'pale', 'c': 'cave'})
+    material, _ = sinnoh_dress.floor_of(zone, [], None)
+    band = sinnoh_dress.shown(dict(material, ground=True), None)[0].convert('RGB')
+    pale = sinnoh_dress.made_ice.pale_picture().convert('RGB')
+    mean = lambda picture: [sum(i * n for i, n in enumerate(picture.getchannel(c).histogram())) / (picture.width * picture.height) for c in 'RGB']
+    got = [a / b for a, b in zip(mean(band), mean(pale))]
+    assert got == pytest.approx(sinnoh_dress.made_ice.BAND, abs=0.01), got
+    with pytest.raises(ValueError):      # no pale floor: the set's own floor, which this empty set has none of
+        sinnoh_dress.floor_of(dict(zone, floor=['ccccc', 'cceec', 'ccccc']), [], None)
+
+
+def lg_wall(tmp_path, name, grey):
+    """A first-dress wall row of Let's Go's own material: a glb naming one flat picture of `grey` as its CliffTex01."""
+    (tmp_path / 'pictures').mkdir(exist_ok=True)
+    (tmp_path / 'pieces').mkdir(exist_ok=True)
+    folder = tmp_path / name
+    folder.mkdir()
+    Image.new('RGBA', (8, 8), (grey, grey, grey, 255)).save(folder / 'w.png')
+    uri = sinnoh_dress.make_zone.Pictures(str(tmp_path), str(folder)).uri('w', {})
+    head = json.dumps(dict(textures=[dict(source=0, sampler=0)], samplers=[{}], images=[dict(uri='../' + uri, mimeType='image/ktx2')],
+                           materials=[dict(extras=dict(lg_world=dict(maps=[dict(slot='CliffTex01', texture=0)])))])).encode()
+    head += b' ' * (-len(head) % 4)
+    (tmp_path / 'pieces' / (name + '.glb')).write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(head)) + struct.pack('<I4s', len(head), b'JSON') + head)
+    return dict(model='pieces/%s.glb' % name, at=[0, 0, 0], turn=0, scale=[1, 1, 1], dress='wall')
+
+
+def snowed_cave(tmp_path):
+    zone = dict(zone='icefall_cave_1f', kind='cave', tileset='seafoam_islands', width=3, height=3, origin=[0, 0], cells=['###', '...', '###'],
+                floor_kinds={'c': 'cave'}, floor=['   ', 'ccc', '   '])
+    (tmp_path / 'models').mkdir()
+    (tmp_path / 'models' / 'icefall_cave_1f.json').write_text(json.dumps(dict(pieces=[lg_wall(tmp_path, 'dark', 40)])), encoding='utf-8')
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'zones' / 'icefall_cave_1f.json').write_text(json.dumps(zone), encoding='utf-8')
+    (tmp_path / 'layers' / 'icefall_cave_1f.json').write_text(json.dumps(dict(dress2=dict(set='ruin_room', grade='B'))), encoding='utf-8')
+    return zone
+
+
+def test_a_snowed_cave_s_second_dress_is_made_to_its_end_with_a_wall_in_its_first(tmp_path):
+    """BUG-5e1a7c6f: Icefall's four places stopped (KeyError: 'pictures') on their walls' light against the made ice floor."""
+    snowed_cave(tmp_path)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    said = []
+    assert sinnoh_dress.make(str(tmp_path), 'icefall_cave_1f', lambda bundle: (pieces, MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))), said.append), said
+    listed = json.loads((tmp_path / 'models' / 'icefall_cave_1f.json').read_text(encoding='utf-8'))['pieces']
+    wall, = [p for p in listed if p.get('dress') == 'wall']
+    assert wall['model'] != 'pieces/dark.glb', 'lifted against the made ice, darker than FireRed draws it'
+
+
+@pytest.mark.parametrize('zone, pieces', [
+    ('z', [('P_D_004_Floor_01_1F_02', 1)]),                  # the set's own floor picture
+    ('icefall_cave_1f', [('P_D_004_Floor_01_1F_02', 1)]),    # the made ice, over the set's
+    ('icefall_cave_1f', []),                                 # the made ice, no floor of the set at all
+    ('z', []),                                               # no floor picture: the walls stay
+])
+def test_the_walls_light_asks_no_floor_for_what_it_lacks(tmp_path, zone, pieces):
+    """BUG-5e1a7c6f: every floor floor_of() can give goes through the walls' light; a floor with no picture leaves the walls, never a stop."""
+    made = snowed_cave(tmp_path)
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'icefall_cave_1f', dict(made, zone=zone), [piece(*p) for p in pieces], MESHES.__getitem__,
+                                 lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
+    assert bool(out) == bool(pieces or zone == 'icefall_cave_1f')
+
+
+def test_a_stop_in_the_second_dress_leaves_the_place_in_its_first_whole(tmp_path, monkeypatch):
+    """BUG-5e1a7c6f: the set's floor and walls were written over the place's model before the call that stopped, its list still the first
+    dress's: the place was left half in each."""
+    snowed_cave(tmp_path)
+
+    def stop(*a):
+        raise KeyError('pictures')
+    monkeypatch.setattr(sinnoh_dress, 'lit_walls', stop)
+    (tmp_path / 'models' / 'icefall_cave_1f.glb').write_bytes(b'first')
+    with pytest.raises(KeyError):
+        sinnoh_dress.make(str(tmp_path), 'icefall_cave_1f', lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)],
+                          MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))), [].append)
+    assert (tmp_path / 'models' / 'icefall_cave_1f.glb').read_bytes() == b'first'
+
+
+def test_a_sand_floored_cave_s_second_dress_walls_are_measured_against_its_sand(tmp_path):
+    """BUG-5e1a7c6d: they were measured against the set's floor, which lies only round the sand a player sees."""
+    from test_make_zone import sand_glb
+    zone = dict(zone='tanoby_key', kind='cave', tileset='digletts_cave', floor=['sss', 'ssc'], floor_kinds={'s': 'sand', 'c': 'cave'})
+    (tmp_path / 'models').mkdir()
+    wall = sand_glb(tmp_path, 'wall', 'CliffTex01', 'cliff001', 90, 'wall')
+    sand = sand_glb(tmp_path, 'sand', 'GroundTex01', 'sand01_com', 220, sinnoh_dress.make_zone.FLOOR)
+    (tmp_path / 'models' / 'tanoby_key.json').write_text(json.dumps(dict(pieces=[wall, sand])), encoding='utf-8')
+    set_floor = lambda p: Image.new('RGBA', (8, 8), (100, 100, 100, 255))      # 90 stood at 0.9 of it: left
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'tanoby_key', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, set_floor)
+    assert list(out) == [json.dumps(wall, sort_keys=True)]

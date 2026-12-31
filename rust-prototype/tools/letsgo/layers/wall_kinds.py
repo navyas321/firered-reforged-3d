@@ -157,6 +157,20 @@ def face_rows(place, cells):
     return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's rim rock over water, looked at in FireRed's pictures: the pale top of a mass at its north edge, and its two cut corners
+RIM_PICTURES = {('primary/general', m) for m in (0x10f, 0x117, 0x11f)}
+
+
+def rim_rows(place, cells):
+    """Rows like the zone's `cells`: 'R' on a shut cell of one of FireRed's rim-rock tiles over water, else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(index):
+        tile = place['cells'][index] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+    return [''.join('R' if c == '#' and key(z * width + x) in RIM_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 def skied(place, zone):
     """`zone` with each shut cell FireRed draws as open sky outside it (' ' in its cells and walls): no floor and nothing standing there, so no
     mass of rock is raised where the place stands in the sky (open_sky.py)."""
@@ -266,6 +280,18 @@ def snow_lumps(place, cells, found):
     width = len(cells[0])
     return [[x, z] for x, z, wide, _ in found
             if wide == 1 and any((t, place['cells'][z * width + x] & METATILE) in SNOW_LUMPS for t in place.get('tilesets') or ())]
+
+
+# The tiles of the Seafoam set FireRed draws white on a shut cell: seven tenths of each, or a lump of snow on white (BUG-5e1a7c4b)
+SNOW_WHITE = {0x289, 0x291, 0x2C8, 0x2C9, 0x2CA, 0x2CF, 0x2D7, 0x2DF, 0x30B, 0x355, 0x356}
+
+
+def snow_white(place, cells):
+    """[[x, z]] of the shut cells FireRed draws white (SNOW_WHITE): snow covers them, the wall's foot included."""
+    if 'secondary/seafoam_islands' not in (place.get('tilesets') or ()):
+        return []
+    width = len(cells[0])
+    return [[x, z] for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and place['cells'][z * width + x] & METATILE in SNOW_WHITE]
 
 
 # Navel Rock's slate (BUG-5e1a7c4c): its tiles FireRed paints with palette 12 and none of the white rock's palette 8, and 0x338, the

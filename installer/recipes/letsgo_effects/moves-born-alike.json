@@ -1,0 +1,7 @@
+{
+  "id": "moves-born-alike",
+  "areas": "all",
+  "changes": "Rows of one particle set that share their chance numbers are born at the same places",
+  "gains": "The stars and sparks of moves like Psybeam and Tail Whip stand once, not doubled beside themselves",
+  "at": "2.3.1"
+}

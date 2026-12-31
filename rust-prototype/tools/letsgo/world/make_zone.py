@@ -2829,7 +2829,7 @@ STAIR_DEEP, STAIR_PROUD, STAIR_HIGH = 1.0753, 0.035, 0.5      # cells the donor'
 def cliff_cuts(romfs, world, work, asked):
     """(dress['stairs'], files) cut from Let's Go's own stair as dress.json `cliffs` names it."""
     want = asked.get('stair')
-    from_ = want and edge_source(romfs, world, work, {'from': want['from']})
+    from_ = want and edge_source(romfs, world, work, {k: want[k] for k in ('from', 'skin') if k in want})
     stairs, files = {}, set()
 
     def kept(found):
@@ -4184,6 +4184,11 @@ def mounds(zone, kind, pieces, log):
         out.append(dict(model=uri, at=[x + wide / 2, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *used}
         taken |= {(x + i, z) for i in range(wide)}
+    for x, z in zone.get('worn_patches', ()):      # FireRed's worn earth on the sand: the middle of its three by two cells (BUG-5e1a7c34)
+        uri, used, _, _ = pieces.by_rule('worn_patch')
+        floor = zone['heights'][z + 1][x + 1] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + 1.5, floor, z + 1.25], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     for x, z in zone.get('wall_pools', ()):      # Ruby Path's half-round pools, their straight side on the wall north of them (BUG-5e1a7c34)
         uri, used, _, _ = pieces.by_rule('wall_pool')
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
@@ -4279,6 +4284,7 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
     edge = made_ground.summit_edge(zone)
     slate = {tuple(c) for c in zone.get('slate', ())}
     out, files = [], set()
+    snowy = zone.get('zone', '').startswith(made_ice.SNOWED)
     taken = set(taken) | {(x, z) for x, z, _ in marks}
     taken |= {tuple(c) for c in zone.get('fall_shut', ())}      # a fall's shut cells are water: a rock hung in it (BUG-5e1a7be2)
     for z, row in enumerate(cells):
@@ -4287,6 +4293,10 @@ def top_rocks(zone, kind, pieces, tops, taken, marks=()):
                 continue
             steps = min((abs(x - a) + abs(z - b) for a, b in walked), default=0)
             if steps < 3 or (x + z) % 2 or (steps > 3 and x % 2):
+                continue
+            own = half[2 * x, 2 * z][0]
+            # in the snow a lump stands on a whole top: the slope to lower ground beside takes half the cell, and the lump hung in the air
+            if snowy and any(half.get((2 * a, 2 * b), (own,))[0] < own for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                 continue
             made = pieces.boulder(lone['from'], len(out), *rock_skin(lone, (x, z) in slate)) if lone.get('boulder') else pieces.part(lone['from'], lone['parts'][len(out) % len(lone['parts'])])
             if not made:
@@ -5557,6 +5567,13 @@ def ground_wear(romfs, world, work, entry, table):
             ground[0]['textures'], ground[0]['materials'] = textures, materials      # in place: the roles above keep this donor
             ground = ground[0], told, ground[2]
             roles['apart_pale'] = number, made_land.apart_rows(said), repeat
+            # where the pale stone is the floor (made_ground.pale_floor) its band fades into FireRed's darker band: that one as its first ground
+            made_ice.saved(dict(band_ground=made_ice.pale_picture(made_ice.BAND)), texdir)
+            textures, materials, told, number = made_gates.repictured(ground[0]['textures'], ground[0]['materials'], ground[1], number, 'band_ground',
+                                                                      '_band', ('GrassTex01', 'GrassTex02'))
+            ground[0]['textures'], ground[0]['materials'] = textures, materials
+            ground = ground[0], told, ground[2]
+            roles['apart_pale_floor'] = number, made_land.apart_rows(said), repeat
         if roles:
             out.append((ground, roles))
         let_go(source)
@@ -5892,6 +5909,119 @@ def snowed(world, zone, chosen):
 APART_ANY_SHARE = ('pale',)
 
 
+LIGHT = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
+
+
+def sand_floored(zone):
+    """Whether the floor a player sees in a cave is mostly its sand (Tanoby Key: 38 of 52 walked cells), Let's Go's own sand piece, not the
+    dress's floor, which lies only round it."""
+    if zone.get('kind') != 'cave' or not zone.get('floor'):
+        return False
+    kinds = [zone.get('floor_kinds', {}).get(c) for row in zone['floor'] for c in row if c != ' ']
+    return 2 * kinds.count('sand') > len(kinds)
+
+
+def want_over_sand(zone):
+    """FireRed's own wall over its sand floor of the zone's tileset (dress.json `wall_over_sand`), where its floor is sand; else None."""
+    if not sand_floored(zone):
+        return None
+    with open(DRESS, encoding='utf-8') as f:
+        return json.load(f).get('wall_over_sand', {}).get(zone.get('tileset'))
+
+
+def sand_light(world, rows):
+    """The light of the sand picture (GroundTex01 named sand*) of the floor rows among `rows`, or None where none wears sand."""
+    for row in rows:
+        if row.get('dress') != FLOOR:
+            continue
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        j = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+        for m in j.get('materials', []):
+            for w in m.get('extras', {}).get('lg_world', {}).get('maps', ()):
+                if w['slot'] == 'GroundTex01' and w.get('texture', -1) >= 0:
+                    texture = j['textures'][w['texture']]
+                    image = j['images'][texture.get('source', next(iter(texture.get('extensions', {}).values()), {}).get('source'))]
+                    if image.get('name', '').startswith('sand'):
+                        with open(os.path.normpath(os.path.join(world, 'pieces', image['uri'])), 'rb') as f:
+                            return LIGHT(mips.rgba(f.read()).astype(float))
+    return None
+
+
+def lifted_walls(world, rows, floor, want):
+    """{a wall row, as written: the row with its wall picture (CliffTex01) lifted} for the rows whose picture stands over a tenth under `want`
+    of the floor's light `floor`. No pixel goes past 255."""
+    light = LIGHT
+    out = {}
+    for row in rows:
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        j, rest = json.loads(data[20:20 + length]), data[20 + length:]
+        slots = [w for m in j.get('materials', []) for w in m.get('extras', {}).get('lg_world', {}).get('maps', ())
+                 if w['slot'] == 'CliffTex01' and w.get('texture', -1) >= 0]
+        changed = {}      # texture -> the lifted picture's image
+        for w in slots:
+            texture = j['textures'][w['texture']]
+            if w['texture'] in changed:
+                continue
+            source = texture.get('source', next(iter(texture.get('extensions', {}).values()), {}).get('source'))
+            with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][source]['uri'])), 'rb') as f:
+                pixels = mips.rgba(f.read()).astype(float)
+            now = light(pixels) / floor
+            if now >= want - 0.1:
+                continue
+            gain = min(want * floor / light(pixels), 255 / pixels[..., :3].max())
+            pixels[..., :3] *= gain
+            folder = tempfile.mkdtemp()
+            try:
+                Image.fromarray(np.round(pixels).clip(0, 255).astype(np.uint8), 'RGBA').save(os.path.join(folder, 'lit_wall.png'))
+                uri = Pictures(world, folder).uri('lit_wall', j['samplers'][texture['sampler']])
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            changed[w['texture']] = len(j['images'])
+            j['images'].append(dict(uri='../' + uri, mimeType=j['images'][source]['mimeType'], name='lit_wall'))
+        if not changed:
+            continue
+        for number, image in changed.items():
+            texture = j['textures'][number]
+            if 'source' in texture:
+                texture['source'] = image
+            for extension in texture.get('extensions', {}).values():
+                extension['source'] = image
+        head = json.dumps(j, separators=(',', ':')).encode()
+        head += b' ' * (-len(head) % 4)
+        data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+        model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, model), data)
+        out[json.dumps(row, sort_keys=True)] = dict(row, model=model)
+    return out
+
+
+def sand_lit(world, zone, rows):
+    """`rows` with the walls of a sand-floored cave lifted to FireRed's own ratio over that sand (BUG-5e1a7c6d: Tanoby Key's first dress)."""
+    want, floor = want_over_sand(zone), None
+    if want:
+        floor = sand_light(world, rows)
+    if not floor:
+        return rows
+    changed = lifted_walls(world, [r for r in rows if r.get('dress') == 'wall' and 'shown_when' not in r], floor, want)
+    return [changed.get(json.dumps(r, sort_keys=True), r) for r in rows]
+
+
+def banded(world, zone, chosen):
+    """(`chosen`, the folder of the made picture or None). FireRed's pale cave (made_ground.pale_floor): the rest of its floor wears the made
+    pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
+    if not made_ground.pale_floor(zone):
+        return chosen, None
+    model, settings, pictures = made_ice.pale_material(made_ice.BAND)
+    folder = made_ice.saved(pictures)
+    out = dict(chosen, cave=((model, settings, Pictures(world, folder)), (0, None, made_ice.REPEAT)))
+    if 'apart_pale_floor' in out:
+        out['apart_pale'] = out['apart_pale_floor']
+    return out, folder
+
+
 def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     """(the pieces of an added place's made ground, their files); ([], set()) where its kind has none. `cut`: the cells (x0, x1, z0, z1) it is
     cut to; `beyond_`: boxes of cells it keeps nothing over."""
@@ -5901,6 +6031,7 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
     for donor, wear in dress.get('ground') or ():
         chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
     chosen, pictured_in = snowed(world, zone, chosen)
+    chosen, banded_in = banded(world, zone, chosen)
     half = made_ground.surface(zone, tops) if shapes else {}
     apart = set()
     if zone.get('kind') == 'cave':      # a kind of floor laid apart: fewer half cells than the plain floor (G1)
@@ -5954,8 +6085,9 @@ def ground_of_place(world, zone, dress, under=(), cut=None, beyond_=()):
             piece['dress'] = mark
             placed_.append(piece)
             files |= theirs
-    if pictured_in:
-        shutil.rmtree(pictured_in, ignore_errors=True)
+    for folder in (pictured_in, banded_in):
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     return placed_, files
 
 
@@ -6113,12 +6245,17 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
 
 def skinned(romfs, world, work, texdir, name):
     """Lays dress.json `skins[name]` over a donor's decoded pictures: each picture of `over` becomes another zone's `picture`, its tones times
-    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing."""
+    `gain` (one figure, or one a colour); a row with `new` writes it under that name. The donor's shapes and their places on the picture stay. A row whose zone or picture the world lacks changes nothing.
+    A row with `grey` [darkest, lightest] has no other picture: each picture of `over` keeps its own lines, its tones grey between the two."""
     if not name:
         return
     with open(DRESS, encoding='utf-8') as f:
         rows = json.load(f)['skins'][name]
     for row in rows:
+        if 'grey' in row:
+            for over in row['over']:
+                greyed(os.path.join(texdir, over + '.png'), *row['grey'])
+            continue
         path = os.path.join(world, 'zones', row['from'] + '.json')
         if not os.path.isfile(path):
             continue
@@ -6138,6 +6275,18 @@ def skinned(romfs, world, work, texdir, name):
             target = os.path.join(texdir, over + '.png')
             if os.path.isfile(target):
                 picture.save(target)
+
+
+def greyed(path, darkest, lightest):
+    """The picture at `path`, where one is, in grey: its darkest tone at `darkest`, its lightest at `lightest`, its alpha kept."""
+    if not os.path.isfile(path):
+        return
+    with Image.open(path) as picture:
+        picture = picture.convert('RGBA')
+    tone = picture.convert('L')
+    low, high = tone.getextrema()
+    tone = tone.point([round(darkest + (min(max(v, low), high) - low) * (lightest - darkest) / max(high - low, 1)) for v in range(256)])
+    Image.merge('RGBA', (tone, tone, tone, picture.getchannel('A'))).save(path)
 
 
 def edge_source(romfs, world, work, asked):
@@ -7884,7 +8033,8 @@ class Maker:
                                                              {tuple(a['cell']) for what, a in asked[name] if what == 'act' and a['behavior'] == COUNTER_BEHAVIOUR} | here['counters'],
                                                              here['posts'], stairwells(zone))
                         lamps, their_lamps = tower_lamps(world, zone, tiles)
-                        return base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed), theirs | their_walls | their_lamps
+                        stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled, busy, ground=not base, under=housed)
+                        return sand_lit(world, laid, stood), theirs | their_walls | their_lamps
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form, theirs = whole(other['cells'], tiles_of_form.get(form, ()))
                         of_form = [r for r in of_form if 'shown_when' not in r]      # (the open state's pieces are in the place's `shown`)

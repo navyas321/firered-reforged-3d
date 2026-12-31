@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 UNITS = 100.0
 BONE = dict(name='gate', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=(0, 0, 0))
-OWN = {'niche_back': (6, 5, 8, 255), 'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'pool': (74, 116, 172, 255), 'pool_light': (104, 150, 200, 255), 'blot_face': (164, 172, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_rim': (123, 180, 230, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255), 'way_light': (236, 222, 170, 255), 'speck': (222, 218, 196, 255), 'pebble': (208, 232, 240, 255)}
+OWN = {'worn': (150, 106, 68, 255), 'niche_back': (6, 5, 8, 255), 'face_blue': (64, 124, 172, 255), 'face_band': (48, 100, 150, 255), 'face_trim': (232, 240, 248, 255), 'face_shade': (136, 160, 176, 255), 'face_frame': (32, 68, 120, 255), 'face_pane': (96, 164, 232, 255), 'face_sky': (192, 224, 248, 255), 'face_glass': (112, 170, 248, 255), 'face_green': (188, 230, 168, 255), 'braille_dot': (255, 230, 65, 255), 'socket_side': (112, 108, 120, 255), 'socket_frame': (72, 66, 80, 255), 'socket_stone': (168, 174, 176, 255), 'socket_light': (236, 236, 218, 255), 'socket_hole': (62, 62, 60, 255), 'bm_combg_made': (0, 0, 0, 255), 'wall_cap': (238, 238, 232, 255), 'wall_counter': (222, 232, 244, 255), 'ice': (168, 214, 240, 255), 'dress_floor': (150, 168, 132, 255), 'dress_wall': (196, 180, 156, 255), 'gate_post': (90, 94, 110, 255), 'gate_beam': (110, 235, 255, 255), 'gate_barrier': (232, 116, 60, 255), 'gate_counter': (222, 232, 244, 255), 'flap_face': (180, 180, 164, 255), 'flap_lip': (238, 238, 232, 255), 'flap_line': (205, 82, 65, 255), 'phone_body': (214, 196, 140, 255), 'phone_hand': (60, 62, 74, 255), 'screen_rim': (44, 48, 60, 255), 'switch_rim': (112, 104, 92, 255), 'switch_plate': (204, 168, 72, 255), 'stall_pole': (156, 116, 150, 255), 'awning_cloth': (240, 228, 72, 255), 'awning_edge': (224, 156, 0, 255), 'arrow_paint': (248, 208, 48, 255), 'ruby_stone': (216, 40, 72, 255), 'sapphire_stone': (40, 96, 216, 255), 'screen_light': (150, 232, 240, 255), 'rail_paint': (64, 140, 96, 255), 'metal': (168, 176, 188, 255), 'drape': (168, 44, 60, 255), 'plush': (232, 150, 160, 255), 'stone': (178, 180, 176, 255), 'rug_edge': (132, 48, 48, 255), 'rug_cloth': (186, 84, 72, 255), 'stud_ring': (78, 66, 104, 255), 'post_stone': (188, 200, 214, 255), 'post_band': (112, 116, 136, 255), 'post_cap': (234, 240, 248, 255), 'post_ring': (84, 84, 96, 255), 'post_foot': (196, 198, 204, 255), 'stud_blue': (80, 130, 184, 255), 'lamp_orange': (248, 112, 40, 255), 'temple_brick': (214, 194, 98, 255), 'temple_lattice': (72, 74, 100, 255), 'temple_ledge': (232, 222, 164, 255), 'temple_shaft': (226, 208, 122, 255), 'temple_foot': (124, 120, 132, 255), 'temple_step': (236, 228, 176, 255), 'pool': (74, 116, 172, 255), 'pool_light': (104, 150, 200, 255), 'blot_face': (164, 172, 170, 255), 'gilt_head': (228, 204, 56, 255), 'gilt_side': (232, 204, 72, 255), 'gilt_frame': (204, 164, 48, 255), 'gilt_pale': (246, 232, 152, 255), 'box_grey': (140, 140, 156, 255), 'box_light': (192, 200, 224, 255), 'box_dark': (58, 58, 107, 255), 'box_slot': (99, 99, 123, 255), 'cage_orange': (232, 160, 72, 255), 'cage_bar': (112, 112, 140, 255), 'braille_plate': (205, 205, 180, 255), 'braille_lip': (230, 230, 205, 255), 'braille_shade': (164, 164, 148, 255), 'braille_edge': (123, 123, 106, 255), 'braille_side': (74, 65, 74, 255), 'snow': (240, 246, 252, 255), 'snow_rim': (123, 180, 230, 255), 'snow_shade': (168, 196, 232, 255), 'dimple': (226, 212, 180, 255), 'crack': (70, 40, 40, 255), 'gravel': (150, 146, 146, 255), 'carpet_edge': (232, 224, 160, 255), 'carpet_cloth': (96, 128, 184, 255), 'way_light': (236, 222, 170, 255), 'speck': (222, 218, 196, 255), 'pebble': (208, 232, 240, 255)}
 WORN = {'gym_barrier': 'pole', 'barrier': 'pole', 'counter': 'counter', 'floor_switch': 'switch'}      # a word in the zone's own material's name
 KINDS = ('electric_beam', 'gym_barrier', 'barrier', 'counter', 'flap')
 LONG = ('rail', 'handrail', 'counter')      # the furnishing kinds made as long as their cells
@@ -176,15 +176,17 @@ def parts(kind, length):
         return [('mark_face', (-0.49, 0.49, 0.0, 0.01, -0.49, 0.49))]
     if kind == 'floor_blot':      # NavelRock's round grey blotches (BUG-5e1a7c4c): one flat face over its two by two cells, cut by its own alpha
         return [('blot_face', (-0.5, 0.5, 0.008, 0.008, -0.5, 0.5))]
-    if kind == 'snow_lumps':      # FireRed's two lumps of snow, told by an outline: each body in a low collar of its blue (BUG-5e1a7c4b)
+    if kind == 'snow_lumps':      # FireRed's three lumps of snow leaning together (tiles 0x2CF, 0x2D7), each body in a low collar of its blue
         return [(name, Heap(x - r * wide, x + r * wide, -0.02, -0.02 + (top + 0.02) * high, z - r * wide, z + r * wide))
-                for x, z, r, top in ((-0.125, 0.05, 0.16, 0.13), (0.165, -0.09, 0.13, 0.1))
+                for x, z, r, top in ((0.002, -0.1565, 0.22, 0.18), (-0.128, 0.1435, 0.23, 0.19), (0.232, 0.1635, 0.15, 0.12))
                 for name, wide, high in (('snow', 1.0, 1.0), ('snow_rim', 1.3, 0.45))]
     if kind == 'pebble_heap':      # FireRed's small ice pebbles (BUG-5e1a7c34): five round heaps over its two by two cells, each on its shade
         return [part for x, z, r in ((-0.13, -0.19, 0.09), (0.24, -0.27, 0.1), (-0.03, 0.01, 0.1), (-0.34, 0.29, 0.07), (-0.04, 0.24, 0.08))
                 for part in (('snow_shade', (x - r + 0.015, x + r + 0.015, 0.004, 0.004, z - r + 0.015, z + r + 0.015)), ('pebble', Heap(x - r, x + r, -0.02, r * 0.9, z - r, z + r)))]
     if kind == 'sand_dimples':      # FireRed's speckled patch of pale sand
         return [('dimple', (-0.45, 0.45, 0.008, 0.008, -0.45, 0.45))]
+    if kind == 'worn_patch':      # FireRed's ragged patch of brown earth on the sand, two cells wide from half of its north row to the way out
+        return [('worn', (-1.1, 1.1, 0.012, 0.012, -0.8, 0.8))]
     if kind == 'pale_specks':      # FireRed's patch of pale specks on a floor
         return [('speck', (-0.42, 0.42, 0.008, 0.008, -0.42, 0.42))]
     if kind == 'floor_crack':      # FireRed's crack: a dark zigzag
@@ -515,8 +517,28 @@ def disc_picture(name='snow_shade', size=128):
     return out
 
 
+def worn_picture(width=176, high=128, seed=11):
+    """FireRed's patch of worn earth: OWN['worn'] in a ragged outline with a soft edge, whole inside, a few pale grains on it."""
+    rng = random.Random(seed)
+    edge = width / 22      # the outline's inset from the picture's sides, so that the soft edge is not cut
+    corners = [(edge * 2, edge), (width / 2, edge * 1.4), (width - edge * 2, edge), (width - edge, high / 2), (width - edge * 2.2, high - edge),
+               (width / 2, high - edge * 0.8), (edge * 2.2, high - edge), (edge, high / 2)]
+    rough = []
+    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
+        rough += [(ax + (bx - ax) * t / 6 + rng.uniform(-3, 3), ay + (by - ay) * t / 6 + rng.uniform(-3, 3)) for t in range(6)]
+    alpha = Image.new('L', (width, high), 0)
+    ImageDraw.Draw(alpha).polygon(rough, fill=255)
+    out = Image.new('RGBA', (width, high), OWN['worn'][:3] + (0,))
+    draw = ImageDraw.Draw(out)
+    for _ in range(26):
+        x, y = rng.uniform(edge * 3, width - edge * 3), rng.uniform(edge * 2.5, high - edge * 2.5)
+        draw.rectangle((x, y, x + 3, y + 3), fill=(176, 152, 104, 0))
+    out.putalpha(alpha.filter(ImageFilter.GaussianBlur(3)))
+    return out
+
+
 # a material whose face is cut to a made picture (clear round its shape): {name: the picture's maker}
-SOFT = {'hole_soft': lambda: hole_picture(), 'mark_face': lambda: ball_picture(), 'snow_shade': lambda: disc_picture(),
+SOFT = {'worn': lambda: worn_picture(), 'hole_soft': lambda: hole_picture(), 'mark_face': lambda: ball_picture(), 'snow_shade': lambda: disc_picture(),
         'dimple': lambda: speck_picture('dimple'), 'speck': lambda: speck_picture('speck', dots=120, seed=13),
         'gravel': lambda: speck_picture('gravel', dots=240, radius=(0.028, 0.055), seed=9)}
 

@@ -26,7 +26,7 @@ A reader passes over keys and kinds it does not know.
 
 - `who`: 0 the user, 1 its target; other numbers as the game has them.
 - `ease`: the game's own number of how a change runs from `at` to `to` (0 at once or even; which curve the others are is not known).
-- `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 the mouth, 3 the waist, 4
+- `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 its shoot locator, never the mouth (the second locator while the move asks the user's second special clip), 3 the waist, 4
   the head (Let's Go: the point over the head, `EffOverHead01`, where the model names one), 5 its front, 7 the eyes, 8 the mouth, 9 to 14 horn, tail, hands and feet, 15 its middle: Brilliant Diamond's `SEQ_DEF_NODE`
   names, each where the model holds that bone; 2 is its SHOOT, 6 its FACE, the head's middle). `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
@@ -212,6 +212,7 @@ not give, or the reader does not know in that game, is left out.
 | `slide_chance` | Let's Go: a mesh's pictures' chance, `[[across, down], [across, down]]` in the exported picture's measure: each particle takes its own place that much either way; else absent |
 | `erode_points` | Let's Go: `true` where the wearing program multiplies the picture by the point's alpha before it takes the wear off; else absent |
 | `slide_at` | Let's Go: a mesh whose program lays a picture about its middle: where each of the two pictures of `slide` starts to be read, `[[across, down], [across, down]]` in the exported picture's measure (a sheet's: in one cell's); else absent (from the corner) |
+| `shares` | Let's Go: the place in this file of the first emitter of its set that holds 1 at block byte 0x757; this one draws its chance numbers as that one does, so their particles are born alike. A reading (the kind `born_alike`) |
 | `turns_with` | Let's Go: the place in this file of the emitter whose turns by chance this one's particles take too: mesh parts born alike. The grouping is ours (the kind `born_together`) |
 | `turn3` | A mesh: the start turn about its own axes (Brilliant Diamond; Let's Go with its emitter's own turn about x and y) `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |

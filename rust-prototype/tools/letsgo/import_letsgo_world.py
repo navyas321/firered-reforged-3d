@@ -176,6 +176,7 @@ def added(world, data, say):
             zone['rubble'] = wall_kinds.rubble(maps[name], zone['cells'], zone['boulders'])
             zone['slate'] = wall_kinds.slate(maps[name], zone['cells'])
             zone['snow_lumps_on_floor'] = wall_kinds.snow_lumps(maps[name], zone['cells'], zone['boulders'])
+            zone['snow_white'] = wall_kinds.snow_white(maps[name], zone['cells'])
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
             zone['walls'], zone['boulders'] = wall_kinds.bouldered(maps[name], zone['cells'], zone['walls'])
@@ -183,6 +184,9 @@ def added(world, data, say):
             faces = wall_kinds.face_rows(maps[name], zone['cells'])
             if any('U' in row for row in faces):      # a south wall is told by its tile
                 zone['south_faces'] = faces
+            rim = wall_kinds.rim_rows(maps[name], zone['cells'])
+            if any('R' in row for row in rim):      # FireRed's rim rock over water wears rock (made_ground.rock_field)
+                zone['rim_rock'] = rim
             rows = wall_kinds.south_rows(maps[name], zone['cells'], southed)
             if any('S' in row for row in rows):      # where the tiles split: the tops stand in their order (made_ground.tiered)
                 zone['south_walls'] = rows

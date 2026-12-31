@@ -1150,15 +1150,90 @@ def test_a_cave_s_band_wears_its_row_s_material():
             heights.setdefault(poly['material'], set()).add(round(struct.unpack_from('<12f', mesh['data'], at * 52)[9], 2))
     assert heights == {0: {0.0, 0.37}, 1: {0.37, 0.9, 1.0}}
 
-def test_no_made_rock_stands_higher_than_the_camera_s_line_to_somebody_north_of_it():
-    """Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock."""
-    zone = dict(kind='cave', cells=['#####', '##.##', '#####', '#####'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 4)
-    plain = made_ground.surface(zone, {'r': 1.0})
-    seen = made_ground.surface(dict(zone, stood=[(2, 1)], pitch=46), {'r': 1.0})
-    assert plain[4, 4][0] > 0.51 and seen[4, 4][0] == seen[5, 5][0] == 0.51, (plain[4, 4], seen[4, 4])      # half a cell of the line's rise from his feet: a ball is seen whole
-    assert seen[4, 6][0] == min(plain[4, 6][0], 1.55) and seen[0, 4] == plain[0, 4], 'a row further the line stands higher, and beside him nothing changes'
-    assert made_ground.surface(dict(zone, stood=[(4, 2)], pitch=46), {'r': 1.0})[8, 4][0] == 0.0, 'one who stands in rock has none on him'
+def _cave_rows():
+    return [dict(up=u, back=u * 0.5, up_value=u, fringe=None, colour=(255, 255, 255, 255)) for u in (0.0, 1.0)]
 
+
+def _to_its_end(zone, row=lambda role: 'cave'):
+    """faces() and then model_of() over every role they lay (R3)."""
+    faces = made_ground.faces(zone, TOPS, row)
+    whole = dict(high=1.0, rows=_cave_rows(), material=0, rate=0.5, donor='d')
+    wear = {r: ((None, {'whole': whole}, 1.0) if r.startswith(made_ground.COURSED) else (0, None, 0.25)) for r in faces}
+    made_ground.model_of(faces, wear, dict(textures=[], materials=[{}]))
+    return faces
+
+
+def _rock_points(faces):
+    return [p for r, v in faces.items() if r == 'lid' or r.startswith(made_ground.COURSED) for it in v for p in (it if r == 'lid' else it[0] + it[1])]
+
+
+def _over_the_line(zone, faces):
+    """The points of made rock in a stood one's column that stand over the line from his cell's middle at his floor."""
+    tan = math.tan(math.radians(zone['pitch']))
+    heights = zone.get('heights') or [[0] * len(r) for r in zone['cells']]
+    rock = {r: v for r, v in faces.items() if r == 'lid' or r.startswith(made_ground.COURSED)}
+    out = []
+    for x, z in zone['stood']:
+        floor = heights[z][x] / 100
+        for t in triangles(rock):
+            for p in list(t) + [tuple((t[a][k] + t[b][k]) / 2 for k in range(3)) for a, b in ((0, 1), (1, 2), (2, 0))]:
+                if x + 0.02 < p[0] < x + 0.98 and p[2] > z + 1 - 1e-6 and p[1] > floor + (p[2] - z - 0.5) * tan + 0.011:
+                    out.append(p)
+    return out
+
+
+def test_no_made_rock_stands_higher_than_the_camera_s_line_to_somebody_north_of_it():
+    """Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock. The line is read where a cave's rock
+    stands (its crest on its cell's middle line), and the rock comes down by whole courses (BUG-5e1a7c44, rule W)."""
+    zone = dict(kind='cave', cells=['#####', '##.##', '#####', '#####'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 4)
+    plain = made_ground.surface(zone, TOPS)
+    seen = made_ground.surface(dict(zone, stood=[(2, 1)], pitch=46), TOPS)
+    assert seen == plain and plain[4, 4][0] == 1.0 and plain[4, 6][0] == 2.0, 'a course a cell, leaning half a cell a course, lies under 46 degrees'
+    up = dict(zone, heights=[[0] * 5, [0] * 5, [100] * 5, [100] * 5], stood=[(2, 1)], pitch=46)
+    seen = made_ground.surface(up, TOPS)
+    plain_up = made_ground.surface({k: v for k, v in up.items() if k not in ('stood', 'pitch')}, TOPS)
+    assert plain_up[4, 4][0] == 2.0 and seen[4, 4][0] == seen[5, 5][0] == 1.0 and seen[0, 4] == plain_up[0, 4], (seen[4, 4], seen[0, 4])
+    assert not _over_the_line(up, _to_its_end(up))
+    thin = dict(kind='cave', cells=['#####', '##.##', '#####', '.....'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 3 + ['     '], stood=[(2, 1)], pitch=46)
+    assert made_ground.surface(thin, TOPS)[4, 4][0] == 0.51, 'a wall one cell thick keeps the line at its north edge (Icefall B1F (21,8))'
+    assert not _over_the_line(thin, _to_its_end(thin))
+    assert made_ground.surface(dict(zone, stood=[(4, 2)], pitch=46), TOPS)[8, 4][0] == 0.0, 'one who stands in rock has none on him'
+
+
+STAIR = ['..........', '##........', '###.......', '####......', '#####.....', '######....', '######....', '##########']
+
+
+def test_the_camera_s_step_leaves_a_cave_s_stepped_wall_on_whole_courses():
+    """BUG-5e1a7c44 (Ruby Path 1F (21,14), B3F (14,13)): a mass whose edge steps one cell across, one down, somebody stood at two steps."""
+    zone = _cave(*STAIR, stood=[(2, 1), (4, 3)], pitch=46)
+    half = made_ground.surface(zone, TOPS)
+    parts = sorted({h for h, r in half.values() if r == 'lid' and abs(h - round(h)) > 1e-6})
+    assert not parts, ('rock at a part of a course', parts)
+    assert half == made_ground.surface(_cave(*STAIR), TOPS), 'the wall behind him is the wall beside him'
+    faces = _to_its_end(zone)
+    assert all(abs(p[1] - round(p[1])) < 1e-6 for p in _rock_points(faces))
+    assert all(max(p[1] for p in q) - min(p[1] for p in q) < 1e-6 for q in faces['lid']), 'a top that leans'
+    assert not unshared(triangles(faces), (0.26, 0.26, 9.74, 7.74))
+    assert not _over_the_line(zone, faces)
+
+
+def test_a_cave_wall_stepping_one_cell_across_and_one_down_has_one_level_top_and_faces_that_join():
+    """The checker's field: a wall one cell wide stepping one cell across, one down, four times (a guard: the stepping was never wrong)."""
+    faces = _to_its_end(_cave('..........', '.##.......', '..##......', '...##.....', '....##....', '.....##...', '..........', '..........'))
+    assert {round(p[1], 4) for q in faces['lid'] for p in q} == {1.0}, 'one level top'
+    assert {round(p[1], 4) for left, right in faces['course_cave'] for p in (left[0], right[0])} == {0.0}
+    assert {round(p[1], 4) for left, right in faces['course_cave'] for p in (left[-1], right[-1])} == {1.0}
+    assert not unshared(triangles(faces), (0.26, 0.26, 9.74, 7.74)), 'faces that join'
+    tops = triangles({'lid': faces['lid']})
+
+    def covers(x, z):
+        for tri in tops:
+            turns = [(tri[(n + 1) % 3][0] - tri[n][0]) * (z - tri[n][2]) - (tri[(n + 1) % 3][2] - tri[n][2]) * (x - tri[n][0]) for n in range(3)]
+            if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
+                return True
+        return False
+    cells = ((1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (4.5, 3.5), (4.5, 4.5), (5.5, 4.5), (5.5, 5.5), (6.5, 5.5))
+    assert not [c for c in cells if not covers(*c)]
 
 def test_three_heights_meeting_at_a_corner_leave_no_hole_in_the_low_rock(monkeypatch):
     """Sevault Canyon (7,57), Ruin Valley (21,14) (BUG-5e1a7b33): a step in a rock mass beside walked ground; the low flat's corner was drawn
@@ -2958,7 +3033,8 @@ def test_a_one_cell_cave_wall_s_top_runs_level_to_the_rock_it_joins(cells, more,
 _LADDER = dict(floor=['ccccc', 'cclcc', 'ccccc'], floor_kinds={'c': 'cave', 'l': 'ladder'})
 
 
-@pytest.mark.parametrize('cells, more', [(['.....'] * 3, _LADDER), (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46))])
+@pytest.mark.parametrize('cells, more', [(['.....'] * 3, _LADDER), (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46)),
+    (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46, heights=[[0] * 5] * 2 + [[100] * 5] * 3 + [[0] * 5]))])
 def test_the_top_step_lays_nothing_where_no_ridge_parts_a_cell_s_halves(cells, more):
     """BUG-5e1a7c44: a ladder pit's wall and rock lowered for somebody stood got an upright face in the top's picture, over the side's own."""
     faces, _ = _made(_cave(*cells, **more))
@@ -2972,6 +3048,7 @@ def test_the_top_step_lays_nothing_where_no_ridge_parts_a_cell_s_halves(cells, m
     (['....'] * 4, dict(heights=[[50] * 4] * 2 + [[0] * 4] * 2), 0.5),
     (['....'] * 4, dict(heights=[[4] * 4] * 2 + [[0] * 4] * 2), 0.04),
     (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46), None),
+    (['.....', '.....', '#####', '#####', '#####', '.....'], dict(stood=[(2, 1)], pitch=46, heights=[[0] * 5] * 2 + [[100] * 5] * 3 + [[0] * 5]), None),
 ])
 def test_every_upright_side_of_a_coursed_cave_is_a_side_of_its_course(cells, more, high):
     """BUG-5e1a7c44: FireRed's ledge on Ruby Path was a band of broad smeared stripes: a cave's upright faces never reached its course."""
@@ -3076,3 +3153,124 @@ def test_a_ladder_s_cell_takes_the_ground_apart_round_it():
     assert {down[i, 2][1] for i in (2, 3)} == {'pit'} and {down[i, 3][1] for i in (2, 3)} == {'pale'}
     tie = made_ground.surface(dict(pit, floor=['ccc', 'eLc', 'c c']), {'r': 1.0})      # one pale, one plain: as today
     assert {tie[i, 3][1] for i in (2, 3)} == {'cave'}
+
+
+def _mt_ember_ridges(**more):
+    """Mt. Ember (14..19,24..29) made small: ridge A (tops (2,1), (2,2), (4,0), (4,1)) with its south wall on (2,3), (3,2), (4,2); ridge B
+    (top (3,3..5)) a course and a half higher, south and east of it; the walk west."""
+    cells = ['.#####', '.#####', '.#####', '.#####', '..####', '..####']
+    return dict(zone='z', kind='route', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells],
+                tops=['    T ', '  T T ', '  T   ', '   T  ', '   T  ', '   T  '], south_faces=['      ', '      ', '   UU ', ' UU   ', '      ', '      '],
+                heights=[[0] * 6] * 3 + [[0, 0, 0, 150, 150, 150]] * 3, floor=[''.join('s' if c == '.' else ' ' for c in r) for r in cells], floor_kinds={'s': 'sand'}, **more)
+
+
+def test_a_south_wall_under_a_top_takes_nothing_from_a_higher_top_beside_it():
+    """BUG-5e1a7c69, Mt. Ember (16,27), rule U2: a lone wedge where the south wall's end took the higher top east of it."""
+    zone = made_ground.laid(_mt_ember_ridges())
+    tops, faced = made_ground.rock_field(zone)
+    assert tops[2, 2] == 1.0 and tops[3, 3] == 2.5, (tops[2, 2], tops[3, 3])
+    assert faced[2, 3][0] == 1.0, ('the south wall of the ridge north of it', faced[2, 3])
+    half = made_ground.surface(zone, TOPS)
+    sides = made_ground.sides(zone, TOPS, half)
+    assert not [s for s in sides if s['rock'] and s['turn'] in (90, 270) and abs(s['line'] - 2.0) < 1e-6 and abs(s['high'] - 2.5) < 1e-6 and s['low_role'] == 'rock'], 'no flank of the higher ridge on the lower top'
+    cut = made_ground.round_corners(zone, half, sides)
+    assert cut.get((6, 6), ('',))[0] == 'hip' and cut.get((6, 8), ('',))[0] == 'valley', {v: k[0] for v, k in cut.items()}
+    faces = _to_its_end(zone, lambda role: 'bare' if role == 'rock' else 'sand' if role == 'sand' else 'grass')
+    assert not unshared(triangles(faces), (0.26, 0.26, 5.74, 5.74))
+    bare = made_ground.surface(made_ground.laid({k: v for k, v in _mt_ember_ridges().items() if k != 'south_faces'}), TOPS)
+    assert all(half[q] == bare[q] for q in half if half[q][1] not in ('rock', 'lid')), 'no walked half cell differs'
+
+
+_BARE_ROWS = lambda role: 'bare' if role == 'rock' else 'sand' if role == 'sand' else 'grass'
+_SOIL, _ROCK = 1 - made_land.MASK_SOIL, 1 - made_land.MASK_GRASS
+
+
+def _sea_zone(cells, high=81, floor=None, **more):
+    heights = [[0 if c == '~' else 81 if c != '#' else high for c in r] for r in cells]
+    return dict(kind='route', cells=cells, heights=heights, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells],
+                floor=floor or [''.join('p' if c == '.' else ' ' for c in r) for r in cells], floor_kinds={'p': 'path', 'g': 'grass', 's': 'sand'}, **more)
+
+
+def _rim_points(zone):
+    """[(x, z, the blend row)] of the rim's own pieces, its outline and the way's cells: faces(), way_rim(), model_of() to its end."""
+    zone = made_ground.laid(made_water.under_rocks(zone))
+    shapes, half, way = made_ground.faces(zone, TOPS, _BARE_ROWS), made_ground.surface(zone, TOPS), {}
+    made_ground.rock_field(zone, way)
+    shapes, own = made_ground.way_rim(shapes, half, {c: 'rim_beach' if g == 'sand' else 'rim_way' for c, g in way.items()})
+    rows = {3: [(0.5, 0.0, 0.0), (0.0, 0.5, 0.0)], 5: [(0.0, 0.0, 0.5), (0.0, 0.0, _SOIL)], 7: ()}      # the way's own rows: its soil whole
+    out, line = [], set()
+    for role, (points, _) in own.items():
+        line |= points
+        mesh = made_ground.model_of({role: shapes[role]}, {role: (0, rows, 0.5)}, dict(textures=[], materials=[]), own=own)['meshes'][0]
+        out += [(round(p[0] / 100, 4), round(p[2] / 100, 4), round(p[9], 4)) for p in struct.iter_unpack('<10f4B', mesh['data'])]
+    return out, line, way
+
+
+def test_the_rim_wears_its_rock_whole_from_its_band_to_its_crest():
+    """BUG-5e1a7c25 (rule E): the outer half of every rim cell lay in the way's own soil: a tan strip between the pale rim and the edge."""
+    sand = dict(kind='route', cells=['.....', '...#.', '...#.', '...#.', '.....'], heights=[[31] * 5] + [[181, 181, 181, 181, 31]] * 3 + [[31] * 5],
+                walls=['     ', '   r ', '   r ', '   r ', '     '], floor=['ggggg', 'sss g', 'sss g', 'sss g', 'ggggg'], floor_kinds={'g': 'grass', 's': 'sand'})
+    water = _sea_zone(['~~~~~', '~#...', '~#...', '~###.', '~~~#.', '~~~#.'])
+    for name, zone in (('a path over water', water), ('a sand way over a lawn', sand)):
+        points, line, way = _rim_points(zone)
+        assert points and line and way, name
+        away = lambda x, z: min(math.hypot(x - a, z - b) for a, b in line)
+        soil = sorted({(x, z) for x, z, row in points if away(x, z) > 0.5 - 1e-6 and abs(row - _ROCK) > 1e-4})
+        assert not soil, (name, 'the rim past its band wears', sorted({row for x, z, row in points if (x, z) in soil}), 'at', soil[:6])
+        assert any(abs(row - _SOIL) < 1e-4 for _, _, row in points), (name, "the way's soil stands on the outline")
+
+
+def test_a_path_s_own_faces_keep_the_way_s_rows():
+    """Guard (rule E): a role with no outline of its own keeps its plain rows past its leaf band."""
+    q = [(0.0, 0.81, 0.0), (0.0, 0.81, 1.0), (1.0, 0.81, 1.0), (1.0, 0.81, 0.0)]
+    rows = {3: [(0.5, 0.0, 0.0), (0.0, 0.5, 0.0)], 5: [(0.0, 0.0, 0.5), (0.0, 0.0, _SOIL)], 7: ()}
+    mesh = made_ground.model_of({'path': [q]}, {'path': (0, rows, 0.5)}, dict(textures=[], materials=[]), rim={(5.0, 5.0)})['meshes'][0]
+    assert {round(p[9], 4) for p in struct.iter_unpack('<10f4B', mesh['data'])} == {round(_SOIL, 4)}
+
+
+_LAWN_RIM = ['~~~~~~~~', '~######~', '~......~', '~......~', '~~~~~~~~']
+
+
+def _lawn_rim(marked=True):
+    lawn = [''.join('g' if c == '.' else ' ' for c in r) for r in _LAWN_RIM]
+    more = dict(rim_rock=['        ', ' RRRRRR ', '        ', '        ', '        ']) if marked else {}
+    return made_ground.laid(made_water.under_rocks(_sea_zone(_LAWN_RIM, floor=lawn, slants=[[1, 1, 1], [6, 1, -1]], **more)))
+
+
+def test_fire_red_s_rim_rock_between_lawn_and_sea_wears_rock():
+    """BUG-5e1a7c25, Memorial Pillar (6,38), rule R: FireRed's 0x10F between the lawn and the sea lay as lawn: no rim at all."""
+    zone = _lawn_rim()
+    _, faced = made_ground.rock_field(zone)
+    assert [faced[c] for c in ((2, 1), (3, 1), (4, 1), (5, 1))] == [(0.81, 'rock')] * 4, [faced[c] for c in ((2, 1), (3, 1), (4, 1), (5, 1))]
+    half, plain = made_ground.surface(zone, TOPS), made_ground.surface(_lawn_rim(False), TOPS)
+    assert half[3, 3][1] == half[12, 3][1] == 'rock', ('the cut corners\' land quarters wear', half[3, 3], half[12, 3])
+    assert all(half[q] == plain[q] for q in half if _LAWN_RIM[q[1] // 2][q[0] // 2] == '.'), 'no walked half cell changes'
+    assert not unshared(triangles(_to_its_end(zone, _BARE_ROWS)), (0.3, 0.3, 7.7, 4.7)), 'every edge shared, the roles laid to their end (R3)'
+
+
+def test_a_rim_s_cut_corner_beside_a_walked_lawn_wears_rock_and_a_slanting_coast_s_keeps_its_lawn():
+    """0x117 between lawn and sea (rule R); a slanting coast's cell (no mark) keeps the lawn behind it: Birth Island (15,6), seen right."""
+    cells = ['~~~~', '~#..', '~...']
+    lawn = [''.join('g' if c == '.' else ' ' for c in r) for r in cells]
+    cut = made_ground.surface(made_ground.laid(made_water.under_rocks(_sea_zone(cells, floor=lawn, slants=[[1, 1, 1]], rim_rock=['    ', ' R  ', '    ']))), TOPS)
+    assert cut[3, 3] == (0.81, 'rock'), cut[3, 3]
+    coast = made_ground.surface(made_ground.laid(made_water.under_rocks(_sea_zone(cells, floor=lawn, slants=[[1, 1, 1]]))), TOPS)
+    assert coast[3, 3] == (0.81, 'grass'), coast[3, 3]
+    assert all(cut[q] == coast[q] for q in cut if q != (3, 3))
+
+
+def test_what_was_seen_right_stands_as_it_is():
+    """Guards: (a) (29,48)'s form, a south wall's end with no top north of it; (b) Safari Zone East: out of doors the camera's step keeps
+    the line at the cell's north edge; (c) Icefall B1F (21,8): a cave wall one cell thick keeps that line too."""
+    cells = ['....', '.###', '.###', '.###']
+    stair = dict(zone='z', kind='route', cells=cells, walls=[''.join('r' if c == '#' else ' ' for c in r) for r in cells], tops=['    ', '   T', '   T', '   T'],
+                 south_faces=['    ', ' U  ', '    ', '    '], heights=[[0] * 4 for _ in cells], floor=[''.join('s' if c == '.' else ' ' for c in r) for r in cells], floor_kinds={'s': 'sand'})
+    assert made_ground.rock_field(made_ground.laid(stair)) == made_ground.rock_field(made_ground.laid(dict(stair, south_faces=None)))
+    cells = ['.....', '.....', '#####', '#####']
+    way = dict(zone='z', kind='route', cells=cells, walls=['     ', '     ', 'rrrrr', 'rrrrr'], heights=[[0] * 5 for _ in cells], floor=['ppppp', 'ppppp', '     ', '     '], floor_kinds={'p': 'path'})
+    plain = made_ground.surface(made_ground.laid(way), TOPS)
+    seen = made_ground.surface(dict(made_ground.laid(way), stood=[(2, 1)], pitch=32), TOPS)
+    cap = math.floor(0.5 * math.tan(math.radians(32)) * 100) / 100
+    assert plain[4, 4][0] > cap and {seen[i, 4][0] for i in range(10)} == {cap}, (plain[4, 4], sorted({seen[i, 4][0] for i in range(10)}), cap)
+    thin = dict(kind='cave', cells=['#####', '##.##', '#####', '.....'], heights=[[0] * 5 for _ in range(4)], walls=['rrrrr'] * 3 + ['     '], stood=[(2, 1)], pitch=46)
+    assert made_ground.surface(thin, TOPS)[4, 4][0] == 0.51

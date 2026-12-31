@@ -335,6 +335,18 @@ def no_spine(far):
     return {(x, z): 1 if n >= 2 and not block(x, z) else n for (x, z), n in far.items()}
 
 
+def under_the_snow(zone, past, far):
+    """`far` (steps()) of a place FireRed draws icy: a shut cell it draws white (`snow_white`) stands two courses at most, and past the edge
+    the mass stands no course over its edge cell. A third course in open snow stood as flat teal plates of bare wall where FireRed draws
+    none (BUG-5e1a7c4b)."""
+    white = {tuple(c) for c in zone.get('snow_white', ())}
+    out = {c: min(n, 2) if c in white else n for c, n in far.items()}
+    for c, edge in past.items():
+        if c in out and edge in out:
+            out[c] = min(out[c], out[edge])
+    return out
+
+
 def components(cells):
     """The patches of `cells` joined side by side, each a set."""
     left, out = set(cells), []
@@ -509,7 +521,9 @@ def rock_field(zone, way=None):
     rock = rocks(zone)
     if not rock:
         return {}, {}
-    cells = zone['cells']
+    stones = {(x + i, z + k) for x, z, wide, deep in zone.get('boulders', ()) for i in range(wide) for k in range(deep)}
+    # the maker hands a boulder's cell as floor, for the boulder to stand on: no walk, the rock beside takes nothing from it (BUG-5e1a7bc1)
+    cells = [''.join('#' if c == '.' and (x, z) in stones else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     marked = zone.get('tops') or [' ' * len(row) for row in cells]
     floor, kinds = zone.get('floor'), zone.get('floor_kinds', {})
@@ -567,6 +581,8 @@ def rock_field(zone, way=None):
                     south = [n for n, _ in found if n in tops and n[1] > z]
                     if south and any(n in tops and n[1] <= z for n, _ in found):
                         found = [(n, f) for n, f in found if n not in south]
+                    if (x, z - 1) in tops:      # the wall of the top north of it: nothing from a top beside it or by a corner (rule U2)
+                        found = [(n, f) for n, f in found if n not in tops or n == (x, z - 1)]
                 found = [f for _, f in found]
                 if found:
                     ring[x, z] = max(found, key=lambda f: (f[0], f[1] == 'rock', f[1]))
@@ -598,6 +614,10 @@ def rock_field(zone, way=None):
             if way is not None:      # `way`: {cell: the way's ground it lay in}, for the rim's own dress (rule B2)
                 way[cell] = out[cell][1]
             out[cell] = (out[cell][0], 'rock')
+    marked = zone.get('rim_rock')      # FireRed's rim rock over water: the mass's pale top, never the walked ground beside it (rule R)
+    for (x, z), (high, ground) in list(out.items()) if marked else ():
+        if marked[z][x] == 'R' and ground not in ('rock', 'lid'):
+            out[x, z] = (high, 'rock')
     rim = {c for c in lips(cells, heights, out) if out[c][1] == 'rock'}      # the band runs on through its corner cells (rule B1)
     for (x, z), (high, ground) in list(out.items()):
         if ground in ('path', 'sand') and (x, z) not in rim and any(n in rim and abs(out[n][0] - high) < EDGE for n in near(x, z)):
@@ -863,6 +883,15 @@ def flight_end(zone, stairs, x, z, step, plain):
     return kind if kind in BARE + ('path', 'plank') else plain
 
 
+def pale_floor(zone):
+    """Whether a cave's walked floor is mostly FireRed's pale ground: what is left of its plain floor is the darker band FireRed draws across
+    it, not the dress's own floor (BUG-5e1a7c22: Ruby Path B4F's band was brown earth). Both dresses (make_zone, sinnoh_dress.floor_of)."""
+    if zone.get('kind') != 'cave' or not zone.get('floor'):
+        return False
+    kinds = [zone.get('floor_kinds', {}).get(c) for row in zone['floor'] for c in row if c != ' ']
+    return 0 < kinds.count('cave') < kinds.count('pale')
+
+
 def surface(zone, tops):
     """{(i, j) of a half cell: (height in cells, role)}. A role is a kind of ground, 'lid' (the top of a mass: a shut cell whose letter has a
     height in `tops` {letter: cells}; in a cave a shut cell of no letter is rock too) or 'bed'."""
@@ -885,7 +914,7 @@ def surface(zone, tops):
     past = carried(zone)
     far = steps(zone, past) if cave else {}
     if zone.get('zone', '').startswith(made_ice.SNOWED):
-        far = no_spine(far)
+        far = under_the_snow(zone, past, no_spine(far))
     course = lambda cell: COURSES[min(far.get(cell, len(COURSES)), len(COURSES)) - 1]
     edge = summit_edge(zone)
     fall = lambda cell: -1 if edge is not None and cell[1] > edge else 1
@@ -953,7 +982,7 @@ def surface(zone, tops):
             for half, (high, role) in enumerate(here):
                 for i in (2 * x, 2 * x + 1):
                     out[i, 2 * z + half] = round(high, 4), role
-    out = sea_past(zone, slanted(zone, walk_seen(zone, seen_over(zone, out))))
+    out = sea_past(zone, slanted(zone, walk_seen(zone, seen_over(zone, out, wrote, up))))
     return one_level(out, wrote, up) if cave and up else out
 
 
@@ -1006,7 +1035,8 @@ def slanted(zone, half):
         sea = next((half[q] for q in ((2 * x - 1 if east else 2 * x + 2, 2 * z + 1), (2 * x + east, 2 * z - 1)) if q in half and half[q][1] == 'bed'), None)
         if land and sea and land[1] != 'bed':
             half.update({(i, j): sea for i in (2 * x, 2 * x + 1) for j in (2 * z, 2 * z + 1)})
-            half[2 * x + east, 2 * z + 1] = (land[0], 'rock') if land[1] in ('path', 'sand') else land      # the rim's band by a way (rule B1)
+            rim_cut = zone.get('rim_rock') and zone['rim_rock'][z][x] == 'R' and land[1] not in ('rock', 'lid')      # the rim's own cut corner (rule R)
+            half[2 * x + east, 2 * z + 1] = (land[0], 'rock') if land[1] in ('path', 'sand') or rim_cut else land      # the rim's band by a way (rule B1)
     marked = {(x, z): side for x, z, side in zone.get('cuts', ())}
     for (x, z), ground in laid_cuts(zone, half).items():      # a slanting inland wall: all but the quarter against the rock is the ground behind
         inner = 2 * x + (marked[x, z] > 0), 2 * z + 1
@@ -1314,11 +1344,15 @@ def walk_seen(zone, half):
     return half
 
 
-def seen_over(zone, half):
+def seen_over(zone, half, wrote=None, up=0):
     """surface()'s half cells with no shut one higher than the camera's line to somebody or a ball standing north of it in its column (`stood`:
     their cells; `pitch`: the camera's, in degrees): Two Island's ball, a man in Dunsparce Tunnel and Navel Rock's HO-OH lay behind made rock.
     Out of doors the whole level stretch of walk he stands on is seen over, so the edge runs straight: the ball's column alone was a slot two
-    cells deep in Two Island's cliff, a saw's edge of leaning sides (BUG-5e1a7bc1)."""
+    cells deep in Two Island's cliff, a saw's edge of leaning sides (BUG-5e1a7bc1).
+    A cave's rock on whole courses (`wrote`, a course `up` high) comes up from its north line to its level over its north half cell
+    (corner()): there the line is read at the cell's middle, where its crest stands, and the rock comes down by whole courses, never to
+    his own floor's level. A wall one cell thick has its level top CAP short of its middle (cap_point) and keeps the line at its north
+    edge, as his own cell and all other rock do (BUG-5e1a7c44)."""
     cells = zone['cells']
     heights = zone.get('heights') or [[0] * len(row) for row in cells]
     for x, z in zone.get('stood', ()):
@@ -1338,8 +1372,17 @@ def seen_over(zone, half):
                     continue
                 cap = floor if south == z else floor + SHOWN_LINE + (south - z - 0.5) * math.tan(math.radians(zone['pitch']))
                 cap = math.floor(cap * 100) / 100
-                for q in ((i, j) for i in (2 * column, 2 * column + 1) for j in (2 * south, 2 * south + 1)):
-                    if q in half and half[q][0] > cap:
+                crest = floor + SHOWN_LINE + (south - z) * math.tan(math.radians(zone['pitch']))
+                course = math.floor(crest / up + EDGE) * up if up else cap
+                quarters = [(i, j) for i in (2 * column, 2 * column + 1) for j in (2 * south, 2 * south + 1)]
+                behind = [(i, 2 * south + 2) for i in (2 * column, 2 * column + 1)]      # the rock south of it, as surface() laid it
+                level = min((min(half[q][0], course) for q in quarters if q in half), default=course)
+                thick = all(q in half and half[q][1] == 'lid' and half[q][0] > level - EDGE for q in behind)
+                for q in quarters:
+                    if wrote and q in wrote and south != z and thick and course > floor + EDGE:
+                        if q in half and half[q][0] > course + EDGE:
+                            half[q] = round(course, 4), half[q][1]
+                    elif q in half and half[q][0] > cap:
                         half[q] = cap, half[q][1]
     return half
 
@@ -2348,9 +2391,10 @@ def model_of(shapes, wear, donor, rim=(), band=made_land.PATH_BAND, own=None):
         data, polys = buffers.setdefault(soiled, (bytearray(), {}))
         faced = []      # (a face's corners, the blend picture's row at each where it has the leaf band)
         line, wide = (own or {}).get(role, (rim, band))
+        past = [1.0 - wide[1]] * 4 if soiled and role in (own or {}) else None      # past its own outline's band: the band's inside row, whole (rule E)
         for q in quads:
             edged = [soiled and max(p[1] for p in q) - min(p[1] for p in q) < EDGE and (p[0], p[2]) in line for p in q]
-            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, line))], wide) if any(edged) else [(q, None)]
+            faced += rim_pieces(q, edged, [soiled and edged[n] and edged[(n + 1) % 4] and on for n, on in enumerate(rim_sides(q, line))], wide) if any(edged) else [(q, past if max(p[1] for p in q) - min(p[1] for p in q) < EDGE else None)]
         for q, rows_at in faced:
             u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
             normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]

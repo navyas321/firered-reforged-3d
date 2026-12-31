@@ -365,6 +365,10 @@ impl Catalog {
     pub(super) fn stride(&self, key: &str) -> [f32; 3] {
         self.entry(key).map_or([0.; 3], |m| m.stride)
     }
+    /// `second_special` for the kind's own row.
+    pub(super) fn asks_second_special(&self, key: &str, number: Option<u32>) -> bool {
+        self.entry(key).is_some_and(|m| second_special(number, &m.motions))
+    }
     /// Drawn height in metres (1 when unknown).
     pub(super) fn height(&self, key: &str) -> f32 {
         self.entry(key).map_or(1., |m| m.height)
@@ -2593,6 +2597,8 @@ fn mood_step(asked: &[&str], named: &[(String, AnimationNodeIndex)], riding: Opt
         _ => Mood::Over,
     }
 }
+/// How far RED leans into what he pushes (radians, about his feet).
+const PUSH_LEAN: f32 = 0.2;
 const MOTIONS: [&str; 17] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit", "Float", "Land"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
@@ -3733,8 +3739,12 @@ pub(super) fn update(
                 transform.translation = s.displayed + Vec3::Y * (0.025 + lift.0 + field.warp_rise());
                 // Turn towards the heading over a few frames instead of snapping.
                 let goal = Quat::from_rotation_y(yaw);
-                transform.rotation = if root.previous.is_none() { goal }
-                    else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                // He leans into a push; last frame's lean is taken off before the turn is blended, so it does not pile up.
+                let upright = transform.rotation * Quat::from_rotation_x(-root.sway);
+                let turned = if root.previous.is_none() { goal } else { upright.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                let into = if firered_native_prototype::strength::push_pace(&s.game).is_some() { PUSH_LEAN } else { 0. };
+                root.sway = if root.previous.is_none() { into } else { root.sway + (into - root.sway) * (1. - (-12. * time.delta_secs()).exp()) };
+                transform.rotation = turned * Quat::from_rotation_x(root.sway);
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
                 p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(away && battle_stage::world_battle())
             }
@@ -4215,7 +4225,11 @@ pub(super) fn update(
             Role::Player => {
                 let grid = s.game.motion.as_ref().filter(|m| m.from != m.to).map(|m| firered_native_prototype::gait::step_pace(
                     ((m.to.0 - m.from.0) as f32).hypot((m.to.1 - m.from.1) as f32), u16::from(m.duration)));
-                if s.free_active && !s.game.script_locked {
+                // Pushing (STRENGTH): he walks in place for as long as the thing walks, as FireRed has him (BUG-5e1a7c71).
+                let push = firered_native_prototype::strength::push_pace(&s.game);
+                if push.is_some() {
+                    (true, push)
+                } else if s.free_active && !s.game.script_locked {
                     (s.free.moving, grid.or(Some(s.free.pace)))
                 } else if grid.is_some() {
                     (true, grid)
@@ -5057,6 +5071,11 @@ fn asked_motion(number: u32, row: &[String]) -> (usize, Option<&str>) {
         Some(name) => (if name.starts_with("ba20") { 3 } else { 6 }, Some(name)),
         None => (made_move::attack_split(number), None),
     }
+}
+/// Whether the attack motion number a move's step asks of a Pokemon with this `row` is its second special clip (the one its second
+/// shoot locator goes with, BUG-5e1a7bb2). No step (Brilliant Diamond's files have none) or no row: not.
+pub(super) fn second_special(number: Option<u32>, row: &[String]) -> bool {
+    number.is_some_and(|n| asked_motion(n, row).1 == Some("ba21_tokusyu02"))
 }
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
