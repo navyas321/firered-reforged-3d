@@ -848,3 +848,14 @@ def test_rapid_spin_s_pictures_run(tmp_path):
     assert max(alpha(0.0, uv, own) for uv, own in points) == 0
     assert max(alpha(0.69, uv, own) for uv, own in points) > 250
     assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6
+
+
+def test_a_bursts_interval_keeps_its_fraction():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): 0.05 s is 1.5 frames; said as 2, a quarter of FLAME WHEEL's clumps were
+    never born, and nine streams of 0.3 were one burst."""
+    from test_move_particles import constant, system
+
+    def every(seconds, cycles=0):
+        burst = {'time': 0.0, 'countCurve': constant(3.0), 'repeatInterval': seconds, 'cycleCount': cycles}
+        return bd_particles.emitter('made', dict(system(), EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'm_Bursts': [burst]}))['every']
+    assert [every(0.05), every(0.01), every(0.1), every(0.05, cycles=1)] == [1.5, 0.3, 3, 0]
