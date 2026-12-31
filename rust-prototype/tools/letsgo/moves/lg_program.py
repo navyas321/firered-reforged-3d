@@ -47,6 +47,23 @@ def cuts(fragment):
     return bool(CUT.search(fragment))
 
 
+# The second colour added by the rim: the rim raised to a power, times a strength, times colour 1, on the body's colour.
+RIM_POWER = re.compile(r'POW\.F32 (R\d)\.x, \1\.x, fragment\.attrib\[4\]\.y;\s*MUL\.F32 (R\d)\.x, \1, fragment\.attrib\[5\]\.y;\s*'
+                       r'MAD\.F32 result_color0\.xyz, fragment\.attrib\[1\], \2\.x, R\d;')
+# The body's colour as the first colour mixed with itself: whatever the pictures' colour, it is the first colour.
+SELF_MIX = re.compile(r'MAD\.F32 (R\d)\.xyz, fragment\.attrib\[0\], -(R\d), fragment\.attrib\[0\];\s*MAD\.F32 R\d\.xyz, fragment\.attrib\[0\], \2, \1;')
+
+
+def adds_rim(fragment):
+    """Whether an emitter's fragment program adds its second colour by the rim."""
+    return bool(fragment and RIM_POWER.search(fragment.replace('\r', '')))
+
+
+def mixes_itself(fragment):
+    """Whether an emitter's fragment program mixes its first colour with itself: its pictures give alpha alone."""
+    return bool(fragment and SELF_MIX.search(fragment.replace('\r', '')))
+
+
 def reads_third(vertex, fragment):
     return THIRD in vertex + fragment
 
