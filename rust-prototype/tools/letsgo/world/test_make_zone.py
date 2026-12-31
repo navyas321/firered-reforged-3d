@@ -7014,6 +7014,24 @@ def test_one_fir_stands_on_a_block_and_none_where_four_meet():
         assert (2.0, 2.0) not in at and len(at) == 4, at
 
 
+def test_a_cover_s_window_is_read_in_the_cells_of_its_zone_wherever_the_zone_lies(tmp_path, monkeypatch):
+    """BUG-5e1a7c00: Route 1 lies at [10, -40] in its model, so a window read in the model's own numbers held no clump and no wood wore its feet."""
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(origin=[10, -40], source={'pack': 'a'})), encoding='utf-8')
+    clump = [(None, None, None, [(10.2, 0.0, -39.8), (10.8, 0.5, -39.2), (10.8, 0.0, -39.8)])]
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: (dict(materials=[dict(name='grass')], groups=[]), {}, str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'runs_of', lambda *a: (clump, [{0}]))
+    monkeypatch.setattr(make_zone, 'alone', lambda model, faces, run: ({}, (10.5, -39.5), 0.0))
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda *a: (b'piece', []))
+    monkeypatch.setattr(make_zone, 'shapeless', lambda data: False)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'let_go', lambda source: None)
+    made, files = make_zone.forest_cover(None, str(tmp_path), None, dict({'from': 'road001'}, materials=['grass'], window=[0, 0, 1], low=1.0))
+    assert made and list(made['cells']) == [(0, 0)] and files
+    assert made['cells'][0, 0][0][2:4] == (0.5, 0.5)
+
+
 def test_the_rim_of_a_wood_wears_the_ledge_s_clumps_and_no_walked_cell_does():
     cover = dict(period=1, cells={(0, 0): [('clump', 0.0, 0.5, 0.5, 0.3)]})
     dress = dict(floor={'ground': 'g'}, wall='w', wall_scale=0.75, cover=cover)
