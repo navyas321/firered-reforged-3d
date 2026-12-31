@@ -5505,7 +5505,7 @@ def rim_wear(out):
     """[(donor, {'rim_way' | 'rim_beach': (material, rows, repeat)})] for ground_wear()'s rows `out` (BUG-5e1a7c25, rule B2): the way's own
     material once more, its lawn pictures the rock top's ground pictures. None where the way is not a soil opened over a lawn layer."""
     worn = {role: (donor, row) for donor, wear in out for role, row in wear.items()}
-    if 'rock' not in worn:
+    if 'rock' not in worn or not {'path', 'beach'} & set(worn):
         return []
     (_, said, stone), (number, _, _) = worn['rock']
     ground = {m['slot']: m.get('picture') for m in said[number].get('maps', ())}

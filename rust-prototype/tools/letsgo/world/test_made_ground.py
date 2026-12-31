@@ -3008,3 +3008,59 @@ def test_a_pit_s_and_a_pool_s_sides_wear_the_walls_stone_at_the_walls_measure(ro
         for p, c in zip(side, corners[4 * k:4 * k + 4]):
             along = p[0] if len({q[2] for q in side}) == 1 else p[2]
             assert (round(c[6], 4), round(c[7], 4)) == (round(along * 0.5, 4), round(1.0 - (high - p[1]), 4)), (p, c[6], c[7])
+
+
+# BUG-5e1a7c69 (rule H, design/raised-ground-rim-corner-design-1231.md): between two rock tops a flank one cell long is no face of its own
+JOG = ['.......', '.......', '...###.', '..####.', '..####.', '..####.', '.......']
+
+
+def two_tops(monkeypatch, rows, high=2.5, low=1.0, lawn=False):
+    """A field of rock tops, `high` where `rows` has '#' and `low` elsewhere (a lawn at `low` with `lawn`); its surface patched."""
+    half = {}
+    for z, row in enumerate(rows):
+        for x, c in enumerate(row):
+            h, role = (high, 'rock') if c == '#' else (low, 'grass' if lawn else 'rock')
+            for i in (2 * x, 2 * x + 1):
+                half[i, 2 * z] = half[i, 2 * z + 1] = (h, role)
+    up = lambda c: c == '#' or not lawn
+    zone = dict(kind='route', cells=[''.join('#' if up(c) else '.' for c in r) for r in rows], walls=[''.join('r' if up(c) else ' ' for c in r) for r in rows],
+                floor=[''.join(' ' if up(c) else 'g' for c in r) for r in rows], floor_kinds={'g': 'grass'},
+                heights=[[round(100 * (high if c == '#' else low)) for c in r] for r in rows])
+    monkeypatch.setattr(made_ground, 'surface', lambda z, t: dict(half))
+    return zone
+
+
+def line_points(zone, end):
+    faces = made_ground.faces(zone, TOPS, lambda role: 'grass')
+    return {(round(line[end][0], 3), round(line[end][2], 3)) for role, ss in faces.items() if role.startswith('course_') for s in ss for line in s}
+
+
+def test_a_rock_flank_one_cell_long_is_one_slanting_face_with_its_two_corners(monkeypatch):
+    zone = two_tops(monkeypatch, JOG)
+    feet, crests = line_points(zone, 0), line_points(zone, -1)
+    assert (3.0, 3.0) not in feet, 'the flank one cell long still stands in its inner corner'
+    between = lambda points: sorted(c for c in points if 2.5 <= c[0] <= 3.5 and 2.5 <= c[1] <= 3.5)
+    for points, on in ((crests, 6.0), (feet, 5.5)):
+        got = between(points)
+        assert len(got) == 3 and all(abs(c[0] + c[1] - on) < 1e-3 for c in got), ('the face does not run straight from flank to flank', on, got)
+
+
+def test_a_slanting_shoulder_shares_every_edge_and_a_square_mass_keeps_its_corners(monkeypatch):
+    for rows in (JOG, ['.......', '.......', '.###...', '.####..', '.####..', '.......'],
+                 ['.......', '.#####.', '.#####.', '.##.##.', '.......'], ['.......', '..####.', '..####.', '..####.', '.......']):
+        for high, low in ((2.5, 1.0), (2.0, 1.0), (1.5, 1.0), (4.0, 1.0)):
+            zone = two_tops(monkeypatch, rows, high, low)
+            for row in (None, lambda role: 'grass'):
+                left = holes(zone, (0.3, 0.3, len(rows[0]) - 0.3, len(rows) - 0.3), row)
+                assert not left, (rows, high, left[:3])
+            assert not tall_on_one_foot(zone), (rows, high)
+    square = two_tops(monkeypatch, ['.......', '..####.', '..####.', '..####.', '.......'])
+    half = made_ground.surface(square, TOPS)
+    assert not made_ground.round_corners(square, half, made_ground.sides(square, TOPS, half))
+
+
+def test_a_one_cell_flank_on_a_lawn_keeps_its_corners(monkeypatch):
+    zone = two_tops(monkeypatch, JOG, lawn=True)
+    half = made_ground.surface(zone, TOPS)
+    assert not made_ground.round_corners(zone, half, made_ground.sides(zone, TOPS, half))
+

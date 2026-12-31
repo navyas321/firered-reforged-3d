@@ -1021,10 +1021,12 @@ def slant_points(zone, half):
     return out
 
 
-def round_corners(zone, half):
+def round_corners(zone, half, sides_):
     """{lattice point: (kind, the odd half cell there, the lattice point beside it on each of its two lines, (a, b))}: the corners faces() cuts
     across. 'wet' (rule K2, design/raised-ground-rim-corner-design-1231.md): the outer corner of a shut raised ground standing a cliff in water
-    on both its lines, inside the zone (the sea past the rim keeps the rim's own corner). The sides keep their lean."""
+    on both its lines, inside the zone (the sea past the rim keeps the rim's own corner). 'hip' and 'valley' (rule H, BUG-5e1a7c69): the
+    plain corners, outer and inner, at the ends of a leaning flank one cell long between two rock tops (`sides_`: sides()'s). The sides
+    keep their lean."""
     out = {}
     if zone.get('kind') not in ('town', 'route'):
         return out
@@ -1041,6 +1043,44 @@ def round_corners(zone, half):
             if len({w[0] for w in low}) == 1 and all(w[1] == 'bed' for w in low) and all(d[1] != 'bed' and d[0] == high for d in dry) and cliff_in_water(high, low[0][0]):
                 v = i + (a > 0), j + (b > 0)
                 out[v] = ('wet', (i, j), (v[0] - a, v[1]), (v[0], v[1] - b), (a, b))
+    slopes = {**flights(zone), **flights(zone, 'waterfall')}
+    lines = {}
+    for s in sides_:
+        if s['rock'] and s['lean'] > 0 and s['low_role'] not in ('bed', 'out', 'pit', 'waterfall'):
+            lines.setdefault((s['turn'], s['line'], s['high']), []).append(s)
+
+    def plain(v, high):      # a corner of two heights, all four rock tops, the higher `high`: (kind, the odd half cell, (a, b)), else None
+        four = [(v[0] - 1 + di, v[1] - 1 + dj) for di in (0, 1) for dj in (0, 1)]
+        if any(g not in half or not inside(g) or half[g][1] != 'rock' or (g[0] // 2, g[1] // 2) in slopes for g in four):
+            return None
+        up = [g for g in four if abs(half[g][0] - high) < EDGE]
+        down = [g for g in four if g not in up]
+        if len(up) not in (1, 3) or len({half[g][0] for g in down}) != 1 or half[down[0]][0] > high:
+            return None
+        odd = up[0] if len(up) == 1 else down[0]
+        return 'hip' if len(up) == 1 else 'valley', odd, (1 if odd[0] < v[0] else -1, 1 if odd[1] < v[1] else -1)
+    found = {}
+    for (turn, line, high), members in lines.items():
+        members.sort(key=lambda s: s['start'])
+        run = [members[0]]
+        for s in members[1:] + [None]:
+            if s is not None and abs(s['start'] - run[-1]['start'] - 0.5) < EDGE:
+                run.append(s)
+                continue
+            if len(run) == 2:      # one cell long, from an outer corner to an inner one
+                across, start = round(2 * line), round(2 * run[0]['start'])
+                ends = [(start, across), (start + 2, across)] if turn in (0, 180) else [(across, start), (across, start + 2)]
+                ups = [sum(half.get((v[0] - 1 + di, v[1] - 1 + dj), (-math.inf, ''))[0] > high - EDGE for di in (0, 1) for dj in (0, 1)) for v in ends]
+                if sorted(ups) == [1, 3]:
+                    for v in ends:
+                        if corner := plain(v, high):
+                            kind, odd, (a, b) = corner
+                            found.setdefault(v, set()).add((kind, odd, (v[0] - a, v[1]), (v[0], v[1] - b), (a, b)))
+            run = [s]
+    taken = {v: next(iter(f)) for v, f in found.items() if len(f) == 1 and v not in out}
+    moved = {*taken, *out}
+    # a corner whose neighbour on a line is itself a moved corner keeps its place: no point hangs on another moved one
+    out.update({v: f for v, f in taken.items() if f[2] not in moved and f[3] not in moved})
     return out
 
 
@@ -1662,7 +1702,7 @@ def faces(zone, tops, row=None):
         return [(a, b) for a in (v[0] - 1, v[0]) for b in (v[1] - 1, v[1])]
 
     slant = slant_points(zone, half)
-    rounded = round_corners(zone, half)
+    rounded = round_corners(zone, half, listed)
 
     def at_point(vi, vj, x=None, z=None):
         """(x, z) of the lattice point (vi, vj), or of a point standing by it: a slanting coast's corners move onto its line."""
@@ -1731,8 +1771,11 @@ def faces(zone, tops, row=None):
             ends = None
             if q == odd:
                 ends = flat_point(q, *va), flat_point(q, *vb)
-            elif half[q][1] == 'bed':      # the foot
-                ends = wall_point(*va, h), wall_point(*vb, h)
+            elif kind == 'wet':
+                if half[q][1] == 'bed':      # the foot
+                    ends = wall_point(*va, h), wall_point(*vb, h)
+            elif abs(h - high_of(odd, (vi, vj))) > EDGE:      # the three other half cells: the points of the half cells across each line
+                ends = flat_point((odd[0], odd[1] + b), *va), flat_point((odd[0] + a, odd[1]), *vb)
             if ends:
                 return round((ends[0][0] + ends[1][0]) / 2, 4), h, round((ends[0][2] + ends[1][2]) / 2, 4)
         p = base_point(q, vi, vj)
