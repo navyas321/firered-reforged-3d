@@ -940,6 +940,8 @@ def slant_points(zone, half):
         if role not in ('rock', 'lid') or zone['cells'][j // 2][i // 2] != '#':
             continue
         for a, b in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+            if not (0 <= i + a < 2 * len(zone['cells'][0]) and 0 <= j + b < 2 * len(zone['cells'])):      # (the sea past the rim keeps the rim's own corner)
+                continue
             if all(half.get(n, (0, ''))[1] == 'bed' and high - half[n][0] >= TALL_CORNER for n in ((i + a, j), (i, j + b), (i + a, j + b))):
                 out[i + (a > 0), j + (b > 0)] = -0.25 * a, -0.25 * b
     return out
