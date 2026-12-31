@@ -66,9 +66,18 @@ pub fn sheen_effect(ship: [f32; 3], turn: f32) -> crate::world_effects::Placed {
     along_her(ship, turn, SIDE_SHOT_FIRST, ship[1] + SHEEN_OVER_KEEL, crate::world_effects::Part::Standing)
 }
 
+/// Where the side sheets are laid from and to, from her middle toward her stern (cells): from where her side turns in to the bow (her
+/// model's half width is full from 5 ahead of her middle) to where the file ends them, at her stern.
+const FOAM_FROM: f32 = -5.;
+const FOAM_TO: f32 = SIDE_SHOT_FIRST + 21.;
+/// How far out of her centre line their middle stands (hundredths): leaning out, they then meet the sea at her plates, 3.9.
+const FOAM_OUT: f32 = 310.;
+
 /// The leaving ship's standing sheets as they are drawn, stepped off her file (BUG-5e1a7bb5, D-2294, a reading): the two along her hull
 /// (`teri_R`, `teri_L`) without the mask their program multiplies in, so they are the low white foam on her waterline, and the one across
-/// her stern (`teri_Back`), which stood there as a net, not laid at all.
+/// her stern (`teri_Back`), which stood there as a net, not laid at all. As the file says them, 21 long and 3.8 out, they ran on past
+/// her bow over open water and the rocks. The water astern (`water_back`), 0.4 under the sea at a quarter of its cover, is laid on the
+/// sea and seen: FireRed draws a wake behind her.
 pub fn sheets_drawn(emitters: &mut serde_json::Value) {
     let Some(rows) = emitters.as_array_mut() else { return };
     rows.retain(|row| row["name"] != "teri_Back");
@@ -79,8 +88,26 @@ pub fn sheets_drawn(emitters: &mut serde_json::Value) {
                 places.truncate(2);
             }
         }
+        if let Some(size) = row.get_mut("size") {
+            size[0] = ((FOAM_TO - FOAM_FROM) * 100.).into();
+        }
+        if let Some(place) = row.get_mut("path").and_then(|p| p.get_mut(0)) {
+            let side = place[3].as_f64().unwrap_or(0.).signum() as f32;
+            place[1] = (((FOAM_FROM + FOAM_TO) / 2. - SIDE_SHOT_FIRST) * 100.).into();
+            place[3] = (side * FOAM_OUT).into();
+        }
+    }
+    for row in rows.iter_mut().filter(|row| row["name"] == "water_back") {
+        // (the effect stands 0.5 over the sea; it does not sink)
+        if let Some(place) = row.get_mut("path").and_then(|p| p.get_mut(0)) {
+            place[2] = (-WAKE_OVER_SEA * 100.).into();
+        }
+        row["fall"] = serde_json::json!([0, 0, 0]);
+        row["alpha"] = serde_json::json!([[0, 0], [0.25, WAKE_COVER], [0.6, WAKE_COVER], [1, 0]]);
     }
 }
+/// The cover of the water astern at its fullest.
+const WAKE_COVER: f32 = 0.8;
 
 /// Task_SSAnneFinish's wait, in frames.
 pub const FINISH_FRAMES: u32 = 40;
@@ -306,22 +333,60 @@ mod tests {
         assert!((WAKE_ALONG - (-8.56 - 5.01) / 2.).abs() < 1e-4, "at its middle: {WAKE_ALONG}");
     }
 
-    /// The sheets stand against her plates: the card 5 high, leaning 0.6109 out, its place (10.5, -0.6, -3.8) from the effect's.
+    /// Her two side sheets and the water astern of her as the file says them (`ev0440_WaterSplash`).
+    fn file_s_rows() -> std::collections::HashMap<String, crate::made_move::Made> {
+        let picture = r#"{"file":"pictures/p.png","across":1,"down":1,"frames":1}"#;
+        let sheet = |name: &str, z: i32, lean: f32| format!(r#"{{"name":"{name}","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":[2100,500,200],"follows":true,"draw":"own","rotation":3.1416,"path":[[0,1050,-60,{z}]],"tilt":[{lean},0,0],"plane":[{lean},0,0],"endless":true,"picture":{picture}}}"#);
+        let water = format!(r#"{{"name":"water_back","delay":0,"duration":30,"count":1,"every":30,"life":200,"size":[200,200,200],"push":3,"direction":[1,0.3,0],"radius":[65,50,20],"position_random":30,"follows":true,"fall":[0,-0.02,0],"blend":"over","bright":1.4,"shape":"line_z","line":[700,0],"line_parts":8,"alpha":[[0,0],[0.5,0.2381],[1,0]],"path":[[0,2100,-90,0]],"loop":true,"picture":{picture}}}"#);
+        crate::world_effects::parse(&format!(r#"{{"effects":{{"{WAKE_EFFECT}":{{"emitters":[{},{},{water}]}}}}}}"#, sheet("teri_R", -380, -0.6109), sheet("teri_L", 380, 0.6109)))
+    }
+
+    /// BUG-5e1a7bb5: her side turns in to the bow 5 ahead of her middle (her model's half width, 4.0 there and 2.5 at the old end), and
+    /// the foam ends there, meeting the sea at her plates, not out over open water and the rocks beside her.
+    #[test]
+    fn the_foam_ends_where_her_side_turns_in_and_lies_at_her_plates() {
+        let ship = [41., -1.5, 25.];
+        let sheen = sheen_effect(ship, 0.);
+        let cards = crate::world_effects::sprites(&file_s_rows()[WAKE_EFFECT], 1., &sheen);
+        assert_eq!(cards.len(), 2);
+        for card in &cards {
+            let (bow, stern) = (card.pos[0] - card.size[0] / 2. - ship[0], card.pos[0] + card.size[0] / 2. - ship[0]);
+            assert!((bow - (-5.)).abs() < 0.05 && (stern - 12.44).abs() < 0.05, "from {bow} to {stern}");
+            // (leaning 0.6109 out, its middle 1.1 under the sea)
+            let meets = (card.pos[2] - ship[2]).abs() + 0.6109_f32.tan() * (-0.5 - card.pos[1]);
+            assert!((3.8..=4.0).contains(&meets), "meets the sea {meets} out");
+        }
+    }
+
+    /// BUG-5e1a7bb5: FireRed draws a wake behind her as she leaves; the file's water astern lies 0.4 under the sea at a quarter of its
+    /// cover and was never seen.
+    #[test]
+    fn a_wake_astern_of_her_is_seen_from_the_quay() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        let wake = wake_effect(ship, 0., sea);
+        let made = file_s_rows();
+        for secs in [4., 6., 9.] {
+            let seen: Vec<(f32, f32)> = crate::world_effects::sprites(&made[WAKE_EFFECT], secs, &wake).iter()
+                .filter(|s| s.pos[0] - ship[0] > 13.).map(|s| (s.pos[1] - sea, s.rgba[3])).collect();
+            assert!(seen.iter().filter(|(over, cover)| *over >= -0.2 && *cover >= 0.35).count() >= 2, "at {secs} s (over the sea, cover): {seen:?}");
+        }
+    }
+
+    /// The sheets stand against her plates: the card 5 high, leaning 0.6109 out, its place (12.28, -0.6, -3.1) from the effect's.
     #[test]
     fn her_sheets_stand_against_her_plates_no_higher_than_her_round_windows() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
         let sheen = sheen_effect(ship, 0.);
         assert_eq!(sheen.part, crate::world_effects::Part::Standing);
         let (lean, card) = (0.6109_f32, 5.0_f32);
-        let place = made_at(&sheen, [10.5, -0.6, -3.8]);
+        let place = made_at(&sheen, [(FOAM_FROM + FOAM_TO) / 2. - SIDE_SHOT_FIRST, -0.6, -FOAM_OUT / 100.]);
         let top = place[1] + card / 2. * lean.cos();
         assert!((top - (sea + 0.95)).abs() < 0.01, "its top edge: {top}");
         assert!(top < ship[1] + 1.94 + 0.05, "under the round windows' rim: {top}");
-        let crosses = 3.8 + lean.tan() * (sea - place[1]).abs();
-        assert!((crosses - 4.57).abs() < 0.01 && crosses > 4.0, "outside her hull at the sea line: {crosses}");
+        let crosses = FOAM_OUT / 100. + lean.tan() * (sea - place[1]).abs();
+        assert!((crosses - 3.87).abs() < 0.01, "at her plates at the sea line: {crosses}");
         let forward = sheen.at[0] - ship[0];
-        assert!((forward - (-8.56)).abs() < 1e-3, "its forward end: {forward}");
-        assert!((forward + 21.0 - 12.44).abs() < 0.05, "its after end: {}", forward + 21.0);
+        assert!((forward - (-8.56)).abs() < 1e-3, "the effect's place: {forward}");
     }
 
     /// The sheets are placed where the file first stands them against her (the side shot's first frame), so that none stands in open
@@ -333,7 +398,7 @@ mod tests {
             let sheen = sheen_effect(ship, turn);
             let along = (sheen.at[0] - ship[0]) * way;
             assert!((along - (-8.56)).abs() < 1e-3, "the side shot's first frame: {along}");
-            assert!(along + 21.0 <= 12.5, "the side sheets end at her stern: {}", along + 21.0);
+            assert!((FOAM_TO - 12.44).abs() < 0.01 && FOAM_TO <= 12.5, "the side sheets end at her stern: {FOAM_TO}");
             // The stern's sheet: its place 21.2 of the effect's, 1.1 under the sea, leaning 0.6632 astern, 5 high.
             let (lean, card) = (0.6632_f32, 5.0_f32);
             let place = made_at(&sheen, [21.2, -0.6, 0.]);
