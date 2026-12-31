@@ -612,3 +612,14 @@ def test_a_burst_spread_evenly_round_its_circle_says_its_parts():
     uneven = _circle(3, (8, 5))
     assert 'parts' not in uneven and 'arc spread' in uneven['unread']
     assert bd_particles.holds('arc spread') is False
+
+
+@pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
+def test_earth_powers_slabs_stand_evenly_and_stop_turning(tmp_path):
+    """BUG-5e1a7c35 on Brilliant Diamond's own files: eight and sixteen slabs in equal parts, their turn ended at a quarter."""
+    made.make_bd_from(os.environ['FIRERED_BD_ROMFS'], str(tmp_path), moves=(414,))
+    with open(tmp_path / 'made' / '414.json', encoding='utf-8') as f:
+        held = json.load(f)
+    rows = {e['name']: e for emitters in held['files'].values() for e in emitters}
+    assert (rows['gloundpillar']['parts'], rows['gloundpillar_Copy1']['parts']) == (8, 16)
+    assert rows['gloundpillar']['spin_across_keys'][0][-1] == [0.25, 0.0]
