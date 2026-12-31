@@ -2058,6 +2058,9 @@ impl Game {
                     self.position = dw.cell.offset(SOUTH);
                 }
                 self.arrive_at(world, true);
+                // Into a door as out of one, the room's first step waits for its light (BUG-24511ded: a held key walked him back out unseen).
+                self.door_arrival = true;
+                self.screen_held = true;
                 return;
             }
             _ => {}
