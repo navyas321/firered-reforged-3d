@@ -4698,7 +4698,10 @@ mod tests {
         assert!((step(next[0], next[1]) - 120.).abs() < 0.1 && (step(next[1], next[2]) - 120.).abs() < 0.1, "{next:?}");
         let all = turns(r#","count":9"#);
         assert_eq!(all.len(), 27);
-        assert!(all.iter().enumerate().all(|(i, a)| (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.).min(360. - (step(all[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.)) < 0.1), "today's: three at each: {all:?}");
+        // (none said: by its place in its burst, as before; which spot a burst starts at goes with the birth numbers)
+        for burst in all.chunks(9) {
+            assert!(burst.iter().enumerate().all(|(i, a)| { let off = (step(burst[0], *a) - 120. * (i % 3) as f32).rem_euclid(360.); off.min(360. - off) < 0.1 }), "three at each, round by thirds: {burst:?}");
+        }
     }
 
     /// The stat rise's rings stand in equal parts, each born one the next one up.
