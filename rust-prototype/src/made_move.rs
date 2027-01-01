@@ -7192,6 +7192,29 @@ mod tests {
         assert!(up(10.).abs() < 1e-6 && (up(30.) - 0.25).abs() < 1e-5 && (up(60.) - 0.5).abs() < 1e-5, "{} {} {}", up(10.), up(30.), up(60.));
     }
 
+    /// SPIKE CANNON's spike (spike-cannon-spike-on-end): a cone with its tip up, its place 100 under its set, and the set told
+    /// to turn itself. Let's Go's lies level, point first: the set lays its own up along its way, and keeps it once there.
+    #[test]
+    fn a_lets_go_set_told_to_turn_itself_lays_its_up_along_its_way() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+              {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[1,1,1],"draw":"own","follows":true,"path":[[0,0,-100,0]],"turn3":[[0,0],[3.1416,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        // The user stands at z 1 and the target at z -2, both 1 m up: the way is level, toward -z.
+        for frame in [8., 40.] {
+            let s = m.sprites(frame, anchor).remove(0);
+            let [x, y, z] = s.turn3.expect("a mesh turned as its set is");
+            let tip = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+            assert!(tip[2] < -0.99, "at {frame}: the tip points along the way: {tip:?}");
+            assert!((s.pos[1] - 1.).abs() < 1e-3, "at {frame}: its place is behind the set, not under it: {:?}", s.pos);
+        }
+        assert!((m.sprites(40., anchor)[0].pos[2] - -1.).abs() < 1e-3, "a metre short of the target, its tip on it");
+    }
+
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
     #[test]
     fn a_particle_told_to_turn_itself_faces_the_way_it_travels() {
@@ -7200,15 +7223,15 @@ mod tests {
                 r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
                   {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},{step}
                   {{"at":0,"to":40,"do":"particle_move","handle":1,"pos":[400,0,0],"relative":0}}]}},
-                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"follows":true}}]}}}}"#
+                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,1,0],"follows":true}}]}}}}"#
             ))
             .expect("the made-up move reads")
         };
         let plain = made("").sprites(20., anchor)[0].pos;
         let turning = made(r#"{"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1},"#).sprites(20., anchor)[0].pos;
-        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
-        // no longer the way the user faces (-z).
-        assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes up goes that way,
+        // no longer up.
+        assert!(turning[0] < plain[0] - 0.5 && turning[1] < plain[1] - 0.5, "{plain:?} {turning:?}");
     }
 
     /// DRAGON PULSE's last burst goes with a model that has no place of its own, only the target's point to go with: it was drawn
