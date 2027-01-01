@@ -194,6 +194,24 @@ def sided(place, cells):
     return lambda event, cell: event not in east or tuple(cell) not in before and (not east[event] or (cell[0] - x) * east[event] > 0)
 
 
+def by_their_places(events_, nurse, cells, spot_of, spots, fits):
+    """A Center's people deal their own spots among themselves so that each is nearest where FireRed has him from the nurse (BUG-5e1a7c9d:
+    VIRIDIAN's BOY and YOUNGSTER held each other's side of the room). Moves `cells` and `spot_of`."""
+    at = next(e["at"] for e in events_ if e["id"] == nurse)
+    for kind in ("person", "trainer"):
+        stood = [e for e in events_ if e["id"] != nurse and e["kind"] == kind and spots.get(spot_of.get(e["id"]), {}).get("kind") == kind]
+        if not 1 < len(stood) <= 7:
+            continue
+        held = [(cells[e["id"]], spot_of[e["id"]]) for e in stood]
+        want = [(cells[nurse][0] + e["at"][0] - at[0], cells[nurse][1] + e["at"][1] - at[1]) for e in stood]
+        far = lambda deal: sum(abs(c[0] - w[0]) + abs(c[1] - w[1]) for (c, _), w in zip(deal, want))
+        deals = (d for d in itertools.permutations(held) if all(fits(e["id"], c) for e, (c, _) in zip(stood, d)))
+        best = min(deals, key=far, default=held)
+        if far(best) < far(held):
+            for e, (cell, spot) in zip(stood, best):
+                cells[e["id"]], spot_of[e["id"]] = cell, spot
+
+
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
@@ -263,6 +281,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 held.add(spot["cell"])
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
+    if kept:
+        by_their_places(all_events, kept[0], cells, spot_of, spots, fits)
     # Out of doors the pen one of FireRed's scenery Pokemon is to stand in is its own (penned_world): who took it stands by where
     # FireRed has him instead, and every other keeps the spot he took.
     if not place.get("indoor"):
