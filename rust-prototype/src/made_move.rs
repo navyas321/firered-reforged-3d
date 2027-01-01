@@ -1321,6 +1321,8 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub ease: u32,
+    /// The share of the way the step goes from the view that stands (Diamond's `rate` in 100, BUG-5e1a7c4e); 1: all of it.
+    pub part: f32,
     /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
     pub turn_from: [f32; 2],
     pub turn_to: [f32; 2],
@@ -1370,10 +1372,14 @@ pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]
 }
 
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
-/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); any other but 0 a smooth step (not read).
+/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); 2 fast first and 1 slow first (A READING,
+/// BUG-5e1a7c4e: the numbers go in threes, and GIGA IMPACT's strip lies between the second and third power; the second is the
+/// pick); any other but 0 a smooth step (not read).
 pub fn eased(ease: u32, k: f32) -> f32 {
     match ease {
         0 => k,
+        1 => k * k,
+        2 => 1. - (1. - k) * (1. - k),
         7 => k * k * k,
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
         _ => k * k * (3. - 2. * k),
@@ -2208,7 +2214,7 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false, cut: false };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, part: 1., turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false, cut: false };
         // (the first frame of the last step that placed the view at once)
         let mut cut_at = None;
         // (how high a user held in the air stood where a view of it was cut in)
@@ -2219,11 +2225,11 @@ impl Made {
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, part: 1., turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
                 continue;
             }
             if s.what == "camera_look_at" {
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, part: 1., turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
                 continue;
             }
             let to = match s.what.as_str() {
@@ -2261,7 +2267,9 @@ impl Made {
                 Some(t) if s.what == "camera_to" && t.who == 1 && !t.own => self.carried(s.at),
                 _ => 0.,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false, cut: cut_at == Some(s.at) };
+            // (a cut stays whole whatever its rate says: a pick, not seen)
+            let part = if self.screen && s.to > s.at && s.rate > 0. { s.rate / 100. } else { 1. };
+            now = Camera { from: now.to, to, k, ease: s.ease, part, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false, cut: cut_at == Some(s.at) };
             if s.to <= s.at {
                 cut_at = Some(s.at);
             }
@@ -8186,6 +8194,14 @@ mod tests {
         assert_eq!((m.camera(5.).ease, m.camera(25.).ease), (0, 7));
         assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    /// BUG-5e1a7c4e: ease 2 runs fast first, ease 1 slow first.
+    #[test]
+    fn ease_2_runs_fast_first_and_ease_1_slow_first() {
+        for (ease, k, done) in [(2, 0.5, 0.75), (1, 0.5, 0.25), (2, 0.25, 0.4375), (1, 0.25, 0.0625), (3, 0.5, 0.5), (2, 1., 1.), (1, 0., 0.)] {
+            assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}");
+        }
     }
 
     #[test]

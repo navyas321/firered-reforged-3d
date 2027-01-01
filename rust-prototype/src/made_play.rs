@@ -385,7 +385,7 @@ fn reckoned(kept: &mut CameraKept, serial: u32, turn: u32, at: &made_move::Camer
     if kept.look != Some(serial) {
         *kept = CameraKept { look: Some(serial), ..CameraKept::default() };
     }
-    let k = made_move::eased(at.ease, at.k);
+    let k = made_move::eased(at.ease, at.k) * at.part;
     // A step that places the view starts from the view as it was drawn in the last picture (home at the look's first), taken at
     // the step's first picture; nothing that moves afterwards moves it, and a give-way changes its end alone.
     if !at.turns && (at.from.is_some() || at.to.is_some()) {
@@ -491,6 +491,39 @@ fn view_at(views: &[(f32, CameraView)], frame: f32) -> CameraView {
 #[cfg(test)]
 fn steps(steps: &str) -> made_move::Made {
     made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":170,"steps":[{steps}]}},"files":{{}}}}"#)).expect("the made-up move reads")
+}
+
+/// BUG-5e1a7c4e (design/giga-impact-early-light-1231.md): a Diamond camera step goes `rate` in 100 of the way from the view that
+/// stands. Made-up steps: the eye's metres from the user, `at` a frame.
+#[test]
+fn a_diamond_camera_step_goes_only_its_rate_of_the_way() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let run = |game: &str, then: &str| {
+        let cut = r#"{"at":0,"to":0,"do":"camera_to","who":0,"node":0,"pos":[0,0,100],"look":[0,0,0],"fov":40,"rate":50}"#;
+        let m = made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"game":"{game}","rate":60,"end":40,"steps":[{cut},{then}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        played(&m, 30., home, |_| None)
+    };
+    let step = |at: u32, to: u32, z: u32, rate: u32| format!(r#"{{"at":{at},"to":{to},"do":"camera_to","who":0,"node":0,"pos":[0,0,{z}],"look":[0,0,0],"fov":50,"rate":{rate}}}"#);
+    let far = |v: &[(f32, CameraView)], frame| view_at(v, frame).0.z.abs();
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.015, "{a} is not {b}");
+    let one = run("bdsp", &step(0, 10, 200, 20));
+    near(far(&one, 0.), 1.); // a cut stays whole whatever its rate
+    near(far(&one, 5.), 1.1);
+    near(far(&one, 10.), 1.2);
+    near(far(&one, 15.), 1.2);
+    let lens = |v: &[(f32, CameraView)], frame| view_at(v, frame).2;
+    let whole = run("bdsp", &step(0, 10, 200, 0));
+    near(far(&whole, 10.), 2.); // a rate not said: all the way
+    near(lens(&one, 10.) - lens(&one, 0.), 0.2 * (lens(&whole, 10.) - lens(&whole, 0.)));
+    near(far(&run("letsgo", &step(0, 10, 200, 20)), 10.), 2.);
+    // the next step starts from the view that stands, also one it breaks into
+    let two = run("bdsp", &format!("{},{}", step(0, 10, 200, 20), step(10, 20, 300, 100)));
+    near(far(&two, 10.), 1.2);
+    near(far(&two, 15.), 2.1);
+    near(far(&two, 20.), 3.);
+    let broken = run("bdsp", &format!("{},{}", step(0, 10, 200, 20), step(5, 15, 300, 100)));
+    near(far(&broken, 5.), 1.1);
+    near(far(&broken, 10.), 2.05);
 }
 
 /// BUG-5e1a7c58: WITHDRAW's shell left by the top as the view sank from its height to the ground's.
