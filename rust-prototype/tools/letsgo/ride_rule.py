@@ -18,6 +18,7 @@ skeleton's own bind value, whatever the bone does, and keys rotations on every b
 the pelvis (Waist), which is how the rider is placed on the mount (there is no seat node: the clip is authored in the
 mount's root space, at its native size).
 """
+import math
 import os, re, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -228,6 +229,15 @@ def float_waist(clip, lift_m, scale=0.01):
     keys = clip['bones'][SEAT_BONE]['trans']
     heights = [char2glb.sample(keys, f)[1] for f in range(clip['frames'])]
     return round(sum(heights) / len(heights) * scale + (lift_m or 0.0), 3)
+
+
+def waist_aside(clip, scale=0.01, least=0.15):
+    """[x, z] (metres, z forward) the chair loop `clip` holds the waist off the model's own axis through it, where that is more than
+    a small lean (`least`); else None. The game takes a sitter back by it, so his hips are over his seat (BUG-5e1a7c80)."""
+    keys = clip['bones'][SEAT_BONE]['trans']
+    at = [char2glb.sample(keys, f) for f in range(clip['frames'])]
+    x, z = (sum(p[i] for p in at) / len(at) * scale for i in (0, 2))
+    return [round(x, 3), round(z, 3)] if math.hypot(x, z) > least else None
 
 
 def mark_rideable(manifest, player_key):

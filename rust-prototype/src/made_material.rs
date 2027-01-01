@@ -17,7 +17,7 @@ pub(super) const WGSL: &str = r#"
 #import bevy_pbr::view_transformations::{depth_ndc_to_view_z, frag_coord_to_ndc, position_ndc_to_world}
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32>, bodies: array<vec4<f32>, 4>, floors: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32>, bodies: array<vec4<f32>, 4>, floors: vec4<f32>, sea: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -369,7 +369,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let after = textureLoad(depth, at, 2, 0);
         // (the sea: the see-through pass of the frame before drew depth nearer than that frame's solid things)
         if (after > textureLoad(depth, at, 1, 0)) {
-            solid = max(solid, after);
+            // A move's part takes it for the sea only at the sea's face (p.sea: its height, and whether this battle has one):
+            // a move's own see-through solid of the picture before leaves no hole (BUG-5e1a7c9c).
+            let drawn = position_ndc_to_world(frag_coord_to_ndc(vec4<f32>(in.position.xy, after, 1.0))).y;
+            if (p.soft.y > 0.5 || (p.sea.y > 0.5 && abs(drawn - p.sea.x) < 0.3)) {
+                solid = max(solid, after);
+            }
         }
         let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
         var share = clamp(behind / p.soft.x, 0.0, 1.0);
@@ -487,6 +492,8 @@ pub(super) struct Particle {
     pub bodies: [Vec4; 4],
     /// Each body's floor: what lies under it is ground and thins as ever.
     pub floors: Vec4,
+    /// x: the height of the sea's face in this battle; y above a half: it has one (`after_is_the_sea`).
+    pub sea: Vec4,
 }
 
 /// How far over its feet a body's own surface begins, and how far over its height it may reach, metres and times.
@@ -503,17 +510,29 @@ pub(super) fn bodies_of(stand: &[(Vec3, f32, f32)]) -> ([Vec4; 4], Vec4) {
     (bodies, floors.into())
 }
 
+/// How far from the sea's face what the see-through pass drew is still the sea, metres (the shader's own figure).
+#[cfg(test)]
+const SEA_FACE: f32 = 0.3;
+
+/// Whether the last picture's see-through depth, at the height `drawn`, is the sea's to a soft part of the made world (`world`)
+/// or of a move in a battle whose sea stands at `sea`. (The shader's twin.)
+#[cfg(test)]
+fn after_is_the_sea(world: bool, sea: Option<f32>, drawn: f32) -> bool {
+    world || sea.is_some_and(|y| (drawn - y).abs() < SEA_FACE)
+}
+
 /// Gives the moves' soft parts the bodies they do not thin on; the made world's mist (`soft.y` 1) is not touched. A material is
 /// written only where what it holds differs.
-pub(super) fn keep_bodies_out(twos: &mut Assets<TwoColour>, (bodies, floors): ([Vec4; 4], Vec4)) {
+pub(super) fn keep_bodies_out(twos: &mut Assets<TwoColour>, (bodies, floors): ([Vec4; 4], Vec4), sea: Option<f32>) {
+    let sea = sea.map_or(Vec4::ZERO, |y| Vec4::new(y, 1., 0., 0.));
     let stale: Vec<_> = twos
         .iter()
-        .filter(|(_, m)| m.particle.soft.x > 0. && m.particle.soft.y < 0.5 && (m.particle.bodies != bodies || m.particle.floors != floors))
+        .filter(|(_, m)| m.particle.soft.x > 0. && m.particle.soft.y < 0.5 && (m.particle.bodies != bodies || m.particle.floors != floors || m.particle.sea != sea))
         .map(|(id, _)| id)
         .collect();
     for id in stale {
         if let Some(material) = twos.get_mut(id) {
-            (material.particle.bodies, material.particle.floors) = (bodies, floors);
+            (material.particle.bodies, material.particle.floors, material.particle.sea) = (bodies, floors, sea);
         }
     }
 }
@@ -540,6 +559,17 @@ fn a_lets_go_soft_card_does_not_thin_on_a_pokemon() {
     let ground = Vec3::new(0., 0., -3.6);
     assert!((share_left(0.05, 0.15, ground, body) - 0.33).abs() < 0.01, "the ground at its feet thins it as ever");
     assert_eq!(share_left(3., 0.15, ground, body), 1.);
+}
+
+/// BUG-5e1a7c9c: EGG BOMB's white star had a round hole for two pictures where the egg had been: the see-through depth of the
+/// picture before was taken as solid wherever it stood, though it is kept for the sea alone.
+#[test]
+fn a_move_s_part_heeds_the_last_picture_s_see_through_depth_at_the_sea_s_face_alone() {
+    assert!(!after_is_the_sea(false, None, 1.2), "no sea in this battle: never");
+    assert!(!after_is_the_sea(false, Some(0.), 1.2), "the egg over the water a picture ago: the star keeps its alpha");
+    assert!(after_is_the_sea(false, Some(0.), 0.05), "the sea itself");
+    assert!(after_is_the_sea(true, None, 1.2), "the made world's mist as before");
+    assert!(WGSL.contains("if (p.soft.y > 0.5 || (p.sea.y > 0.5 && abs(drawn - p.sea.x) < 0.3)) {"));
 }
 
 #[test]

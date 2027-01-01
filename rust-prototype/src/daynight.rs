@@ -619,8 +619,8 @@ pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: 
     }
 }
 
-/// CERULEAN CAVE's own, measured on Let's Go's stills (BUG-5e1a7ca6): under its blue haze 0.3 left its floor half as light as theirs.
-const CERULEAN_LEVEL: f32 = 0.75;
+/// CERULEAN CAVE's own, measured on Let's Go's stills against ours on program 127 (BUG-5e1a7ca6), with its haze whole at 20.5 cells.
+const CERULEAN_LEVEL: f32 = 0.9;
 
 /// The share of full light a dimmed place is drawn at, by its zone: each cave's as measured on Let's Go's own pictures, MT. MOON's
 /// for one not measured.
@@ -642,8 +642,8 @@ mod place_tests {
     fn cerulean_cave_s_floor_is_as_light_as_lets_gos() {
         use super::{cave_level, place_level, CAVE_LEVEL};
         let rows: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/haze.json")).expect("the haze rows");
-        // (ours at 0.3 of full, where no haze lies yet: depth 10)
-        const FLOOR_AT_CAVE_LEVEL: f32 = 0.055;
+        // (ours at 0.3 of full, where no haze lies yet: depth 10, measured on program 127)
+        const FLOOR_AT_CAVE_LEVEL: f32 = 0.042;
         for zone in ["t004d0101", "t004d0102", "t004d0103"] {
             let level = place_level(Some(cave_level(zone)), true, false, false);
             let row = &rows["zones"][zone];

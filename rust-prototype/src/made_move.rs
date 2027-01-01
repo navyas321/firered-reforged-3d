@@ -76,6 +76,8 @@ pub struct Step {
     /// Set in play beside it: the parent emitter's keyed turn at that frame, which the child's own place turns with.
     #[serde(skip)]
     born_turn: Option<[f32; 3]>,
+    /// Brilliant Diamond's `deleteType` 1: the set is taken away whole when the step ends.
+    pub delete: u32,
     /// Set in play: what the chances of this set's particles are mixed with at this use (`Stood::thrown_for`).
     #[serde(skip)]
     toss: u32,
@@ -487,6 +489,8 @@ pub struct Emitter {
     pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
+    /// How many times as often it fires where its set leaves it behind (0: by the set's speed).
+    pub left_often: f32,
     /// With `follows`: it takes its set's place, not its turn or the set's size on its offset (the file's follow word 2).
     pub place_only: bool,
     pub blend: Blend,
@@ -514,6 +518,8 @@ pub struct Emitter {
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
     pub arc_from: f32,
+    /// Brilliant Diamond's sphere and ball with an arc: it runs about the shape's own z (`birth_about_z`).
+    pub arc_z: bool,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
     /// Let's Go: a particle's part of them: `chance`, `next` (each born takes the next); none: by its place in its burst.
@@ -1097,8 +1103,10 @@ pub struct Stood {
     toss: u32,
 }
 
-/// A set that leaves its particles behind fires this many times as often: at a ship's speed they lay a screen apart (a reading).
-const LEFT_OFTENER: f32 = 10.;
+/// A set that leaves its particles behind fires once more often for each this many metres it goes a frame in its own size, 1 to
+/// 10 times: at a ferry's speed they lay a screen apart, at a liner's creep ten times was a wall (a reading). A row may say its
+/// own (`left_often`).
+const LEFT_EACH: f32 = 0.1125;
 
 impl Stood {
     pub fn left(mut self, going: [f32; 3]) -> Stood {
@@ -1210,6 +1218,8 @@ pub struct Shot {
     /// `eye` and `look` are offsets from the battle's own view, in that view's axes (x to its right, y up, z away from what it looks
     /// at); `who` and `node` say nothing.
     pub own: bool,
+    /// The frame the shot was cut at (`Made::carried_along`).
+    pub since: f32,
     /// The frame of this shot where a place record names the same Pokemon and point in it: the two hang on the one place taken
     /// then (D-2347, `made_play::hung`).
     pub twin: Option<f32>,
@@ -1227,6 +1237,10 @@ fn falls(lets_go: bool, tint: [f32; 4]) -> bool {
 fn own_ground(file: &str) -> bool {
     file.contains("floor") || file.contains("earth")
 }
+
+/// How long ahead of its step a move's own ground is made ready (the film needed 5 pictures from asking to standing; 0.3 s is 9 at
+/// 30 a second).
+const STAGE_AHEAD_SECS: f32 = 0.3;
 
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1317,6 +1331,8 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub ease: u32,
+    /// The share of the way the step goes from the view that stands (Diamond's `rate` in 100, BUG-5e1a7c4e); 1: all of it.
+    pub part: f32,
     /// The degrees the view before and the view now are turned (`camera_pan`, `camera_orbit`); a new view starts unturned.
     pub turn_from: [f32; 2],
     pub turn_to: [f32; 2],
@@ -1366,10 +1382,14 @@ pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]
 }
 
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
-/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); any other but 0 a smooth step (not read).
+/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); 2 fast first and 1 slow first (A READING,
+/// BUG-5e1a7c4e: the numbers go in threes, and GIGA IMPACT's strip lies between the second and third power; the second is the
+/// pick); any other but 0 a smooth step (not read).
 pub fn eased(ease: u32, k: f32) -> f32 {
     match ease {
         0 => k,
+        1 => k * k,
+        2 => 1. - (1. - k) * (1. - k),
         7 => k * k * k,
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
         _ => k * k * (3. - 2. * k),
@@ -1685,6 +1705,17 @@ fn birth(shape: &str, arc: f32, from: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3
     }
 }
 
+/// Brilliant Diamond's sphere and ball with an arc, a READING of Unity's: the arc runs about the shape's own z from +x toward
+/// +y (x turned over here, as every place is), ahead of the shape's turn.
+fn birth_about_z(shape: &str, arc: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let up = r[0] * 2. - 1.;
+    let flat = (1. - up * up).max(0.).sqrt();
+    let (sin, cos) = (r[1] * arc).sin_cos();
+    let way = [-flat * cos, flat * sin, up];
+    let far = if shape == "sphere" { shell(hollow, r[2]) } else { r[2].cbrt() };
+    (way.map(|c| c * far), way)
+}
+
 /// How far from the middle of a ball a particle is born, as a share of its radius: on its surface where nothing is said
 /// (`hollow` 0 or 1), else anywhere in the shell from `hollow` out, evenly by volume.
 fn shell(hollow: f32, chance: f32) -> f32 {
@@ -1863,8 +1894,10 @@ impl Emitter {
 }
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
-/// (their number, when born). `at` gives where the emitter stands at a frame.
-fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3], keep: f32, pace: f32) -> Vec<(u32, f32)> {
+/// (their number, when born). `at` gives where the emitter stands at a frame, `size` how large its set is made then: the way is
+/// measured in the set's own space (BUG-5e1a7caf), so a set at twice its size has gone half as far.
+#[allow(clippy::too_many_arguments)]
+fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3], size: &dyn Fn(f32) -> [f32; 3], keep: f32, pace: f32) -> Vec<(u32, f32)> {
     let mut out = Vec::new();
     let end = frame.min(last.max(start));
     let end = if e.again { end } else { end.min(start + e.duration) };
@@ -1879,11 +1912,11 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
         if now > end {
             break;
         }
-        let there = at(now);
-        let mut moved = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT;
+        let (there, large) = (at(now), size(now));
+        let mut moved = (0..3).map(|i| ((there[i] - was[i]) / if large[i].abs() > 1e-4 { large[i] } else { 1. }).powi(2)).sum::<f32>().sqrt() / UNIT;
         // The file holds the way counted in a picture between two words (D-2332); what is born of it lies along the picture's whole way.
-        // One that stands still bears none.
-        if e.way[1] > 0. && moved > 1e-3 {
+        // One that stands still counts its least (BUG-5e1a7caf).
+        if e.way[1] > 0. {
             moved = moved.max(e.way[0]).min(e.way[1]);
         }
         let way = moved * e.per_unit;
@@ -2151,8 +2184,8 @@ impl Made {
     /// Each camera the file places by a Pokemon or a standing place, with the other camera of its pair.
     pub fn cuts(&self) -> Vec<(Shot, Option<Shot>)> {
         let of = |s: &Step| match s.what.as_str() {
-            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
-            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: self.twin(s) }),
+            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
             _ => None,
         };
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
@@ -2161,6 +2194,22 @@ impl Made {
     /// The frame of the shot `s` where a place record names the same Pokemon and point in it (`Shot::twin`).
     fn twin(&self, s: &Step) -> Option<f32> {
         self.steps.iter().any(|p| p.what.ends_with("_place") && (p.who, p.node, p.at) == (s.who, s.node, s.at)).then_some(s.at)
+    }
+
+    /// The metres along the ground from its spot to where the move has put `who` when the shot by it was cut: a shot with no
+    /// place record of its own goes from there (BUG-5e1a7cb1; its height is `carried`'s). None for a point sized by a body,
+    /// another body than the shot's, or one put back.
+    pub fn carried_along(&self, shot: Option<Shot>, who: usize, node: u32, anchor: impl Fn(usize, u32) -> Anchor) -> [f32; 3] {
+        let Some(shot) = shot.filter(|s| !s.own && s.twin.is_none() && s.who == who && who < 2) else { return [0.; 3] };
+        if node & (SIZE | SHOT) != 0 {
+            return [0.; 3];
+        }
+        let last = self.steps.iter().filter(|s| s.at <= shot.since && (s.what == "move_back_all" || s.who.min(1) == who && matches!(s.what.as_str(), "move_pos" | "move_to" | "move_back"))).max_by(|a, b| a.at.total_cmp(&b.at));
+        if !last.is_some_and(|s| matches!(s.what.as_str(), "move_pos" | "move_to")) {
+            return [0.; 3];
+        }
+        let by = self.stage(shot.since, anchor).offset[who];
+        [by[0], 0., by[2]]
     }
 
     /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
@@ -2186,7 +2235,7 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1., ease: 0, turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false, cut: false };
+        let mut now = Camera { from: None, to: None, k: 1., ease: 0, part: 1., turn_from: [0.; 2], turn_to: [0.; 2], aim_from: None, aim_to: None, lift: [0.; 2], since: 0., turns: false, cut: false };
         // (the first frame of the last step that placed the view at once)
         let mut cut_at = None;
         // (how high a user held in the air stood where a view of it was cut in)
@@ -2197,28 +2246,28 @@ impl Made {
             if let Some(i) = ["camera_pan", "camera_orbit"].iter().position(|w| s.what == *w) {
                 let mut turn = now.turn_to;
                 turn[i] += s.angle;
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, part: 1., turn_from: now.turn_to, turn_to: turn, aim_from: now.aim_to, aim_to: now.aim_to, lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
                 continue;
             }
             if s.what == "camera_look_at" {
-                now = Camera { from: now.to, to: now.to, k, ease: s.ease, turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
+                now = Camera { from: now.to, to: now.to, k, ease: s.ease, part: 1., turn_from: now.turn_to, turn_to: now.turn_to, aim_from: now.aim_to, aim_to: Some(s.who.min(1)), lift: [now.lift[1]; 2], since: s.at, turns: true, cut: false };
                 continue;
             }
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
+                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: self.twin(s) }),
                 // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
-                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's). A place instead of it stands by itself in Brilliant Diamond's files,
                 // told from the field's middle as a particle set's is (BUG-5e1a7caa); Let's Go's says nothing we can place.
                 "camera_pos" => match now.to {
-                    None if self.screen && s.relative == 0 => Some(Shot { who: 2, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+                    None if self.screen && s.relative == 0 => Some(Shot { who: 2, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
                     Some(was) => {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
-                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, twin: None }),
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, since: s.at, twin: None }),
                     None => continue,
                 },
                 _ => continue,
@@ -2239,7 +2288,9 @@ impl Made {
                 Some(t) if s.what == "camera_to" && t.who == 1 && !t.own => self.carried(s.at),
                 _ => 0.,
             };
-            now = Camera { from: now.to, to, k, ease: s.ease, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false, cut: cut_at == Some(s.at) };
+            // (a cut stays whole whatever its rate says: a pick, not seen)
+            let part = if self.screen && s.to > s.at && s.rate > 0. { s.rate / 100. } else { 1. };
+            now = Camera { from: now.to, to, k, ease: s.ease, part, turn_from: now.turn_to, turn_to: [0.; 2], aim_from: now.aim_to, aim_to: None, lift: [now.lift[1], high], since: s.at, turns: false, cut: cut_at == Some(s.at) };
             if s.to <= s.at {
                 cut_at = Some(s.at);
             }
@@ -2476,6 +2527,30 @@ impl Made {
         self.steps.iter().find(|s| s.what == "move_pos" && upright(0, s.at) && upright(1, s.at) && dark(s.at)).map(|s| s.at)
     }
 
+    /// The models of a move's own ground that begin within `STAGE_AHEAD_SECS`, as they will stand then, where the move hides the
+    /// arena: made ready ahead of the dark (design/earthquake-dark-hold-1231.md A).
+    pub fn stage_ahead(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
+        if !self.steps.iter().any(|s| s.what == "background" && s.visible == 0) {
+            return Vec::new();
+        }
+        let ahead = STAGE_AHEAD_SECS * self.rate;
+        self.steps.iter().filter(|s| s.what == "model" && own_ground(&s.file) && frame < s.at && frame >= (s.at - ahead).max(0.))
+            .flat_map(|s| self.models_stood(s.at, stood, &anchor).into_iter().filter(|m| m.handle == s.handle)).collect()
+    }
+
+    /// Seconds of the move's own clock since the file last hid the arena; 0 where it has not, or has brought it back.
+    pub fn secs_since_the_hide(&self, frame: f32) -> f32 {
+        let hid = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0);
+        hid.map_or(0., |s| (frame - s.at) / self.rate)
+    }
+
+    /// Whether the arena is hidden now and the move puts ground of its own there before it brings the arena back.
+    pub fn hidden_for_its_ground(&self, frame: f32) -> bool {
+        let Some(hid) = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0) else { return false };
+        let back = self.steps.iter().find(|s| s.what == "background" && s.visible != 0 && s.at > hid.at).map_or(f32::MAX, |s| s.at);
+        self.steps.iter().any(|s| s.what == "model" && own_ground(&s.file) && s.at < back && s.to >= hid.at)
+    }
+
     /// The colour that covered the whole view as the file hid the arena (a `fade_out` that ran its full way), by `frame`.
     pub fn dark_at_the_hide(&self, frame: f32) -> Option<[f32; 4]> {
         let hid = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0)?.at;
@@ -2663,13 +2738,21 @@ impl Made {
             }
             out.under[..3].iter_mut().for_each(|v| *v = screen_value(*v));
         }
-        // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same. A veil
-        // near black (PSYCH UP's night blue, 0.05) is the same: its colour adds next to nothing, and at its own alpha the scene
-        // showed through dull.
+        // Brilliant Diamond lays its veil over screen values; ours is laid over light: the alpha that leaves the same. A veil
+        // near black (PSYCH UP's night blue, 0.05) keeps its colour, which adds next to nothing; a dark colour (ENDURE's red,
+        // 0.2, BUG-5e1a7cb7) is also brought down so that over black it adds the file's alpha times its colour. A bright one
+        // (a channel over a half) is as the file says it.
         if self.screen {
             for veil in [&mut out.tint, &mut out.under] {
-                if veil[..3].iter().all(|&v| v <= 0.1) {
-                    veil[3] = 1. - (1. - veil[3].clamp(0., 1.)).powf(2.2);
+                let most = veil[0].max(veil[1]).max(veil[2]);
+                if most > 0.5 {
+                    continue;
+                }
+                let named = veil[3].clamp(0., 1.);
+                veil[3] = 1. - (1. - named).powf(2.2);
+                if most > 0.1 && veil[3] > 0. {
+                    let down = named / veil[3].powf(1. / 2.2);
+                    veil[..3].iter_mut().for_each(|v| *v *= down);
                 }
             }
         }
@@ -2820,6 +2903,14 @@ impl Made {
         self.models_stood(frame, &Stood::default(), anchor)
     }
 
+    /// The frames at which model steps begin within `secs` after `frame`.
+    pub fn model_begins(&self, frame: f32, secs: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = self.steps.iter().filter(|s| s.what == "model" && s.at > frame && s.at <= frame + secs * self.rate).map(|s| s.at).collect();
+        out.sort_by(f32::total_cmp);
+        out.dedup();
+        out
+    }
+
     /// `models`, each placed one where its record's point was held (`stood`).
     pub fn models_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
         let mut out = Vec::new();
@@ -2843,11 +2934,7 @@ impl Made {
             let lens = !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "model_place" | "model_spot" | "model_follow"))
                 && self.steps.iter().any(|p| p.what == "particle_follow_model" && p.model == s.handle as i32 && self.steps.iter().any(|q| q.what == "particle" && q.handle == p.handle && q.draw_type == 1));
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-            let (mut pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
-            // A shaken model goes from side to side of its place, as a shaken particle does.
-            for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
-                pos = Anchor { pos, yaw }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
-            }
+            let (pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
             // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
             // the facing of its place.
             let mut tip = 0.;
@@ -2870,16 +2957,7 @@ impl Made {
                 });
             }
             let [x, y, z] = turn.map(f32::to_radians);
-            // A model sized by its foe: it and its way about its place's point, in the foe's measure (as the camera is).
-            let mut fit = 1.;
-            if let Some(p) = held("model_place").filter(|_| s.tall > 0.) {
-                fit = s.of_body * body_size(&anchor, p.who) / s.tall;
-                let base = anchor(p.who.min(1), p.node).pos;
-                pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
-            }
-            if let Some(p) = held("model_place").filter(|p| p.who == 1) {
-                pos[1] += self.carried(p.at);
-            }
+            let (pos, fit) = self.drawn(s, pos, yaw, frame, &anchor);
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
@@ -2896,6 +2974,38 @@ impl Made {
             });
         }
         out
+    }
+
+    /// Where the model of the step `s` is drawn from its place `pos` (faced `yaw`): shaken, sized by its foe and lifted with it;
+    /// and how many times its own size the foe's made it (1: none).
+    fn drawn(&self, s: &Step, mut pos: [f32; 3], yaw: f32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> ([f32; 3], f32) {
+        // A shaken model goes from side to side of its place, as a shaken particle does. A swing timed by the file keeps one
+        // facing all along, the foe's (BUG-5e1a7c98; A READING, by Let's Go's BONEMERANG: out at the right, back at the left over
+        // the user, while its places are told by the foe and then by the user).
+        for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
+            let facing = if q.sdec != 0. || q.edec != 0. { anchor(1, 0).yaw } else { yaw };
+            pos = Anchor { pos, yaw: facing }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
+        }
+        let placed = self.steps.iter().rev().find(|p| p.what == "model_place" && p.handle == s.handle && p.at <= frame);
+        // A model sized by its foe: it and its way about its place's point, in the foe's measure (as the camera is).
+        let mut fit = 1.;
+        if let Some(p) = placed.filter(|_| s.tall > 0.) {
+            fit = s.of_body * body_size(anchor, p.who) / s.tall;
+            let base = anchor(p.who.min(1), p.node).pos;
+            pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
+        }
+        if let Some(p) = placed.filter(|p| p.who == 1) {
+            pos[1] += self.carried(p.at);
+        }
+        (pos, fit)
+    }
+
+    /// A leader as a follower meets it at `frame`: where it is DRAWN, its facing, and the times its own size it is drawn at.
+    fn led(&self, handle: u32, frame: f32, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> ([f32; 3], f32, f32) {
+        let (pos, yaw) = self.placed("model", handle, frame, stood, anchor);
+        let Some(s) = self.steps.iter().rev().find(|s| s.what == "model" && s.handle == handle && s.at <= frame) else { return (pos, yaw, 1.) };
+        let (pos, fit) = self.drawn(s, pos, yaw, frame, anchor);
+        (pos, yaw, fit * self.sized_by("model_place", handle, frame, stood, anchor))
     }
 
     /// Where a particle's or a model's handle stands at a frame: each step that places or moves it takes it from where it stood.
@@ -2968,8 +3078,8 @@ impl Made {
                 Some("_follow_model") if s.model < 0 => {
                     let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
                     let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
-                    let (at, facing) = self.placed("model", p.model as u32, s.at, stood, anchor);
-                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at))
+                    let (at, facing, grown) = self.led(p.model as u32, s.at, stood, anchor);
+                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at, grown))
                 }
                 _ => continue,
             };
@@ -2981,8 +3091,8 @@ impl Made {
         }
         // A particle or a model that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
-            let (at, facing) = self.placed("model", p.model as u32, frame, stood, anchor);
-            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
+            let (at, facing, grown) = self.led(p.model as u32, frame, stood, anchor);
+            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame, grown)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
     }
@@ -2999,11 +3109,11 @@ impl Made {
     }
 
     /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
-    /// point, as large as the model is then made.
-    fn beside(&self, p: &Step, frame: f32, scaled: f32) -> [f32; 3] {
+    /// point, as large as the model is then drawn.
+    fn beside(&self, p: &Step, frame: f32, scaled: f32, grown: f32) -> [f32; 3] {
         let Some(point) = p.point.get((frame - p.at).max(0.) as usize).or(p.point.last()) else { return p.offset };
         let size = self.along("model_scale", p.model as u32, scaled, |q| q.scale.unwrap_or([1.; 3]), [1.; 3]);
-        std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
+        std::array::from_fn(|a| p.offset[a] + point[a] * size[a] * grown)
     }
 
     /// The step by which the particle or model `handle` goes with a model at `frame`.
@@ -3055,7 +3165,7 @@ impl Made {
     /// `sprites`, each placed set where its record's point was held (`stood`).
     pub fn sprites_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
+        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go() && s.delete == 0)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], toss: stood.toss, ..s.clone() };
             let lens = self.before_lens(s, frame);
@@ -3104,7 +3214,8 @@ impl Made {
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             // A set that goes and leaves its particles: none follows it, and each was born where the set was then.
             let going = stood.going;
-            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / LEFT_OFTENER, ..e.clone() }).collect::<Vec<_>>());
+            let often = (going.iter().map(|v| v * v).sum::<f32>().sqrt() / LEFT_EACH).clamp(1., 10.);
+            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / if e.left_often > 0. { e.left_often } else { often }, ..e.clone() }).collect::<Vec<_>>());
             let emitters = behind_it.as_deref().unwrap_or(emitters);
             let origin = |f: f32| {
                 let (at, yaw) = origin(f);
@@ -3424,7 +3535,7 @@ impl Made {
         let stands = since(if turns { when } else { born });
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
+        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else if e.arc_z { birth_about_z(&e.shape, e.arc, e.hollow, own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| (from[a] * e.radius[a] + way[a] * e.length * r(11)) * at_keys(&e.radius_over, since(born), a + 1, 1.) + (2. * r(4 + a as u32) - 1.) * e.scatter[a]);
         // Let's Go's line has its own length and centre, along the emitter's z.
@@ -3583,6 +3694,8 @@ impl Made {
     fn emit(&self, frame: f32, s: &Step, n: usize, emitters: &[Emitter], origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let e = &emitters[n];
         let mut alive = 0;
+        // The space Let's Go measures a way in: the set's own. Diamond's rate by distance is the world's.
+        let own = |f: f32| if self.lets_go() { self.emitter_scale(s, f, frame) } else { [1.; 3] };
         // A child is born from its parent's particles, and a child of a child from its own parent's (two generations); any other
         // fires of itself.
         let above = |p: &Emitter| p.born_of.as_ref().and_then(|g| Some((g.clone(), emitters.get(g.emitter)?)));
@@ -3590,7 +3703,7 @@ impl Made {
             .filter(|(of, parent)| of.emitter != n && above(parent).is_none_or(|(g, grand)| g.emitter != n && g.emitter != of.emitter && grand.born_of.is_none()));
         let Some((of, parent)) = born_of else {
             let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.keep());
-            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.keep(), (self.rate / 30.).max(1.)));
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, &own, e.keep(), (self.rate / 30.).max(1.)));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
@@ -3598,14 +3711,14 @@ impl Made {
         let Some((g, grand)) = above(parent) else {
             let keep = parent.life + e.life + e.duration;
             let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
-            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep, (self.rate / 30.).max(1.)));
+            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, &own, keep, (self.rate / 30.).max(1.)));
             self.bear(frame, s, n, e, of, parent, held, origin, &mut alive, out);
             return;
         };
         // A child of a child: its parent's particles are born from each of the grandparent's, where that one then is.
         let keep = grand.life + parent.life + parent.duration + e.life + e.duration;
         let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
-        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep, (self.rate / 30.).max(1.)));
+        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, &own, keep, (self.rate / 30.).max(1.)));
         for (index, born) in first {
             let gr = |d: u32| roll(s.handle ^ s.toss, grand.shares.unwrap_or(g.emitter as u32), index, d);
             let life = grand.life_at(born - (s.at - s.ahead)) * (1. - grand.life_random * gr(0));
@@ -3625,7 +3738,7 @@ impl Made {
                 &by_parent
             };
             let mut held = births(parent, start, frame, until, keep);
-            held.extend(trail(parent, start, frame, until, &at, keep, (self.rate / 30.).max(1.)));
+            held.extend(trail(parent, start, frame, until, &at, &own, keep, (self.rate / 30.).max(1.)));
             for particle in &mut held {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -3674,8 +3787,9 @@ impl Made {
             }
             let at = |when: f32| self.flight(s, parent, &pr, born, origin, when, frame);
             let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
+            let own = |f: f32| if self.lets_go() { self.emitter_scale(s, f, frame) } else { [1.; 3] };
             let mut fired = births(e, start, frame, until, e.keep());
-            fired.extend(trail(e, start, frame, until, &at, e.keep(), (self.rate / 30.).max(1.)));
+            fired.extend(trail(e, start, frame, until, &at, &own, e.keep(), (self.rate / 30.).max(1.)));
             for particle in &mut fired {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -3823,7 +3937,8 @@ impl Made {
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
             let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(43)));
             let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
-            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown_at = |a: usize, t: f32| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown = |a: usize| grown_at(a, t);
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -3988,7 +4103,16 @@ impl Made {
             !m.pos.is_empty() && high - low < 1e-3
         });
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then(|| if upright { turn3.or(Some([0.; 3])) } else { e.turn3.and(turn3) }).flatten().map(|[x, ny, _]| {
-            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
+            // One born by chance about z as well is turned about y (its spin with it), then z, then x (BUG-5e1a7c94: SKY
+            // ATTACK's rings tip up to 41 degrees; by the ring's vertex program).
+            let about_z = e.turn3.filter(|t| t[2][1] != 0.).map(|t| t[2][0] * (1. - t[2][1] * r(18)));
+            move |v: [f32; 3]| {
+                let laid = tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]);
+                match about_z {
+                    Some(z) => tilted(tilted(tilted(laid, [0., turn - ny, 0.]), [0., 0., z]), [x, 0., 0.]),
+                    None => tilted(tilted(tilted(laid, [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.]),
+                }
+            }
         });
         // A mesh lying flat in a set tipped out of the level rings the set's own z, the line its beam runs along, and then takes
         // the set's turn (SOLAR BEAM's rings round the foe: level they showed edge on, about the set's upright they lay along the
@@ -4101,10 +4225,19 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
+            // The strip's program takes a width for each point (FOUND, BUG-5e1a7bf6). A READING: the game writes there the width
+            // its particle had when it was at that point, so a growing particle's strip is narrower at the foot than at the head.
+            let grows = e.grow.windows(2).any(|k| k[0][1] != k[1][1]);
+            let strip_wide: Vec<f32> = (0..STRIP).filter(|_| grows).map(|k| {
+                let u = k as f32 / (STRIP - 1) as f32;
+                let when = (frame - u * trail.life * life).min(born + life).max(born);
+                let then = (t - (frame - when) / life.max(f32::EPSILON)).clamp(0., 1.);
+                grown_at(0, then) * trail.width * (1. - trail.width_random * r(41))
+            }).collect();
             // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
             // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
             let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
-            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
+            out.push(Sprite { strip, strip_wide, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -4297,6 +4430,14 @@ fn screen_value(v: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[path = "flat_mesh_turn_test.rs"]
+mod flat_mesh_turn_test;
+
+#[cfg(test)]
+#[path = "follower_drawn_test.rs"]
+mod follower_drawn_test;
+
+#[cfg(test)]
 #[path = "mesh_start_tests.rs"]
 mod mesh_start_tests;
 
@@ -4383,6 +4524,22 @@ mod tests {
         assert!(strip.strip.windows(2).all(|p| p[0].0[1] > p[1].0[1]), "{:?}", strip.strip.iter().map(|p| p.0[1]).collect::<Vec<_>>());
         assert!(strip.strip_wide.iter().any(|w| (w - strip.strip_wide[0]).abs() > 1e-4), "each as wide as its own particle");
         assert!(of(r#","trail":{"life":1,"width":1,"join":"particles"}"#).sprites(1., anchor).is_empty(), "one particle makes no line");
+    }
+
+    /// BUG-5e1a7bf6: the strip's own program takes a width for each point. A READING, said by no program: the game writes there
+    /// the width the particle had when it was at that point. SUPERPOWER's Electric_Cylinder at age 16: 12 cm at the foot, 60 at
+    /// the head; a strip whose particle does not grow keeps its one width.
+    #[test]
+    fn a_strip_s_points_are_as_wide_as_the_particle_was_there() {
+        let of = |grow: &str| brilliant(&format!(r#"{{"count":1,"life":16,"size":[60,60,60]{grow},"direction":[0,0,1],"push":0.5,"draw":"none",
+            "trail":{{"life":1,"width":1,"world":true,"dies":true,"inherit":true}}}}"#));
+        let strip = of(r#","grow":[[0,0.2,0.2,0.2],[1,1,1,1]]"#).sprites(15.999, anchor).remove(0);
+        let wide: Vec<f32> = strip.strip_wide.iter().map(|w| w / super::UNIT).collect();
+        assert_eq!(wide.len(), strip.strip.len());
+        assert!((wide[0] - 60.).abs() < 0.1 && (wide[wide.len() - 1] - 12.).abs() < 0.1, "head to foot: {wide:?}");
+        assert!(wide.windows(2).all(|w| w[0] > w[1]), "{wide:?}");
+        let still = of("").sprites(15.999, anchor).remove(0);
+        assert!(still.strip_wide.is_empty() && (still.size[0] / super::UNIT - 60.).abs() < 0.1, "{:?}", still.strip_wide);
     }
 
     #[test]
@@ -5738,6 +5895,24 @@ mod tests {
         assert!(at.iter().all(|p| (p.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.).abs() < 0.001), "on the skin");
     }
 
+    /// BUG-5e1a7c55, PERISH SONG's notes (onpu01): Brilliant Diamond's sphere 0.9 by 4.5 by 0.9 m, turned a quarter about x, arc
+    /// 180. A READING of Unity's sphere: the arc runs about the shape's own z from +x toward +y, ahead of the shape's turn, so the
+    /// half kept is y over 0, which the turn lays ahead. Dropped, half the notes were born behind the user.
+    #[test]
+    fn a_diamond_spheres_arc_runs_about_its_own_z_ahead_of_its_turn() {
+        let at = born_round(r#"{"count":36,"life":50,"size":[5,5,5],"shape":"sphere","radius":[90,450,90],"arc":3.1416,"arc_z":true,"tilt":[1.5708,0,0],"hollow":0.85,"follows":true}"#, 1.);
+        assert_eq!(at.len(), 36);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a note behind: {:?}", spread(&at, 2));
+        assert!(spread(&at, 2).1 > 2. && spread(&at, 2).1 <= 4.501, "{:?}", spread(&at, 2));
+        for axis in [0, 1] {
+            let (low, high) = spread(&at, axis);
+            assert!(low >= -0.901 && low < -0.3 && high <= 0.901 && high > 0.3, "{axis}: {low} {high}");
+        }
+        // (its other part, onp1, has no turn: the half over its own middle)
+        let at = born_round(r#"{"count":100,"life":50,"size":[5,5,5],"shape":"sphere","radius":[200,133,200],"arc":3.1416,"arc_z":true,"follows":true}"#, 1.);
+        assert!(at.iter().all(|p| p[1] >= -0.001) && spread(&at, 2).0 < -0.5 && spread(&at, 2).1 > 0.5, "{:?} {:?}", spread(&at, 1), spread(&at, 2));
+    }
+
     #[test]
     fn a_three_quarter_ball_leaves_the_quarter_behind_empty() {
         let at = born_round(r#"{"count":400,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":4.7124,"arc_from":-2.3562,"follows":true}"#, 1.);
@@ -5934,6 +6109,38 @@ mod tests {
         Made::parse(&text.replace("TILL", &to.to_string()).replace("FAR", &far.to_string()).replace("WAY", way)).expect("the made-up move reads")
     }
 
+    /// BUG-5e1a7caf (design/hoops-picture-design-1231.md 7.1): Let's Go measures the way in the set's own space, so a set drawn at
+    /// twice its size counts half of it. 180 units, one each 10: nine at scale 2, eighteen at 1. Diamond's is the world's.
+    #[test]
+    fn lets_gos_way_is_measured_in_the_sets_own_scale() {
+        let of = |game: &str, scale: u32| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"{game}","rate":60,"end":100,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[{scale},{scale},{scale}]}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}},
+                {{"at":10,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,180]}}]}},
+              "files":{{"f":[{{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.1}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+            .sprites(40., anchor)
+            .len()
+        };
+        assert_eq!([of("letsgo", 1), of("letsgo", 2), of("bdsp", 2)], [18, 9, 18]);
+    }
+
+    /// BUG-5e1a7caf (design/hoops-picture-design-1231.md 7.2): a part with a least way counts it while it stands, once a
+    /// picture. Least 2, one each 4 units: one every second picture, ten by frame 40.
+    #[test]
+    fn a_part_that_stands_bears_its_least_way() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}]},
+              "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.25,"way":[2,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.sprites(40., anchor).len(), 10);
+    }
+
     #[test]
     fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
         let m = Made::parse(
@@ -6095,6 +6302,26 @@ mod tests {
         assert_eq!(chance.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
     }
 
+    /// design/flame-wheel-hub-white-1231.md 2a (BUG-5e1a7c56, D-2371): a set whose step says `delete` is gone after the step's end,
+    /// a follower and a particle in the world alike; without the word it lives out.
+    #[test]
+    fn a_diamond_set_to_be_deleted_ends_with_its_step() {
+        for follows in ["true", "false"] {
+            let of = |word: &str| {
+                let mut m = Made::parse(&format!(
+                    r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":40,"steps":[{{"at":0,"to":10,"do":"particle","handle":1,"file":"f"{word}}}]}},
+                      "files":{{"f":[{{"count":1,"start":5,"life":20,"size":[5,5,5],"follows":{follows}}}]}}}}"#
+                ))
+                .expect("the made-up move reads");
+                m.outlives = true;
+                m
+            };
+            let (kept, deleted) = (of(""), of(r#","delete":1"#));
+            assert_eq!([10., 15.].map(|f| kept.sprites(f, anchor).len()), [1, 1], "follows {follows}");
+            assert_eq!([10., 15.].map(|f| deleted.sprites(f, anchor).len()), [1, 0], "follows {follows}");
+        }
+    }
+
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
     /// teeth slope. About the upright it goes on turning as before.
     #[test]
@@ -6160,6 +6387,19 @@ mod tests {
         assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && (at(&shaken, 9.)[0].abs() - 0.1).abs() < 1e-4, "{:?}", at(&shaken, 9.));
         let both = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
         assert!((at(&both, 9.)[0].abs() - 0.1).abs() < 1e-4, "born off to one side it stays there, followed set or not: {:?}", at(&both, 9.));
+    }
+
+    /// BUG-5e1a7c4a: the model steps that begin within the next fifth of a second, by the frame each begins at.
+    #[test]
+    fn a_model_about_to_begin_is_said_ahead_of_its_step() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":20,"to":85,"do":"model","handle":50,"file":"whip"}]},
+              "files":{},"models":{"whip":"models/whip.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.model_begins(7., 0.2).is_empty());
+        assert_eq!(m.model_begins(8., 0.2), vec![20.]);
+        assert!(m.model_begins(20., 0.2).is_empty(), "its step has come");
     }
 
     #[test]
@@ -8103,6 +8343,14 @@ mod tests {
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
     }
 
+    /// BUG-5e1a7c4e: ease 2 runs fast first, ease 1 slow first.
+    #[test]
+    fn ease_2_runs_fast_first_and_ease_1_slow_first() {
+        for (ease, k, done) in [(2, 0.5, 0.75), (1, 0.5, 0.25), (2, 0.25, 0.4375), (1, 0.25, 0.0625), (3, 0.5, 0.5), (2, 1., 1.), (1, 0., 0.)] {
+            assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}");
+        }
+    }
+
     #[test]
     fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
         let at = |ease, k| super::eased(ease, k);
@@ -9732,6 +9980,32 @@ mod stop_fade_tests {
 }
 
 #[cfg(test)]
+mod carried_shot_tests {
+    use super::{Anchor, Made, SIZE};
+
+    /// BUG-5e1a7cb1: a shot by a body the move has put elsewhere, with no place record of its own, was aimed from the body's
+    /// empty spot. It goes from where the body is, along the ground.
+    #[test]
+    fn a_shot_by_a_moved_body_goes_with_it_along_the_ground() {
+        let anchor = |who: usize, _: u32| Anchor { pos: if who == 1 { [0., 0., 10.] } else { [0.; 3] }, yaw: 0. };
+        let of = |more: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{{"at":0,"to":0,"do":"float","who":1,"on":1}},{{"at":5,"to":5,"do":"move_pos","who":1,"pos":[300,200,0],"rate":100}}{more},{{"at":20,"to":20,"do":"camera_to","who":1,"node":6,"pos":[50,0,450],"look":[0,0,0]}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads")
+        };
+        let m = of("");
+        let (shot, stage) = (m.camera(20.).to, m.stage(20., anchor).offset[1]);
+        assert!(stage[0].abs() > 1. && stage[1].abs() > 1., "the body is away from its spot and up: {stage:?}");
+        assert_eq!(m.carried_along(shot, 1, 6, anchor), [stage[0], 0., stage[2]]);
+        assert_eq!(m.carried_along(shot, 0, 6, anchor), [0.; 3], "the other body's point is its own");
+        assert_eq!(m.carried_along(shot, 1, 6 | SIZE, anchor), [0.; 3]);
+        let back = of(r#",{"at":10,"to":10,"do":"move_back","who":1}"#);
+        assert_eq!(back.carried_along(back.camera(20.).to, 1, 6, anchor), [0.; 3], "put back");
+        let placed = of(r#",{"at":20,"to":20,"do":"particle_place","handle":1,"who":1,"node":6,"pos":[0,0,0]}"#);
+        assert_eq!(placed.carried_along(placed.camera(20.).to, 1, 6, anchor), [0.; 3], "a shot with a place record keeps that place");
+    }
+}
+
+#[cfg(test)]
 mod dim_veil_tests {
     use super::{Anchor, Made};
 
@@ -9743,6 +10017,22 @@ mod dim_veil_tests {
         };
         assert!((of("[0.0,0.0,0.05]") - (1. - 0.3_f32.powf(2.2))).abs() < 1e-4, "night blue: {}", of("[0.0,0.0,0.05]"));
         assert!((of("[1.0,0.2,0.0]") - 0.7).abs() < 1e-4, "a bright one is as it was");
+    }
+
+    /// ENDURE's dark red (BUG-5e1a7cb7): the lawn keeps 0.60 of its green in Diamond's film, ours kept 0.79. The alpha leaves
+    /// the same share as over screen values, and over black the veil adds the file's alpha times its colour.
+    #[test]
+    fn diamonds_coloured_veil_keeps_and_adds_what_it_does_over_screen_values() {
+        let of = |colour: &str, alpha: f32| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{{"at":0,"to":0,"do":"screen_colour","colour":{colour},"alpha":{alpha}}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint
+        };
+        let red = of("[0.2,0.0,0.0]", 0.4);
+        assert!((red[3] - (1. - 0.6_f32.powf(2.2))).abs() < 1e-4, "kept: {red:?}");
+        assert!((red[0] * red[3].powf(1. / 2.2) - 0.08).abs() < 1e-4, "added: {red:?}");
+        assert_eq!([red[1], red[2]], [0., 0.]);
+        // a veil near black keeps its colour as the file says it
+        assert!((of("[0.0,0.0,0.05]", 0.7)[2] - 0.05).abs() < 1e-6);
     }
 }
 
@@ -9945,6 +10235,18 @@ mod born_between_two_sizes_tests {
         assert!(between.iter().any(|s| (s - between[0]).abs() > 0.01 * whole), "each its own: {between:?}");
         assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
     }
+
+    /// BUG-5e1a7bb5: a set that leaves its particles fires oftener by its speed (0.1125 m a frame in its own size for each
+    /// time, 1 to 10): the SEAGALLOP's ten times stays, the S.S. ANNE's is once; a row may say its own.
+    #[test]
+    fn a_set_left_behind_fires_oftener_by_its_speed() {
+        let of = |going: f32, more: &str| {
+            let made = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":1000,"steps":[{{"at":0,"to":900,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"every":30,"duration":900,"life":600,"size":[10,10,10]{more}}}]}}}}"#)).expect("reads");
+            made.sprites_stood(299., &Stood::default().left([going, 0., 0.]), |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len()
+        };
+        assert_eq!((of(1.125, ""), of(0.041, ""), of(0.041, r#","left_often":10"#)), (100, 10, 100));
+    }
+
 }
 
 #[cfg(test)]

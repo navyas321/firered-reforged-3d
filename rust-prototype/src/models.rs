@@ -245,6 +245,9 @@ pub(super) struct Model {
     float_waist_m: f32,
     /// The mean height of the waist in the model's chair loop `Sit`, metres (the importer's `sit_waist_m`; 0 without it).
     sit_waist_m: f32,
+    /// Where that loop holds the waist off the model's own axis, metres (x, and z forward): `sit_waist_aside_m`, written only where it
+    /// stands well off it.
+    sit_waist_aside_m: [f32; 2],
     /// The clip this Pokemon plays for each attack motion number from 30 (the importer's `motions`, its row of Let's Go's table; empty
     /// without one).
     motions: Vec<String>,
@@ -2748,6 +2751,12 @@ fn drawn_seat(scenery: &Scenery, laid: Option<&firered_native_prototype::world_l
     let made = laid.map_or((map, cell), |l| l.file_at(map, cell));
     scenery.seat_of(map, id, at[0], at[1], made)
 }
+/// The ground shift (east, south) that puts a sitter's waist back over his own point: his loop's `aside` (model x, z forward), turned
+/// as he faces.
+fn hips_off(aside: [f32; 2], facing: (i32, i32)) -> (f32, f32) {
+    let ([x, z], (fx, fz)) = (aside, (facing.0 as f32, facing.1 as f32));
+    (-(x * fz + z * fx), -(z * fz - x * fx))
+}
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
 fn sit_lift(top: Option<f32>, waist: f32) -> f32 {
@@ -3093,6 +3102,10 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         battle_drawn_m: entry["battle_drawn_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).map(|l| l as f32),
         // (at the file's own size in the manifest)
         float_waist_m: (entry["float_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
+        sit_waist_aside_m: {
+            let scale = entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.);
+            std::array::from_fn(|i| (entry["sit_waist_aside_m"][i].as_f64().filter(|v| v.is_finite()).unwrap_or(0.) * scale) as f32)
+        },
         sit_waist_m: (entry["sit_waist_m"].as_f64().filter(|l| l.is_finite() && *l > 0.).unwrap_or(0.) * entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.)) as f32,
     }
 }
@@ -3890,6 +3903,13 @@ pub(super) fn update(
                                     }
                                     // (his back to the chair's back; a seat without one: as FireRed has him)
                                     seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
+                                    // (and by what his own loop holds the waist aside, BUG-5e1a7c80)
+                                    if root.seated {
+                                        let aside = catalog.0.get(&root.key).map_or([0.; 2], |m| m.sit_waist_aside_m);
+                                        let (east, south) = hips_off(aside, seat_way.unwrap_or(way));
+                                        transform.translation.x += east;
+                                        transform.translation.z += south;
+                                    }
                                     // (and over its seat, not beside it in the cell)
                                     let off = s.world.laid.as_deref().map_or([0.; 2], |l| l.off(&s.game.map, id));
                                     let (east, south) = onto_seat(off, seat.and_then(|s| s.middle));
@@ -6970,3 +6990,7 @@ mod ring_tests {
 #[cfg(test)]
 #[path = "seat_drawn_test.rs"]
 mod seat_drawn_test;
+
+#[cfg(test)]
+#[path = "sitter_hips_test.rs"]
+mod sitter_hips_test;

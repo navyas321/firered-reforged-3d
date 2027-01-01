@@ -654,6 +654,28 @@ def test_an_uneven_sphere_is_turned_as_its_shape_is():
     assert 'tilt' not in ball((1.0, 1.0, 1.0), (90.0, 0.0, 0.0)) and 'tilt' not in ball((0.06, 0.3, 0.06), (0.0, 0.0, 0.0))
 
 
+def test_a_spheres_arc_is_said_to_run_about_its_own_z_and_a_clip_grown_one_keeps_its_turn():
+    """BUG-5e1a7c55: the player takes Unity's arc about the shape's z (a reading); and PERISH SONG's sphere is sized by a clip, so
+    it read 15 m every way when asked how even it is, and lost its quarter turn."""
+    from test_move_particles import system
+    turned = dict(x=90.0, y=0.0, z=0.0)
+
+    def ball(arc):
+        t = system()
+        t['ShapeModule'] = dict(enabled=True, type=0, radius={'value': 15.0}, radiusThickness=0.15, m_Scale=dict(x=0.06, y=0.3, z=0.06), m_Rotation=turned, arc={'value': arc})
+        return bd_particles.emitter('made', t)
+
+    assert ball(180.0)['arc_z'] is True and 'arc_z' not in ball(360.0)
+    shape = dict(type=0, m_Rotation=turned)
+    grown = dict(x=[0.015, 0.06], y=[0.015, 0.3], z=[0.015, 0.06])
+    e = {'shape': 'sphere', 'radius': [1500.0, 1500.0, 1500.0]}
+    bd_particles.grow(e, grown, shape)
+    assert e['tilt'] == [1.5708, 0.0, 0.0], e
+    even = {'shape': 'sphere', 'radius': [1500.0, 1500.0, 1500.0]}
+    bd_particles.grow(even, dict(x=[0.015, 0.06], y=[0.015, 0.06], z=[0.015, 0.06]), shape)
+    assert 'tilt' not in even
+
+
 def _circle(mode, bursts=(8,)):
     from test_move_particles import constant, system
     t = system()

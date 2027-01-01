@@ -12,7 +12,9 @@
 //! size (the picture is 64 pixels, four tiles), else a small ship built of solid shapes in FireRed's colours (the ferry's white hull,
 //! red band and blue deck house).
 use super::{field_screen::Field, models, presentation::Art, SceneCamera, Simulation};
+use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use firered_native_prototype::seagallop as sea;
 use std::collections::HashMap;
@@ -99,6 +101,18 @@ pub(super) fn update(
             let scene = catalog.scene(super::ss_anne_screen::LETS_GO_SHIP);
             let model = c.spawn((SceneRoot(scene), Transform::from_scale(Vec3::splat(sea::SHIP_SCALE)))).id();
             c.entity(ship).add_child(model);
+            // Torn foam at her waterline: the harbour's own strip, hidden until its look is recorded (letsgo_material).
+            let (pos, uv, idx) = sea::hull_foam();
+            let points = pos.len();
+            let foam = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; points])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1., 1., 1., 0.6]; points])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                .with_inserted_indices(Indices::U32(idx));
+            let foam = c.spawn((Mesh3d(meshes.add(foam)), MeshMaterial3d(art.water()), Transform::from_xyz(0., 0.02, 0.), Visibility::Hidden,
+                NotShadowCaster, super::presentation::OuterFoam { map: donor.clone() })).id();
+            c.entity(ship).add_child(foam);
         } else {
             let (white, red, blue) = (solid(&mut materials, [0.93, 0.93, 0.9]), solid(&mut materials, [0.78, 0.2, 0.14]), solid(&mut materials, [0.2, 0.32, 0.62]));
             // The hull, its red band, the deck house and the bow's point: (material, middle, size) in the ship's own place, x along it.
