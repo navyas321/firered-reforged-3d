@@ -5981,6 +5981,19 @@ mod tests {
         assert_eq!([of("letsgo", 1), of("letsgo", 2), of("bdsp", 2)], [18, 9, 18]);
     }
 
+    /// BUG-5e1a7caf (design/hoops-picture-design-1231.md 7.2): a part with a least way counts it while it stands, once a
+    /// picture. Least 2, one each 4 units: one every second picture, ten by frame 40.
+    #[test]
+    fn a_part_that_stands_bears_its_least_way() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}]},
+              "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.25,"way":[2,5]}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.sprites(40., anchor).len(), 10);
+    }
+
     #[test]
     fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
         let m = Made::parse(
