@@ -803,9 +803,9 @@ pub(super) struct MadeModel {
 const MODELS_AHEAD_SECS: f32 = 0.2;
 
 /// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`), and
-/// those of them whose drawing is in hand (`warm_models`).
+/// those of them whose drawing is in hand (`warm_models`); third, the moves (and charges) whose particle parts are (`warm_particles`).
 #[derive(Resource, Default)]
-pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>, pub std::collections::HashSet<String>);
+pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>, pub std::collections::HashSet<String>, pub std::collections::HashSet<(String, bool)>);
 
 /// A held move model drawn once, unseen, when the battle opens; its count of pictures drawn.
 #[derive(Component)]
@@ -821,11 +821,23 @@ fn still_coming(held: &HeldModels, file: &str, failed: bool) -> bool {
     held.0.contains_key(file) && !held.1.contains(file) && !failed
 }
 
+/// Whether the particle parts of the look of `id` are still to be drawn ahead (`warm_particles`).
+fn parts_wanting(held: &HeldModels, id: &str, charging: bool) -> bool {
+    !held.2.contains(&(id.to_string(), charging))
+}
+
+/// The moves whose particle parts are still to be drawn ahead, in their turn: the one on now and those chosen first (they may
+/// be ones neither Pokemon holds), then those the Pokemon on the field hold.
+fn warm_order<'a>(looked: impl Iterator<Item = (&'a String, bool)> + 'a, theirs: impl Iterator<Item = (&'a String, bool)> + 'a, done: &'a std::collections::HashSet<(String, bool)>) -> impl Iterator<Item = (&'a String, bool)> + 'a {
+    looked.chain(theirs).filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
+}
+
 /// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
 /// first moment until each of its models' drawing is in hand. A model whose file failed to load is not coming.
 pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mut director: ResMut<battle_director::Director>) {
     let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
-        made.files_drawn().1.iter().any(|file| {
+        let (id, charging) = director.player.look.as_ref().map_or(("", false), |l| (l.move_id.as_str(), l.charging));
+        parts_wanting(&held, id, charging) || made.files_drawn().1.iter().any(|file| {
             let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
             still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()))
         })
@@ -869,9 +881,9 @@ pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server:
     }
 }
 
-/// A particle part of a held made move drawn once, unseen, when the battle opens; its count of pictures drawn.
+/// A particle part of a made move drawn once, unseen, ahead of it; its count of pictures drawn, and whose look it is.
 #[derive(Component, Clone)]
-pub(super) struct WarmPiece(u32);
+pub(super) struct WarmPiece(u32, (String, bool));
 
 /// One sprite of each particle part a made move lays, the first it bears, a thousandth of a metre at `spot`: enough for each
 /// part's material and pipeline to be built.
@@ -894,41 +906,47 @@ fn warm_sprites(made: &made_move::Made, spot: Vec3) -> Vec<made_move::Sprite> {
 }
 
 /// BUG-5e1a7ca1: each held made move's particle parts are drawn once, unseen, one move a picture, when the battle opens and its
-/// pictures are in. Nothing drew them ahead: SURF's sea came six pictures late on its first use (a reading: its mesh parts'
+/// pictures are in, and the move in hand ahead of the others (`hold_for_parts` waits for it). Nothing drew them ahead: SURF's sea came six pictures late on its first use (a reading: its mesh parts'
 /// pipelines were built then).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn warm_particles(mut c: Commands, screen: Res<battle_screen::Screen>, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>, mut pieces: Query<(Entity, &mut WarmPiece)>,
-    pipelines: Option<Res<super::title_gate::PipelinesIdle>>, depth: Option<Res<super::scene_depth::SceneDepth>>, mut done: Local<std::collections::HashSet<(String, bool)>>, mut made: Local<Made>) {
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>, depth: Option<Res<super::scene_depth::SceneDepth>>, director: Res<battle_director::Director>, mut held: ResMut<HeldModels>, mut done: Local<std::collections::HashSet<(String, bool)>>, mut made: Local<Made>) {
     let idle = pipelines.is_none_or(|p| p.0);
     for (e, mut pictures) in &mut pieces {
         pictures.0 += 1;
         if pictures.0 >= WARM_PICTURES_TO_JUDGE && idle || pictures.0 >= WARM_MODEL_PICTURES || !screen.active {
+            held.2.insert(pictures.1.clone());
             c.entity(e).despawn();
         }
     }
     if !screen.active {
+        held.2.clear();
         done.clear();
         *made = Made::default();
         return;
     }
-    let next = screen.battle.mons.iter().flat_map(|m| &m.moves).flat_map(|id| [(id, false), (id, true)])
-        .filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
-        .find_map(|(id, charging)| Some((id, charging, made_move::plays(id, charging)?)));
+    let looked = director.player.look.as_ref().map(|l| (&l.move_id, l.charging)).into_iter().chain(director.player.moves_to_come());
+    let theirs = screen.battle.mons.iter().flat_map(|m| &m.moves).flat_map(|id| [(id, false), (id, true)]);
+    let next = warm_order(looked, theirs, &done).find_map(|(id, charging)| Some((id.clone(), charging, made_move::plays(id, charging)?)));
     let Some((id, charging, move_made)) = next else { return };
     // Once its pictures are in: a material whose picture is still coming is not drawn and builds nothing.
     let coming = move_made.files_drawn().0.into_iter().any(|picture| {
-        let held = image_of(&mut kit, &server, "letsgo_effects", picture);
-        !server.is_loaded(&held) && !server.load_state(&held).is_failed()
+        let picture = image_of(&mut kit, &server, "letsgo_effects", picture);
+        !server.is_loaded(&picture) && !server.load_state(&picture).is_failed()
     });
     if coming {
         return;
     }
     done.insert((id.clone(), charging));
     let sprites = warm_sprites(move_made, battle_stage::STAGE + Vec3::new(0., 0.6, 0.));
+    // A look with no particle part has nothing to wait for.
+    if sprites.is_empty() {
+        held.2.insert((id.clone(), charging));
+    }
     let depth = depth.map(|d| d.0.clone()).unwrap_or_default();
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", sprites.into_iter().map(|s| (s, &move_made.files)),
-        &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), WarmPiece(0), (&depth, MOVES_FADE, false));
+        &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), WarmPiece(0, (id, charging)), (&depth, MOVES_FADE, false));
 }
 
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
@@ -1500,6 +1518,22 @@ mod moves_stage_tests {
         assert!(!ask(&mut world), "its picture is not read");
         world.resource_mut::<Assets<Image>>().insert(&picture, Image::default()).expect("the picture comes");
         assert!(ask(&mut world));
+    }
+
+    /// BUG-5e1a7c4a: SUPERPOWER's ground ring was missing at its first use and there at the second: the parts were drawn ahead
+    /// only for the moves the two on the field hold. The move in hand goes first, and its look waits for its parts.
+    #[test]
+    fn the_move_in_hand_has_its_parts_drawn_first_and_is_waited_for() {
+        let (tackle, power) = ("MOVE_TACKLE".to_string(), "MOVE_SUPERPOWER".to_string());
+        let mut done = std::collections::HashSet::new();
+        assert_eq!(warm_order([(&power, false)].into_iter(), [(&tackle, false)].into_iter(), &done).next(), Some((&power, false)), "the move in hand, though neither holds it");
+        done.insert((power.clone(), false));
+        assert_eq!(warm_order([(&power, false)].into_iter(), [(&tackle, false)].into_iter(), &done).next(), Some((&tackle, false)), "then theirs");
+        let mut held = HeldModels::default();
+        assert!(parts_wanting(&held, "MOVE_SUPERPOWER", false), "not yet drawn: the look waits");
+        held.2.insert((power.clone(), false));
+        assert!(!parts_wanting(&held, "MOVE_SUPERPOWER", false));
+        assert!(parts_wanting(&held, "MOVE_SUPERPOWER", true), "its charge is a look of its own");
     }
 
     /// BUG-5e1a7c13, seen wrong on #2159: a picture of a .glb is made the render world's alone as it lands, and the extract takes it out of

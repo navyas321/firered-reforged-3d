@@ -2657,6 +2657,14 @@ impl Player {
             }
         }
     }
+    /// The moves this turn still has to show, as (the move, its charge): known from the choice on, ahead of their looks.
+    pub fn moves_to_come(&self) -> impl Iterator<Item = (&String, bool)> {
+        self.queue.iter().filter_map(|beat| match beat {
+            Beat::MoveLook { move_id, plays: true, charging, .. } => Some((move_id, *charging)),
+            _ => None,
+        })
+    }
+
     /// Advance by `dt` game seconds. `confirm` was just pressed; `held` is held. A choice ends `Choose`
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
@@ -4692,6 +4700,22 @@ fainted!".into(), id: None },
             assert!((asked_at - clip_at).abs() < 0.04, "mark {mark}: the clip was asked at {asked_at} s of the look, not {clip_at}");
             assert!((waited - wait).abs() < 0.04, "mark {mark}: the look waited {waited} s, not {wait}");
         }
+    }
+
+    /// BUG-5e1a7c4a: a move is known as soon as it is chosen, its lines still to print: its parts are made ready then.
+    #[test]
+    fn a_chosen_move_is_known_ahead_of_its_look() {
+        let mut p = player_with_boxes();
+        let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_SUPERPOWER".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        p.chosen(turn_beats(&[event], false, "", true));
+        assert!(p.look.is_none(), "not begun yet");
+        assert_eq!(p.moves_to_come().collect::<Vec<_>>(), vec![(&"MOVE_SUPERPOWER".to_string(), false)]);
     }
 
     /// A move is begun as soon as its models are in hand, and no later than two seconds on without them (D-2343): a model that
