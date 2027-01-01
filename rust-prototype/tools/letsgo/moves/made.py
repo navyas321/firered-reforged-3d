@@ -71,7 +71,7 @@ def wear(e, slots):
     picture = e['picture']
     middle = e.pop('middle', None)
     places = e.get('places') or []
-    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance'))
+    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance')) or any(half_round(p) for p in places[:2])
     if 'mesh' not in e or not (e.get('slide') or picture.get('tiles') or own):
         return
     two = [s for s in slots[:2] if s.get('file')]
@@ -86,6 +86,12 @@ def wear(e, slots):
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
     laid(e, slide, two, places, middle)
+
+
+def half_round(place):
+    """Whether a picture's place (`places_of`) turns it half round at its start and no more (no speed, no chance)."""
+    turn = place.get('turn') or ()
+    return len(turn) == 3 and turn[0] == 0 and turn[2] == 0 and abs(abs(turn[1]) - math.pi) < 0.01
 
 
 def laid(e, slide, two, places, middle):
@@ -103,6 +109,12 @@ def laid(e, slide, two, places, middle):
         # the programs read `uv x times - (start + chance + slide x age)`
         at[i] = [round(at[i][n] - place.get('at', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
         chance[i] = [round(place.get('chance', (0, 0))[n] / copies[n], 4) + 0.0 for n in range(2)]
+        # The program turns the place about the picture's middle first, then lays it (BUG-5e1a7cb9, GLARE's rings): half round
+        # is 1 - u, 1 - v, which is the times taken back from the start. Other angles are not laid.
+        if half_round(place):
+            at[i] = [round(at[i][n] + k[n], 4) + 0.0 for n in range(2)]
+            k[0], k[1] = -k[0], -k[1]
+            e['slide'] = slide
     if at != [[0.0, 0.0], [0.0, 0.0]]:
         e['slide_at'] = at
     if chance != [[0.0, 0.0], [0.0, 0.0]]:
