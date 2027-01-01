@@ -418,9 +418,19 @@ fn weather_sequence(kind: u8) -> &'static str {
     ["B_ANIM_WEATHER_END", "B_ANIM_SUN_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_HAIL_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES"].get(usize::from(kind)).copied().unwrap_or("B_ANIM_WEATHER_END")
 }
 
+/// The name its start plays under: the same file whole, its dark with it (`made_move::WEATHER_FILES`).
+fn weather_start(kind: u8) -> &'static str {
+    ["B_ANIM_WEATHER_END", "B_ANIM_SUN_STARTS", "B_ANIM_RAIN_STARTS", "B_ANIM_HAIL_STARTS", "B_ANIM_SANDSTORM_STARTS"].get(usize::from(kind)).copied().unwrap_or("B_ANIM_WEATHER_END")
+}
+
+/// The kind a weather look's id is of; none: not a weather's.
+fn weather_kind(id: &str) -> Option<u8> {
+    (0..5).find(|&k| weather_sequence(k) == id || weather_start(k) == id)
+}
+
 /// Whether a look id is a weather sequence's.
 pub(super) fn is_weather_look(id: &str) -> bool {
-    (0..5).any(|k| weather_sequence(k) == id)
+    weather_kind(id).is_some()
 }
 
 /// (length, row length, hit) of a look in seconds: a weather's sequence that is drawn from its made file (`drawn`) lasts that file.
@@ -435,7 +445,7 @@ fn weather_lengths(id: &str, drawn: Option<&firered_native_prototype::made_move:
 
 /// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
 pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
-    (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
+    weather_kind(id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
 }
 
 /// event_sounds before the side's pan.
@@ -1102,6 +1112,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     let mut drop_wait = false;
     // A change of the weather shows from the line that says it.
     let mut weather = None;
+    // The weather whose start waits for its own command after that line.
+    let mut starting = None;
     // The hit that ends the battle is the turn's last (MO-22).
     let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
@@ -1120,8 +1132,10 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 // An ability's weather has its sequence from its own command after this line: it plays there, once.
                 let own = kind != 0 && events[i + 1..].iter().take_while(|next| !matches!(next, ShowEvent::Line { .. }))
                     .any(|next| matches!(next, ShowEvent::PlayAnimation { anim, .. } if anim == weather_sequence(kind)));
-                if !own {
-                    beats.extend([weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
+                if own {
+                    starting = Some(kind);
+                } else {
+                    beats.extend([weather_look(weather_start(kind)), Beat::UntilLookEnd]);
                 }
             }
         }
@@ -1130,7 +1144,11 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
         }
         match e {
             ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
-            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => beats.extend([weather_look(anim), Beat::UntilLookEnd]),
+            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => {
+                // (the command that starts an ability's weather, or a turn's end)
+                let begins = starting.take_if(|kind| anim == weather_sequence(*kind));
+                beats.extend([weather_look(begins.map_or(anim.as_str(), weather_start)), Beat::UntilLookEnd]);
+            }
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.

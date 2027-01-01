@@ -4121,8 +4121,13 @@ fn stat_way_under(id: &str, own: [bool; 2]) -> Option<&'static str> {
 
 /// Brilliant Diamond's weather sequences, under the names FireRed asks its turn ends by (and the end's, which FireRed has none
 /// for).
-const WEATHER_FILES: [(&str, &str); 5] = [
+const WEATHER_FILES: [(&str, &str); 9] = [
     ("et000", "B_ANIM_WEATHER_END"),
+    // The same files at the weather's start, ours to name: a start and a turn's end differ in what FireRed has of them.
+    ("et001", "B_ANIM_RAIN_STARTS"),
+    ("et002", "B_ANIM_HAIL_STARTS"),
+    ("et003", "B_ANIM_SANDSTORM_STARTS"),
+    ("et004", "B_ANIM_SUN_STARTS"),
     ("et001", "B_ANIM_RAIN_CONTINUES"),
     ("et002", "B_ANIM_HAIL_CONTINUES"),
     ("et003", "B_ANIM_SANDSTORM_CONTINUES"),
@@ -4196,13 +4201,19 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
     Some(made)
 }
 
-/// A weather's line at a turn's end keeps to FireRed's script where Brilliant Diamond's file does otherwise: `General_Sandstorm`
-/// darkens nothing (rain and hail do, and fade back), and no weather takes the health boxes away.
+/// A weather's line keeps to FireRed's script where Brilliant Diamond's file does otherwise: no weather takes the health boxes
+/// away, and at a turn's end `General_Sandstorm` darkens nothing and `General_Sun` brightens the field (toward white, 6 of 16)
+/// where the file darkens it (BUG-5e1a7cab); rain and hail darken and fade back, as their files do. A start keeps its file's dark.
 fn as_fire_red_has_it(name: &str, made: &mut Made) {
-    if !name.ends_with("_CONTINUES") || !WEATHER_FILES.iter().any(|&(_, n)| n == name) {
+    if name == "B_ANIM_WEATHER_END" || !WEATHER_FILES.iter().any(|&(_, n)| n == name) {
         return;
     }
     made.steps.retain(|s| s.what != "gauges" && !(name == "B_ANIM_SANDSTORM_CONTINUES" && s.what.starts_with("screen_colour")));
+    if name == "B_ANIM_SUN_CONTINUES" {
+        for s in made.steps.iter_mut().filter(|s| s.what == "screen_colour") {
+            (s.colour, s.alpha) = ([1.; 3], if s.alpha > 0. { 6. / 16. } else { 0. });
+        }
+    }
 }
 
 /// Takes the folder's made moves for the run (main, before anything draws).
