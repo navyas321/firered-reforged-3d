@@ -625,13 +625,13 @@ def _from_the_far_end(e, keys):
 
 def turned_once(e):
     """A part laid on the place in the whole sheet, turned a quarter by its own controller, on a grid `sheet_said` swapped for a
-    stretched particle: that turn IS the quarter (the program takes the cell first, in the grid as said, then turns about the
-    sheet's middle), so the grid stays as said and the card is not turned again. Twice turned, a card held a slice across every
-    cell: bundles of thin parallel lines (BUG-5e1a7cb0, WHIRLPOOL's hit)."""
+    stretched particle: that turn IS the sheet's (the program takes the cell first, in the grid as said, then turns about the
+    sheet's middle), so the grid stays as said and its cells are not counted from the far end again (the turn lands cell k on
+    column N-1-k). The card's own quarter stays. Swapped too, a card held a slice across every cell: bundles of thin parallel
+    lines (BUG-5e1a7cb0, WHIRLPOOL's hit)."""
     turn = (e.get('places') or [{}])[0].get('turn', [0.0, 0.0])[1]
     if e.get('quarter') and e.get('sheet') and abs(math.sin(turn)) > 0.9:
         e['sheet'] = e['sheet'][::-1]
-        e.pop('quarter')
         e.pop('reversed', None)
 
 

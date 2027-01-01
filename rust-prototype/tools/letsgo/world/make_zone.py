@@ -2414,7 +2414,7 @@ def flat_ledges(zone, made):
     """The `ledges` rows a place Let's Go lacks asks for itself: FireRed's ledge with no lower ground beyond it (under trees no walk above it
     was raised: SIX ISLAND's between the Center and the Mart, BUG-5e1a7c73) wears the lip a hop wears, else nothing was drawn there. `made`: the
     rows the layers ask already."""
-    if zone.get('source') or zone.get('kind') not in ('town', 'route'):
+    if zone.get('source') or zone.get('kind') not in ('town', 'route', 'cave'):
         return []
     ways = {mark: way for way, (mark, _) in LEDGE_WAYS.items()}
     held = {tuple(r['cell']) for r in made}
@@ -6358,8 +6358,10 @@ def to_colour(pixels, want):
 
 
 def cave_colours(world, zone, rows, floor=None):
-    """`rows` with the walls of an added cave in FireRed's colours: its tops and its faces each stand over its floor's, colour by colour in
-    linear light, as FireRed's tiles do over its floor tile (dress.json `cave_colours`, BUG-5e1a7c4c). Only the wall pieces' pictures change;
+    """`rows` with the walls of an added cave in FireRed's colours: its tops and its faces each keep the hue of FireRed's own tiles and stand
+    over the floor's LIGHT as those do over FireRed's floor tile (dress.json `cave_colours`: the tile's colour in linear light over that
+    floor's luminance, BUG-5e1a7c4c). Only the light comes from the floor: FireRed's rock over a floor of another hue stays its own colour,
+    where the quotient colour by colour laid on our floor stood pink. Only the wall pieces' pictures change;
     a wall model's own hued corner colours, another cave's paint, are not worn. `floor`: the floor's colour in linear light where it is not
     the rows' own (a second dress's set floor)."""
     with open(DRESS, encoding='utf-8') as f:
@@ -6400,6 +6402,7 @@ def cave_colours(world, zone, rows, floor=None):
             break
     if not floor:
         return rows
+    light = 0.2126 * floor[0] + 0.7152 * floor[1] + 0.0722 * floor[2]
     made, out = {}, []
     for row in rows:
         if row.get('dress') == FLOOR or 'model' not in row:
@@ -6412,7 +6415,7 @@ def cave_colours(world, zone, rows, floor=None):
                 for _, slot, texture in slots(j):
                     if kind not in want or slot not in names or texture in changed:
                         continue
-                    pixels = to_colour(pixels_of(j, texture), [want[kind][c] * floor[c] for c in range(3)])
+                    pixels = to_colour(pixels_of(j, texture), [want[kind][c] * light for c in range(3)])
                     folder = tempfile.mkdtemp()
                     try:
                         Image.fromarray(pixels.astype(np.uint8), 'RGBA').save(os.path.join(folder, 'cave_colour.png'))
