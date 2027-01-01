@@ -1869,11 +1869,13 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
         return out;
     }
     let (mut before, mut was, mut gone, mut fired) = (start, at(start), 0., 0u32);
+    // A file that holds the way between two words counts it once a picture of the game, two of the move's frames.
+    let step = if e.way[1] > 0. { 2. } else { 1. };
     while before < end {
-        let now = (before + 1.).min(end);
+        let now = (before + step).min(end);
         let there = at(now);
         let mut moved = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT;
-        // The file holds the way counted in a frame between two words (D-2332); what is born of it lies along the frame's whole way.
+        // The file holds the way counted in a picture between two words (D-2332); what is born of it lies along the picture's whole way.
         // One that stands still bears none.
         if e.way[1] > 0. && moved > 1e-3 {
             moved = moved.max(e.way[0]).min(e.way[1]);
