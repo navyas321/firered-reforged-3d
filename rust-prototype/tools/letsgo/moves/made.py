@@ -2081,15 +2081,33 @@ def bd_pictures(files, images, out_dir):
                         e['picture']['third']['linear'] = True
 
 
-def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None):
+# The moves whose strike comes turns later by a script of its own (FUTURE SIGHT, DOOM DESIRE): their `_attack` sequence is no second
+# turn of the move.
+DELAYED_STRIKES = (248, 353)
+
+
+def bd_strikes(names):
+    """The two-turn moves of Brilliant Diamond's sequence files `names`: those with an `ew<number>_attack`, their strike (the file
+    without is their first turn), as Let's Go's."""
+    return {int(m.group(1)) for m in (re.fullmatch(r'ew(\d{3})_attack', n) for n in names) if m} - set(DELAYED_STRIKES)
+
+
+def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, gated=False, grids=None, strikes=()):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip, looks),
-    None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
+    None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made. A move of `strikes`
+    (`bd_strikes`) has two files: `ew<number>_attack` makes <number>.json, `ew<number>` its first turn, <number>_charge.json."""
     done, absent, read, left = [], set(), [], {}      # `left` {number: why} of the moves not made, said last
+    wanted = []
     for number in moves:
+        if number in strikes:
+            wanted += [(number, str(number), 'ew%03d_attack' % number), (number, '%d_charge' % number, number)]
+        else:
+            wanted.append((number, str(number), number))
+    for number, into, name in wanted:
         try:
-            commands = sequence(number)
+            commands = sequence(name)
             if gated and bd.empty(commands):               # a label alone: the game has no such move
                 continue
             move = bd.convert(commands, number)
@@ -2135,9 +2153,11 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         except Exception as e:                          # the move keeps our look; Setup goes on
             left[number] = '%s %s' % (type(e).__name__, e)
             continue
-        read.append((number, move, files, models, animated, looks))
+        read.append((number, into, move, files, models, animated, looks))
     # Written when every move is read: what one move's system says of a picture settles another's stretched sheet.
-    for number, move, files, models, animated, looks in read:
+    for number, into, move, files, models, animated, looks in read:
+        if number in strikes and number in left:       # one turn alone would play the charge as the hit
+            continue
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
@@ -2149,10 +2169,16 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if why:
             left[number] = '; '.join(sorted(why))
             continue
-        with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
+        with open(os.path.join(out_dir, 'made', into + '.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated,
                        **({'looks': looks} if looks else {})}, f, separators=(',', ':'))
-        done.append(number)
+        if number not in done:
+            done.append(number)
+    for number in [n for n in strikes if n in left and n in moves]:      # a turn left out takes the other with it
+        for name in ('%d.json' % number, '%d_charge.json' % number):
+            if os.path.isfile(os.path.join(out_dir, 'made', name)):
+                os.remove(os.path.join(out_dir, 'made', name))
+        done = [n for n in done if n != number]
     if absent:
         print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
     if left:
@@ -2241,9 +2267,9 @@ def make_bd_from(romfs, out_dir, moves=None):
         with open(os.path.join(assets, *parts), 'rb') as f:
             return f.read()
 
-    def sequence(number):
-        with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
-            return bd.load(f.read())
+    sequence = sequence_of(romfs)
+    folder = os.path.join(romfs, *SEQUENCES.split('/'))
+    there = os.listdir(folder) if os.path.isdir(folder) else ()
 
     grids = {}
 
@@ -2268,9 +2294,8 @@ def make_bd_from(romfs, out_dir, moves=None):
             with open(os.path.join(out_dir, 'effects.json'), encoding='utf-8') as f:
                 lets_go = {int(k) for k in json.load(f)['moves']}
             lets_go |= set(BORROWED_MOVES)               # written from Let's Go's own, not Brilliant Diamond's to make
-        folder = os.path.join(romfs, *SEQUENCES.split('/'))
-        moves = bd_numbers(os.listdir(folder) if os.path.isdir(folder) else (), lets_go)
-    done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated',
+        moves = bd_numbers(there, lets_go)
+    done = make_bd(sequence, system, out_dir, moves, model=model, gated=setups and SETUP_MOVES == 'gated', strikes=bd_strikes(there),
                    sounds=wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')), "Brilliant Diamond's"), grids=grids)
     if setups:
         prune(out_dir, 'bdsp', set(done))
@@ -2297,7 +2322,7 @@ def needed_bd(game):
     # Once widened, every sequence's files: which of them Let's Go has is not known where this is asked.
     for number in listed(game):
         stem = 'ew%03d' % number
-        want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
+        want += [p for p in game.list(SEQUENCES + '/' + stem) if p.endswith((stem, stem + '_attack'))]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
     want += [p for stem in WEATHER_SEQUENCES for p in game.list(SEQUENCES + '/' + stem) if p.endswith(stem)]
     standing = {stem for _, stem in WEATHERS}

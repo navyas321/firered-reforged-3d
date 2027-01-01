@@ -1,0 +1,7 @@
+{
+  "id": "moves-two-turn-strike",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond move of two turns plays its own scene on each turn",
+  "gains": "Dive, Bounce and Phantom Force strike the foe on their second turn instead of repeating the first",
+  "at": "2.3.3"
+}
