@@ -129,10 +129,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r004d0102": {
    "colour": [
@@ -141,10 +141,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r004d0103": {
    "colour": [
@@ -153,10 +153,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Mt. Moon, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r010d0101": {
    "colour": [
@@ -165,10 +165,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Rock Tunnel, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Rock Tunnel, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r010d0102": {
    "colour": [
@@ -177,10 +177,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Rock Tunnel, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Rock Tunnel, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r023d0101": {
    "colour": [
@@ -189,10 +189,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r023d0102": {
    "colour": [
@@ -201,10 +201,10 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r023d0103": {
    "colour": [
@@ -213,21 +213,21 @@
     0
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 17.42,
    "density": 0.856,
    "dress": true,
-   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at about 17 cells from the eye (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
+   "read off a frame": "Victory Road, black by depth: the floor's light falls in a straight line to nothing at 19 cells from the eye (D-2352: the picture's top edge is at 18.0) (seven frames of three dark caves, BUG-5e1a7c86; the caves' light is CAVE_CLEAR under it)"
   },
   "r011d0101": {
    "colour": [
-    0.502,
-    0.424,
-    0.267
+    0.574,
+    0.485,
+    0.309
    ],
    "near": 8.0,
-   "far": 15.7,
+   "far": 13.0,
    "density": 0.5,
-   "read off a frame": "Diglett's Cave, pale sand 128,108,68, lighter with depth, about half at the picture's top (one frame, serebii-kanto-lgpe-41, rough: BUG-5e1a7c88)"
+   "read off a frame": "Diglett's Cave, pale sand toward 146,124,79 (linear light 0.21, the hue of 128,108,68), whole at 18 cells of depth: fitted to the floor's light on serebii-kanto-lgpe-41 at depths 10 to 15.2 (BUG-5e1a7c88)"
   }
  }
 }

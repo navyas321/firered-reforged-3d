@@ -375,14 +375,18 @@ fn modulate(damage: &mut i64, result: &mut u8, mul: u8, power: u32) {
     }
 }
 
+/// A move that takes a turn before the one that hits (BIDE too: its first turn stores).
+fn two_turn(effect: &str) -> bool {
+    matches!(effect, "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE")
+}
+
 /// AttacksThisTurn (battle_script_commands.c 7846-7863) == 2: not a charging turn of a two-turn move (SOLAR BEAM in sun attacks at once).
 fn attacks_this_turn(b: &Battle, data: &BattleData, r: &Run) -> bool {
     let effect = data.moves.get(&r.move_id).map_or("", |m| m.effect.as_str());
     if effect == "EFFECT_SOLAR_BEAM" && b.weather & WEATHER_SUN != 0 {
         return true;
     }
-    let two_turn = matches!(effect, "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE");
-    !(two_turn && r.hit_marker & hit_marker_bit("HITMARKER_CHARGING").unwrap_or(0) != 0)
+    !(two_turn(effect) && r.hit_marker & hit_marker_bit("HITMARKER_CHARGING").unwrap_or(0) != 0)
 }
 
 /// Cmd_typecalc's walk over gTypeEffectiveness for a move of `move_type` against `types` (the second only when it
@@ -4850,10 +4854,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, Then::CursorCall("BattleScript_TookAttack"))?;
                     continue;
                 }
-                let two_turns = matches!(
-                    r.mv.effect.as_str(),
-                    "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE"
-                );
+                let two_turns = two_turn(&r.mv.effect);
                 // MA-3 part 1: a move that breaks PROTECT (the row's breaks_protect: FEINT) lifts it here, where PROTECT
                 // would stop the move, and says so; the move goes on.
                 if b.protected[r.foe] && r.foe != actor && data.moves.get(&r.move_id).is_some_and(|m| m.breaks_protect) {
@@ -5207,7 +5208,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // before its animation, and choosetwoturnanim picks the animation's half by it).
                 let charging = plays
                     && r.anim_turn == 0
-                    && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE");
+                    && two_turn(&r.mv.effect);
                 // The turn number the animation plays for (gAnimMoveTurn: the controller is handed gBattleScripting.animTurn before
                 // it counts up): the move's own sounds pick their turn by it (ML-6).
                 let turn = r.anim_turn;
@@ -7164,7 +7165,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let moves = b.mons[actor].moves.clone();
                 let two_turn = |m: &str| {
                     data.moves.get(m).is_some_and(|mv| {
-                        matches!(mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE")
+                        two_turn(&mv.effect)
                     })
                 };
                 let mut unusable = 0u8;
@@ -7210,7 +7211,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let landed = b.last_landed[actor].clone();
                 let two_turn = |m: &str| {
                     data.moves.get(m).is_some_and(|mv| {
-                        matches!(mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE")
+                        two_turn(&mv.effect)
                     })
                 };
                 let fails = match landed.as_deref() {
@@ -18257,6 +18258,30 @@ pub(crate) mod tests {
             b.play(&d2, 1).unwrap();
             assert_eq!(charging(&b), Some(false), "{m}: {:?}", b.log);
         }
+    }
+
+    /// BUG-5e1a7c9f: BIDE's first turn played the unleash's file (its user left the picture). The first turn says it is the
+    /// charge, the turn between plays nothing and the unleash is the move itself.
+    #[test]
+    fn bides_first_turn_says_it_is_the_charge() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let (mut b, d2) = engine_battle(&d, &all, 5, &["MOVE_BIDE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        for side in 0..2 {
+            b.mons[side].stats[0] = 999;
+            b.mons[side].hp = 999;
+        }
+        let charging = |b: &Battle| b.show_events().iter().find_map(|e| match e { crate::show::ShowEvent::AttackAnimation { side: 0, charging, .. } => Some(*charging), _ => None });
+        let mut told = vec![];
+        for _ in 0..4 {
+            b.play(&d2, 0).unwrap();
+            told.push(charging(&b));
+            if told.last() == Some(&Some(false)) {
+                break;
+            }
+        }
+        assert_eq!((told.first(), told.last()), (Some(&Some(true)), Some(&Some(false))), "{told:?} {:?}", b.log);
+        assert!(told.len() > 2 && told[1..told.len() - 1].iter().all(Option::is_none), "the turns between play nothing: {told:?}");
     }
 
     /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's

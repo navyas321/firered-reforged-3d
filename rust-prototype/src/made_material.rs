@@ -350,7 +350,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (alpha < -p.added.w) {
             discard;
         }
-        return vec4<f32>(colour * alpha, 1.0);
+        return vec4<f32>(colour * select(alpha, 1.0, p.kill.z < -0.5), 1.0);
     }
     // kill.z: a cover, its colour times its alpha in the place of what is behind.
     if (p.kill.z > 0.5) {
@@ -643,6 +643,102 @@ fn a_mesh_shown_from_inside_loses_its_near_faces_alone() {
     assert_eq!((culled(false), culled(true)), (None, Some(bevy::render::render_resource::Face::Front)));
 }
 
+const TURNED_SHADER: Handle<Shader> = uuid_handle!("9a4c2e17-3b58-4d06-a1f9-5e8b7c0d2a63");
+
+/// The points' stage of a Let's Go mesh particle (BUG-5e1a7bf7, D-2349, design/solar-beam-green-design-1231.md): the game's program
+/// turns a mesh's normal by the particle's own axes, each one long, and the part's size goes into its place alone. Bevy's own
+/// divides the normal by the size, and SOLAR BEAM's beam, twelve times as long as it is wide, was all rim.
+pub(super) const TURNED_WGSL: &str = r#"#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip}
+#import bevy_pbr::forward_io::{Vertex, VertexOutput}
+
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_NORMALS
+    var x = world_from_local[0].xyz;
+    var y = world_from_local[1].xyz;
+    var z = world_from_local[2].xyz;
+    // (an axis of no length is the other two's cross)
+    if (dot(x, x) < 1e-12) {
+        x = cross(y, z);
+    }
+    if (dot(y, y) < 1e-12) {
+        y = cross(z, x);
+    }
+    if (dot(z, z) < 1e-12) {
+        z = cross(x, y);
+    }
+    out.world_normal = normalize(normalize(x) * vertex.normal.x + normalize(y) * vertex.normal.y + normalize(z) * vertex.normal.z);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+    return out;
+}
+"#;
+
+/// `TURNED_WGSL`'s normal, for the tests: `n` by the model's three axes, each made one long.
+#[cfg(test)]
+fn turned_normal(axes: Mat3, n: Vec3) -> Vec3 {
+    let [mut x, mut y, mut z] = [axes.x_axis, axes.y_axis, axes.z_axis];
+    if x.length_squared() < 1e-12 {
+        x = y.cross(z);
+    }
+    if y.length_squared() < 1e-12 {
+        y = z.cross(x);
+    }
+    if z.length_squared() < 1e-12 {
+        z = x.cross(y);
+    }
+    (x.normalize() * n.x + y.normalize() * n.y + z.normalize() * n.z).normalize()
+}
+
+#[cfg(test)]
+mod turned_normal_tests {
+    use super::turned_normal;
+    use bevy::math::{Mat3, Quat, Vec3};
+    use firered_native_prototype::made_move::view_fade_at;
+
+    /// SOLAR BEAM's beam: its size, one of its mesh's normals, flying at the eye and away from it.
+    const SIZE: Vec3 = Vec3::new(1.323, 11.928, 0.882);
+    const N: Vec3 = Vec3::new(0., -0.351, 0.936);
+
+    #[test]
+    fn a_lets_go_meshs_normal_is_turned_and_never_sized() {
+        let normal = turned_normal(Mat3::from_diagonal(SIZE), N);
+        let facing = normal.dot(Vec3::new(0., 0.936, 0.351)).abs();
+        assert!(facing < 0.005, "{facing}");
+        assert!((view_fade_at([1., 0.1], facing) - 1.).abs() < 0.005 && view_fade_at([0., 2.], facing) < 0.005);
+        let away = normal.dot(Vec3::new(0., -0.936, 0.351)).abs();
+        assert!((away - 0.66).abs() < 0.01, "{away}");
+    }
+
+    #[test]
+    fn an_even_size_gives_the_same_normal_either_way() {
+        let axes = Mat3::from_quat(Quat::from_euler(bevy::math::EulerRot::XYZ, 0.4, -1.1, 2.0)) * Mat3::from_diagonal(Vec3::splat(2.));
+        let inverse_transpose = (axes.inverse().transpose() * N).normalize();
+        assert!((turned_normal(axes, N) - inverse_transpose).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_size_with_a_nothing_in_it_still_gives_a_normal_one_long() {
+        let normal = turned_normal(Mat3::from_diagonal(Vec3::new(0.02, 11.9, 0.)), N);
+        assert!(normal.is_finite() && (normal.length() - 1.).abs() < 1e-5, "{normal:?}");
+    }
+}
+
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
@@ -650,6 +746,7 @@ pub(super) struct TwoKey {
     through: bool,
     inside: bool,
     near: bool,
+    turned: bool,
     takes: bool,
     floors: bool,
     blend: Blend,
@@ -657,7 +754,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, turned: m.turned, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -686,6 +783,8 @@ pub(super) struct TwoColour {
     pub inside: bool,
     /// A mesh that draws its near faces alone.
     pub near: bool,
+    /// A Let's Go mesh: its normal is turned only (`TURNED_WGSL`).
+    pub turned: bool,
     /// The part's blend: the pipeline's own where the file states one (`file_blend`).
     pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -723,6 +822,9 @@ impl Material for TwoColour {
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         // A mesh particle is seen from both sides, but for one whose file cuts its near faces.
         descriptor.primitive.cull_mode = cull_of(key.bind_group_data.inside, key.bind_group_data.near);
+        if key.bind_group_data.turned {
+            descriptor.vertex.shader = TURNED_SHADER;
+        }
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
@@ -1248,6 +1350,7 @@ pub(super) fn bend_plugin() -> MaterialPlugin<Bend> {
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(BEND_SHADER.id(), Shader::from_wgsl(BEND_WGSL, "made_bend.wgsl"));
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "made_two_colour.wgsl"));
+    let _ = shaders.insert(TURNED_SHADER.id(), Shader::from_wgsl(TURNED_WGSL, "made_turned.wgsl"));
     let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
 }
 
@@ -1329,6 +1432,13 @@ mod cut_tests {
 
     /// ComboAMinusOneMinusA0MulTwo, as Let's Go's own program has it: twice what the particle's and the picture's alpha pass one.
     /// A sliding mesh whose file adds the second picture's alpha, or takes it away, is not multiplied by it.
+    /// BUG-5e1a7c4e: under a test, a part of blend one and zero (`kill.z` below nothing) keeps its colour whole; one of source
+    /// alpha and zero takes it times its alpha.
+    #[test]
+    fn a_tested_part_of_one_and_zero_keeps_its_colour_whole() {
+        assert!(super::WGSL.contains("return vec4<f32>(colour * select(alpha, 1.0, p.kill.z < -0.5), 1.0);"));
+    }
+
     #[test]
     fn a_second_pictures_alpha_is_added_where_the_file_says_so() {
         assert!(super::WGSL.contains("if (p.join.x > 1.5) {\n        t.a = clamp(one.a - two.a, 0.0, 1.0);\n    } else if (p.join.x > 0.5) {\n"));

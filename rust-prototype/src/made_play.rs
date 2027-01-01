@@ -4,6 +4,7 @@
 use super::screen_layer::{layer_of, MadeScreen};
 #[cfg(test)]
 use super::screen_layer::SCREEN_LAYER;
+use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
@@ -84,10 +85,16 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// A body's size for a move's set or model sized by it: the Pokemon's battle size where its file says one, else the height it is
-/// drawn at. Whole: made_move.rs holds it to 1 but for DIG's earth (`effect_size`).
-fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
-    battle.unwrap_or(height)
+/// What a move asks of a Pokemon's size for its sized shot, set or model: all take the one measure (D-2347).
+fn sized(node: u32, measure: f32) -> Option<Anchor> {
+    (node & (made_move::SHOT | made_move::BATTLE) != 0).then_some(Anchor { pos: [0., measure, 0.], yaw: 0. })
+}
+
+/// Where a camera's shot takes a Pokemon's point to be: the place its own frame's record took where it has such a twin, else
+/// `still`'s.
+fn hung(placed: &made_move::Stood, shot: Option<Shot>, who: usize, node: u32, still: impl Fn() -> Anchor) -> Anchor {
+    let sized = node & (made_move::SIZE | made_move::SHOT) != 0;
+    shot.and_then(|s| s.twin).filter(|_| !sized).and_then(|frame| placed.held_at(frame, who, node)).unwrap_or_else(still)
 }
 
 /// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
@@ -241,6 +248,44 @@ pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, f32,
         }
     }
     views
+}
+
+/// A box wider than this is a move's ground or dome about the field, not a thing that passes through somebody.
+const PASSING_M: f32 = 8.;
+
+/// A part of a model in the world: its mesh's box (a joint or an empty node: its own point).
+fn world_box(at: &GlobalTransform, held: Option<&Aabb>) -> (Vec3, Vec3) {
+    let Some(b) = held else { return (at.translation(), at.translation()) };
+    let (centre, half) = (Vec3::from(b.center), Vec3::from(b.half_extents));
+    (0..8).map(|i| at.transform_point(centre + half * Vec3::new(if i & 1 == 0 { -1. } else { 1. }, if i & 2 == 0 { -1. } else { 1. }, if i & 4 == 0 { -1. } else { 1. })))
+        .fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)))
+}
+
+/// Whether the box from `low` to `high` passes through the body of a person standing at `feet` (his ankles and the ground
+/// under them are not it).
+fn passes_through(low: Vec3, high: Vec3, feet: Vec3) -> bool {
+    let across = Vec2::new(high.x - low.x, high.z - low.z);
+    let nearest = Vec2::new(feet.x, feet.z).clamp(Vec2::new(low.x, low.z), Vec2::new(high.x, high.z));
+    across.max_element() <= PASSING_M && nearest.distance(Vec2::new(feet.x, feet.z)) <= battle_stage::PERSON_RADIUS
+        && high.y > feet.y + 0.15 && low.y < feet.y + battle_stage::trainer_height(None)
+}
+
+/// Those a move's model has passed through while its file has the trainers away: away until it gives them back.
+#[derive(Default)]
+pub(super) struct Passed(std::collections::HashSet<Entity>);
+
+impl Passed {
+    /// Whether `who` is away this picture; `trainers`: the file shows them; `struck`: a model is in him now.
+    fn away(&mut self, who: Entity, trainers: bool, struck: impl FnOnce() -> bool) -> bool {
+        if trainers {
+            self.0.remove(&who);
+            return false;
+        }
+        if !self.0.contains(&who) && struck() {
+            self.0.insert(who);
+        }
+        self.0.contains(&who)
+    }
 }
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
@@ -538,7 +583,7 @@ fn a_step_starts_from_where_the_view_is() {
 #[test]
 fn an_offset_on_the_battle_s_view_draws_back_and_up() {
     let home = (Vec3::new(3., 1., 6.), Vec3::new(0.6, 1., 2.8), 30f32.to_radians());
-    let blizzard = Shot { who: 0, node: 0, eye: [0., 50., 200.], look: [0.; 3], fov: 30., own: true };
+    let blizzard = Shot { who: 0, node: 0, eye: [0., 50., 200.], look: [0.; 3], fov: 30., own: true, twin: None };
     let (eye, look, lens) = shot_pose(Some(blizzard), |_, _| Anchor { pos: [0.; 3], yaw: std::f32::consts::PI }, home);
     assert!(eye.distance(Vec3::new(4.2, 1.5, 7.6)) < 0.001, "{eye}");
     assert!(look.distance(home.1) < 0.001 && (lens - home.2).abs() < 1e-5, "{look} {lens}");
@@ -573,13 +618,41 @@ fn a_body_that_hops_moves_no_view() {
     }
 }
 
+/// BUG-5e1a7bb2 (D-2347): SWORDS DANCE's swords and the shot on them are times one figure; SCYTHER, CLEFABLE, GEODUDE, CUBONE.
+#[test]
+fn a_sized_effect_and_a_sized_shot_take_one_measure() {
+    for measure in [1.50_f32, 1.30, shot_measure(0.55, Some(1.2), Some(0.377)), 0.53] {
+        for node in [made_move::SIZE | made_move::BATTLE, made_move::SIZE | made_move::SHOT] {
+            assert_eq!(sized(node, measure).map(|a| a.pos[1]), Some(measure), "{node:x}");
+        }
+    }
+    assert!(sized(made_move::SIZE, 1.5).is_none() && sized(5, 1.5).is_none());
+}
+
+/// D-2347 (2): a shot and a set naming one Pokemon, point and frame hang on one place, taken once at that frame.
+#[test]
+fn a_shot_and_an_effect_of_one_point_and_frame_hang_on_one_place() {
+    let m = steps(r#"{"at":10,"to":10,"do":"camera_to","who":0,"node":6,"pos":[200,0,200],"look":[60,40,0],"by_size":1},
+        {"at":10,"to":10,"do":"particle_place","handle":1,"who":0,"node":6,"pos":[0,60,0],"by_size":1},
+        {"at":20,"to":20,"do":"camera_to","who":0,"node":6,"pos":[50,0,450],"look":[0,0,0]}"#);
+    let (at_ten, at_first) = (Anchor { pos: [0., 1., 1.2], yaw: 0. }, Anchor { pos: [0., 1., 0.], yaw: 0. });
+    let mut placed = made_move::Stood::default();
+    placed.take((1, 0), &m, 10., |_, _| at_ten);
+    let shot = m.camera(10.).to;
+    assert_eq!(hung(&placed, shot, 0, 6, || at_first).pos, at_ten.pos, "the swords' own place");
+    // (moved on since: the same one place)
+    placed.take((1, 0), &m, 15., |_, _| at_first);
+    assert_eq!(hung(&placed, shot, 0, 6, || at_first).pos, at_ten.pos);
+    assert_eq!(hung(&placed, m.camera(20.).to, 0, 6, || at_first).pos, at_first.pos, "a shot with no twin keeps the look's first point");
+}
+
 /// BUG-5e1a7c57: GEODUDE (0.55 m, a battle size of 1.2, drawn 0.377 by Let's Go) filled the picture in LEECH LIFE.
 #[test]
 fn a_sized_shot_stands_by_the_battle_size() {
     assert!((shot_measure(0.55, Some(1.2), Some(0.377)) - 1.751).abs() < 0.005);
     assert!((shot_measure(0.7, Some(0.62), Some(0.622)) - 0.7).abs() < 0.007, "BULBASAUR: no change");
     assert_eq!(shot_measure(0.4, None, None), 0.4);
-    let row = Shot { who: 1, node: 5 | made_move::SIZE, eye: [100., 80., 250.], look: [0., 20., 0.], fov: 0., own: false };
+    let row = Shot { who: 1, node: 5 | made_move::SIZE, eye: [100., 80., 250.], look: [0., 20., 0.], fov: 0., own: false, twin: None };
     let anchor = |_: usize, node: u32| Anchor { pos: if node & made_move::SIZE != 0 { [0., shot_measure(0.55, Some(1.2), Some(0.377)), 0.] } else { [0., 0.275, 0.] }, yaw: 0. };
     let (eye, _, lens) = shot_pose(Some(row), anchor, (Vec3::ZERO, Vec3::Z, 0.6));
     let far = eye.distance(Vec3::new(0., 0.275, 0.));
@@ -756,6 +829,68 @@ pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server:
             c.spawn((model, WarmModel(0), SceneRoot(scene), at));
         }
     }
+}
+
+/// A particle part of a held made move drawn once, unseen, when the battle opens; its count of pictures drawn.
+#[derive(Component, Clone)]
+pub(super) struct WarmPiece(u32);
+
+/// One sprite of each particle part a made move lays, the first it bears, a thousandth of a metre at `spot`: enough for each
+/// part's material and pipeline to be built.
+fn warm_sprites(made: &made_move::Made, spot: Vec3) -> Vec<made_move::Sprite> {
+    let anchor = |who: usize, _: u32| made_move::Anchor { pos: [spot.x, spot.y, spot.z + if who == 0 { 1. } else { -1. }], yaw: 0. };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for frame in (0..=made.end as u32).step_by(4) {
+        for mut s in made.sprites(frame as f32, anchor) {
+            if seen.insert((s.file.clone(), s.emitter)) {
+                (s.pos, s.size, s.deep) = (spot.to_array(), s.size.map(|v| v.signum() * 0.001), 0.001);
+                s.rgba[3] = 1.;
+                s.strip.clear();
+                s.strip_wide.clear();
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// BUG-5e1a7ca1: each held made move's particle parts are drawn once, unseen, one move a picture, when the battle opens and its
+/// pictures are in. Nothing drew them ahead: SURF's sea came six pictures late on its first use (a reading: its mesh parts'
+/// pipelines were built then).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn warm_particles(mut c: Commands, screen: Res<battle_screen::Screen>, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>, mut pieces: Query<(Entity, &mut WarmPiece)>,
+    pipelines: Option<Res<super::title_gate::PipelinesIdle>>, depth: Option<Res<super::scene_depth::SceneDepth>>, mut done: Local<std::collections::HashSet<(String, bool)>>, mut made: Local<Made>) {
+    let idle = pipelines.is_none_or(|p| p.0);
+    for (e, mut pictures) in &mut pieces {
+        pictures.0 += 1;
+        if pictures.0 >= WARM_PICTURES_TO_JUDGE && idle || pictures.0 >= WARM_MODEL_PICTURES || !screen.active {
+            c.entity(e).despawn();
+        }
+    }
+    if !screen.active {
+        done.clear();
+        *made = Made::default();
+        return;
+    }
+    let next = screen.battle.mons.iter().flat_map(|m| &m.moves).flat_map(|id| [(id, false), (id, true)])
+        .filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
+        .find_map(|(id, charging)| Some((id, charging, made_move::plays(id, charging)?)));
+    let Some((id, charging, move_made)) = next else { return };
+    // Once its pictures are in: a material whose picture is still coming is not drawn and builds nothing.
+    let coming = move_made.files_drawn().0.into_iter().any(|picture| {
+        let held = image_of(&mut kit, &server, "letsgo_effects", picture);
+        !server.is_loaded(&held) && !server.load_state(&held).is_failed()
+    });
+    if coming {
+        return;
+    }
+    done.insert((id.clone(), charging));
+    let sprites = warm_sprites(move_made, battle_stage::STAGE + Vec3::new(0., 0.6, 0.));
+    let depth = depth.map(|d| d.0.clone()).unwrap_or_default();
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", sprites.into_iter().map(|s| (s, &move_made.files)),
+        &Transform::IDENTITY, std::iter::empty(), std::iter::empty(), std::iter::empty(), WarmPiece(0), (&depth, MOVES_FADE, false));
 }
 
 /// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
@@ -940,15 +1075,43 @@ fn judged(from_home: bool, from: View, to: View) -> Vec<View> {
     if from_home { vec![to] } else { vec![from, to] }
 }
 
+/// Whether the file hides a body from the shot in this frame: a trainer by his side (`unseen`), the user or the target (`visible`, by
+/// who), any other Pokemon (`others`). Never one the shot is placed by (`named`), hidden or not.
+fn hidden_from_shot(battler: Option<usize>, trainer: Option<usize>, sides: [usize; 2], named: [usize; 2], unseen: [bool; 2], visible: [bool; 2], others: bool) -> bool {
+    if let Some(side) = trainer {
+        return unseen[side.min(1)];
+    }
+    battler.filter(|b| !named.contains(b)).is_some_and(|b| sides.iter().position(|&s| s == b).map_or(!others, |who| !visible[who]))
+}
+
+/// The stage's bodies as a move's shot meets them: the user's and the target's (`sides`) where the move's `offset` has carried them,
+/// the others on their spots, those the file hides (`hidden_from_shot`) nobody.
+fn carried_off(bodies: &[(Option<usize>, Stand)], own: &[battle_stage::Own], sides: [usize; 2], offset: [[f32; 3]; 2], hidden: impl Fn(Option<usize>, Option<usize>) -> bool) -> Vec<(Option<usize>, Stand)> {
+    bodies.iter().zip(own).filter(|((battler, _), o)| !hidden(*battler, o.trainer)).map(|(&(battler, stand), o)| {
+        let by = battler.and_then(|b| sides.iter().position(|&s| s == b)).map_or(Vec3::ZERO, |who| Vec3::from(offset[who]));
+        // (as posed, a moved body's height and reach hold the move already: where it is, it is its own size)
+        (battler, if by == Vec3::ZERO { stand } else { Stand { feet: stand.feet + by, height: o.height, radius: o.radius } })
+    }).collect()
+}
+
 /// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
 /// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
 #[allow(clippy::too_many_arguments)]
-fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, frame: f32) -> Taken {
+fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand; 2], others: &[Stand], bodies: &[Stand], sight: &battle_sight::Sight, floor: f32, about: Vec3, line: [Vec3; 2], frame: f32) -> Taken {
     // (whom the file's own view has whole, another view must have whole and unhidden too)
     let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
     // (whom the shot is placed by is counted against no view of it, held whole or not: design/own-shot-refused-design-1231.md)
-    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
+    // A shot turned for room keeps to the side of the line between the two (`line`: the user's feet, the foe's) that its file puts its eye
+    // on; across it the move came in from the other side (BUG-5e1a7ca0).
+    let side = |v: &View| {
+        let (along, from) = (line[1] - line[0], v.eye - line[0]);
+        along.x * from.z - along.z * from.x
+    };
+    let across = |c: &[View]| clip.first().zip(c.first()).is_some_and(|(file, turned)| side(file) * side(turned) < 0.);
+    let paired = |c: &[View]| pair.as_deref().is_some_and(|p| std::ptr::eq(p.as_ptr(), c.as_ptr()));
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear,
+        |c| (paired(c) || !across(c)) && clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
     // (which view a cut got, and who refused the file's own: a film's picture alone does not say)
     let eye = clip.last().map_or(about, |v| v.eye);
     let by = others.iter().find(|o| clip.iter().any(|v| battle_sight::crowded(*v, own, std::slice::from_ref(*o), battle_sight::CROWD)));
@@ -1174,6 +1337,17 @@ mod moves_stage_tests {
     }
 
     #[test]
+    fn each_particle_part_of_a_move_is_warmed_once_and_unseen() {
+        let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}]},
+            "files":{"f":[{"count":3,"every":5,"duration":20,"life":20,"size":[100,100,100]},{"count":1,"delay":30,"duration":1,"life":10,"size":[50,50,50]}]}}"#).expect("a made-up move");
+        let warm = warm_sprites(&made, Vec3::new(1., 2., 3.));
+        let mut parts: Vec<usize> = warm.iter().map(|s| s.emitter).collect();
+        parts.sort_unstable();
+        assert_eq!(parts, [0, 1], "one of each, the later one too");
+        assert!(warm.iter().all(|s| s.pos == [1., 2., 3.] && s.size.iter().all(|v| v.abs() <= 0.001) && s.rgba[3] == 1.));
+    }
+
+    #[test]
     fn jump_kick_s_foot_is_among_the_models_warmed() {
         let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
             "files":{},"models":{"ew026_foot_u.gfbmdl":"models/ew026_foot_u.glb"}}"#).expect("a made-up move");
@@ -1209,7 +1383,7 @@ mod moves_stage_tests {
         for from_home in [true, false] {
             let clip = judged(from_home, view(1.), view(0.));
             let taken = bevy::log::tracing::subscriber::with_default(bevy::log::tracing_subscriber::registry(), || {
-                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, 0.)
+                cut_taken(clip, None, own, [own, own], &[], &[own], &battle_sight::Sight::default(), 0., Vec3::Y * 0.5, [Vec3::ZERO; 2], 0.)
             });
             assert_eq!(taken, Taken::Stands, "from home: {from_home}");
         }
@@ -1324,6 +1498,20 @@ mod moves_stage_tests {
         assert!(in_hand);
     }
 
+    /// BUG-5e1a7c13, EARTHQUAKE: the floor model's black dome stood over the lawn, trees and trainer for the pictures the stage
+    /// waited to be drawn. Until the arena has left, its models are drawn too small to be seen, ahead of the eye, so their drawing
+    /// is made ready; then both change in one picture.
+    #[test]
+    fn a_moves_own_stage_is_not_seen_until_the_arena_has_left() {
+        let camera = Transform::from_xyz(3., 2., 5.).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        let place = Transform::from_xyz(1., 0., 2.).with_scale(Vec3::splat(1.3));
+        assert_eq!(until_the_arena_leaves(place, true, true, &camera), place);
+        assert_eq!(until_the_arena_leaves(place, false, false, &camera), place, "no ground of its own: seen as ever");
+        let unseen = until_the_arena_leaves(place, true, false, &camera);
+        assert!((unseen.scale * 1000.).max_element() < 0.1, "{:?}", unseen.scale);
+        assert!((unseen.translation - camera.translation).normalize().dot(*camera.forward()) > 0.999, "in the view, where it is made ready");
+    }
+
     /// A stage that cannot be made whole (a picture that never comes) still takes the arena off at the end of its waiting.
     #[test]
     fn a_stage_that_never_stands_lets_the_arena_go_after_120_pictures_a_choice() {
@@ -1377,6 +1565,19 @@ mod moves_stage_tests {
         assert_eq!(since, None);
     }
 
+    /// BUG-5e1a7ca0: HYPER BEAM's shot of the foe stands 1.7 degrees off the line between the two, and the turn for room put the eye
+    /// across it: the beam came in from the other side. A turned shot stays on the side its file puts it on.
+    #[test]
+    fn a_shot_turned_for_room_stays_on_its_side() {
+        let own = Stand { feet: Vec3::ZERO, height: 1.9, radius: 1.3 };
+        let view = View { eye: Vec3::new(-0.15, 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
+        let about = Vec3::Y * 0.95;
+        let between = Stand { feet: Vec3::new(-0.075, 0., 2.5), height: 1.9, radius: 0.15 };
+        let take = |line: [Vec3; 2]| cut_taken(vec![view], None, own, [own, own], &[between], &[own, between], &battle_sight::Sight::default(), 0., about, line, 0.);
+        assert_eq!(take([Vec3::new(0., 0., 6.), Vec3::ZERO]), Taken::Turned(-8.));
+        assert_eq!(take([Vec3::ZERO; 2]), Taken::Turned(8.), "no line: the smallest turn, either way");
+    }
+
     /// BUG-5e1a7bb2 (design/own-shot-refused-design-1231.md): a close-up does not hold its subject whole, and every turned view then
     /// counted the subject against itself: SKY ATTACK's charge fell to the home view. It takes the smallest turn that clears the
     /// other body; a body across every turn still sends it home.
@@ -1386,11 +1587,34 @@ mod moves_stage_tests {
         let view = View { eye: Vec3::new(0., 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
         let about = Vec3::Y * 0.95;
         assert!(!battle_sight::holds_whole(view, own) && battle_sight::share(view, own.feet, own.radius, own.height) > battle_sight::CROWD, "a close-up");
-        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, 0.);
+        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, [Vec3::ZERO; 2], 0.);
         let between = Stand { feet: Vec3::new(0., 0., 2.5), height: 1.9, radius: 0.15 };
         assert_eq!(take(&[between]), Taken::Turned(8.));
         let every: Vec<Stand> = battle_sight::turns().map(|d| Stand { feet: battle_sight::turned(&[view], about, d)[0].eye * Vec3::new(0.5, 0., 0.5), ..between }).collect();
         assert_eq!(take(&every), Taken::Home, "another body still refuses it");
+    }
+
+    /// BUG-5e1a7c38: WATERFALL carries its user under the foe, and GYARADOS was still counted on its battle spot: the file's shot was
+    /// refused and the eye glided home. A body as posed already holds the move's lift in its height (PIDGEOT, 8.1 m high in FLY), so
+    /// a carried one is its own size where it is. A person the file hides is nobody to the shot.
+    #[test]
+    fn a_body_the_move_has_carried_off_is_counted_where_it_is() {
+        use super::super::battle_stage::Own;
+        let stand = |x: f32, z: f32, height: f32, radius: f32| Stand { feet: Vec3::new(x, 0., z), height, radius };
+        let own = |radius: f32, height: f32, trainer: Option<usize>| Own { radius, height, trainer };
+        let (user, foe, person, watcher) = (stand(0., 2.5, 8.1, 3.), stand(0., -2., 0.9, 0.4), stand(0., -4., 1.7, 0.3), stand(6., 6., 1.7, 0.3));
+        let bodies = [(Some(1), user), (Some(0), foe), (None, person), (None, watcher)];
+        let owns = [own(1.2, 2.1, None), own(0.4, 0.9, None), own(0.3, 1.7, Some(1)), own(0.3, 1.7, None)];
+        let got = carried_off(&bodies, &owns, [1, 0], [[0., 6., 0.], [0.; 3]], |_, t| t == Some(1));
+        assert_eq!(got.iter().map(|(n, s)| (*n, s.feet, s.height, s.radius)).collect::<Vec<_>>(),
+            [(Some(1), Vec3::new(0., 6., 2.5), 2.1, 1.2), (Some(0), foe.feet, 0.9, 0.4), (None, watcher.feet, 1.7, 0.3)]);
+        assert_eq!(carried_off(&bodies, &owns, [1, 0], [[0.; 3]; 2], |_, _| false).len(), 4, "a person in view is somebody");
+        // BUG-5e1a7bb2: a hidden foe is nobody to a shot by the user; a hidden user stays for a shot by himself; a foe in view counts.
+        let out = |b: usize, named: [usize; 2], visible: [bool; 2], others: bool| hidden_from_shot(Some(b), None, [1, 0], named, [false; 2], visible, others);
+        assert!(out(0, [1, 1], [true, false], true));
+        assert!(!out(1, [1, 1], [false, true], true));
+        assert!(!out(0, [1, 1], [true, true], true));
+        assert!(out(2, [1, 1], [true, true], false) && !out(2, [1, 1], [true, true], true), "a third Pokemon, by the file's word on the others");
     }
 }
 
@@ -1659,6 +1883,15 @@ fn paste(s: &mut made_move::Sprite, lens: f32) {
 }
 
 /// Where an effect model stands: in the world, or before the lens (as `through_lens` puts a screen particle), turned with the camera.
+/// A move's own stage (`own_stage`) until the arena has left: too small to be seen, a little ahead of the eye. It is in the view,
+/// so its meshes go to the card and its drawing is built (`stage_drawn` waits on both), and its dome does not stand over the arena.
+fn until_the_arena_leaves(place: Transform, own_stage: bool, left: bool, camera: &Transform) -> Transform {
+    if !own_stage || left {
+        return place;
+    }
+    Transform { translation: camera.translation + camera.forward() * 2., scale: place.scale * 1e-5, ..place }
+}
+
 fn model_place(m: &made_move::Model, camera: &Transform, lens: f32) -> Transform {
     let turn = Quat::from_euler(EulerRot::YXZ, m.rot[1], m.rot[0], m.rot[2]);
     let [x, y, z] = m.pos;
@@ -1781,12 +2014,8 @@ fn beside(look: Option<&battle_director::Look>, director: &battle_director::Dire
     let key = director.player.kind_on(side, director.directing(), &screen.battle);
     let (height, float) = if catalog.has(&key) { (catalog.height(&key), catalog.float_height(&key)) } else { (HEIGHT_M, 0.) };
     let spot = battle_stage::Layout::of(screen).battler(side);
-    let battle = catalog.battle_size(&key);
-    let grown = body_beside(height, catalog.battle_drawn(&key));
-    made.sprites_stood(at, &made_move::Stood::default().beside([grown; 2]), move |_, node| match node & made_move::BATTLE {
-        0 => anchor_at(hovering(spot, float, node), side, height, node, None),
-        _ => Anchor { pos: [0., effect_measure(height, battle), 0.], yaw: 0. },
-    }).into_iter().map(|s| (s, &made.files)).collect()
+    let (grown, measure) = (body_beside(height, catalog.battle_drawn(&key)), shot_measure(height, catalog.battle_size(&key), catalog.battle_drawn(&key)));
+    made.sprites_stood(at, &made_move::Stood::default().beside([grown; 2]), move |_, node| sized(node, measure).unwrap_or_else(|| anchor_at(hovering(spot, float, node), side, height, node, None))).into_iter().map(|s| (s, &made.files)).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1801,15 +2030,16 @@ pub(super) fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     (mut made, scene_depth, mut held, standing, mut cut, mut move_stage, mut moved): (Local<Made>, Option<Res<super::scene_depth::SceneDepth>>, Local<HeldHead>, Option<Res<battle_stage::StageState>>, Local<Cut<([usize; 2], Option<Shot>, Option<Shot>)>>, ResMut<battle_stage::MoveStage>, Local<CameraKept>),
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     // In pairs: a system takes sixteen at most.
     (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
     (mut live_two, mut live_bend): (
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    // The models' motions; where things stand and how large their meshes are; those watching whom a move's model has passed through.
+    (mut graphs, solid, mut passed): (ResMut<Assets<AnimationGraph>>, Query<(&GlobalTransform, Option<&Aabb>)>, Local<Passed>),
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
@@ -1825,6 +2055,7 @@ pub(super) fn draw(
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog.as_ref()) else {
         cut.clear();
+        passed.0.clear();
         for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
@@ -1891,11 +2122,8 @@ pub(super) fn draw(
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
         let (ahead, node) = (node & made_move::AHEAD != 0, node & !made_move::AHEAD);
-        if node & made_move::SHOT != 0 {
-            return Anchor { pos: [0., measures[who], 0.], yaw: 0. };
-        }
-        if node & made_move::BATTLE != 0 {
-            return Anchor { pos: [0., effect_measure(heights[who], battle_sizes[who]), 0.], yaw: 0. };
+        if let Some(size) = sized(node, measures[who]) {
+            return size;
         }
         let own = points[who].get(node as usize).copied().flatten();
         let own = if who == 1 { unpushed(own, by) } else { own };
@@ -1922,9 +2150,20 @@ pub(super) fn draw(
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
-    for (_, mut ch) in &mut pokemon {
+    for (entity, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        let mut wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        // One of those watching whom the move's model passes through (BUG-5e1a7c9a): by what of its models is drawn.
+        if ch.stands_by() || ch.stood_for().0 == "person" {
+            wanted.2 = passed.away(entity, stage.trainers, || {
+                let Ok((stands, _)) = solid.get(entity) else { return false };
+                let feet = stands.translation();
+                models_up.iter().any(|(model, _, _)| parts.iter_descendants(model).filter_map(|e| solid.get(e).ok()).any(|(at, held)| {
+                    let (low, high) = world_box(at, held);
+                    passes_through(low, high, feet)
+                }))
+            });
+        }
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
@@ -1938,7 +2177,10 @@ pub(super) fn draw(
         _ => 42_f32.to_radians(),
     };
     let grown = if m.lets_go() { grown } else { [1.; 2] };
-    let pose = |shot: Option<Shot>| shot_pose_beside(shot, &still, (eye, eye + forward * AHEAD_M, lens), grown);
+    let moved_by = stage.offset;
+    let unseen: [bool; 2] = std::array::from_fn(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused());
+    let (visible, others_seen) = (stage.visible, stage.others);
+    let pose = |shot: Option<Shot>| shot_pose_beside(shot, |who, node| hung(&held.placed, shot, who, node, || still(who, node)), (eye, eye + forward * AHEAD_M, lens), grown);
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
     if m.holds_camera(frame) {
         let (mut from, mut to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
@@ -1947,19 +2189,24 @@ pub(super) fn draw(
         let mut turn = None;
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
-            let of = |b: usize| stage.bodies.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
+            // (a body the move has carried off counts where it is, never at its empty spot: BUG-5e1a7c38)
+            let here = carried_off(&stage.bodies, &stage.own, sides, moved_by, |b, t| hidden_from_shot(b, t, sides, named, unseen, visible, others_seen));
+            let of = |b: usize| here.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
                 let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
                 let about = own.feet + Vec3::Y * own.height / 2.;
                 let view = |(eye, look, lens): (Vec3, Vec3, f32)| View { eye, look, lens: lens.to_degrees() };
                 let other = |s: Option<Shot>| s.and_then(|s| m.cuts().into_iter().find(|(c, _)| *c == s).and_then(|(_, o)| o));
                 let taken = cut.hold((sides, at.from, at.to), || {
-                    let others: Vec<Stand> = stage.bodies.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
-                    let bodies: Vec<Stand> = stage.bodies.iter().map(|(_, s)| *s).collect();
+                    let others: Vec<Stand> = here.iter().filter(|(n, _)| n.is_none_or(|n| !named.contains(&n))).map(|(_, s)| *s).collect();
+                    let bodies: Vec<Stand> = here.iter().map(|(_, s)| *s).collect();
                     let pair = other(at.to).map(|o| judged(at.from.is_none(), view(lifted(pose(other(at.from).or(Some(o))), at.lift[0])), view(lifted(pose(Some(o)), at.lift[1]))));
                     let open = battle_sight::Sight::default();
                     let (sight, floor) = stage.faces().unwrap_or((&open, own.feet.y));
-                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, frame)
+                    // (by their feet where the move has them, hidden or not)
+                    let all = carried_off(&stage.bodies, &stage.own, sides, moved_by, |_, _| false);
+                    let line = [0, 1].map(|who| all.iter().find(|(n, _)| *n == Some(sides[who])).map_or(a.feet, |(_, s)| s.feet));
+                    cut_taken(judged(at.from.is_none(), view(from), view(to)), pair, own, [a, b], &others, &bodies, sight, floor, about, line, frame)
                 });
                 match taken {
                     Taken::Stands => {}
@@ -2021,7 +2268,7 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for s in up_now {
-        let place = model_place(&s, &camera.0, fov);
+        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage, move_stage.0, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
@@ -2282,8 +2529,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some_and(|l| l.coloured) { 3.25 } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
-                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), blend: s.blend, depth: depth.clone(), order: 0. }
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some_and(|l| l.coloured) { 3.25 } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), if emitter.whole { -1. } else { f32::from(u8::from(emitter.cover)) }, emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
+                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), turned: emitter.mesh.is_some() && !s.screen, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let over_its_set = last.is_some();
             let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 && !over_its_set {
@@ -2923,7 +3170,7 @@ mod tests {
         // The user at the origin facing +z, the target 6 m off facing it.
         let anchor = |who: usize, _: u32| if who == 0 { Anchor { pos: [0.; 3], yaw: 0. } } else { Anchor { pos: [0., 0., 6.], yaw: std::f32::consts::PI } };
         let own = (Vec3::new(1., 2., 3.), Vec3::ZERO, 0.7);
-        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false }), anchor, own);
+        let of = |who, eye, look| shot_pose(Some(Shot { who, node: 5, eye, look, fov: 30., own: false, twin: None }), anchor, own);
         let (user, target) = (of(0, [300., 30., 350.], [50., 10., 0.]), of(1, [250., 40., 350.], [0., 20., 0.]));
         for (share, side) in [(0., -3.0), (0.5, -2.75), (1., -2.5)] {
             let eye = user.0.lerp(target.0, share);
@@ -2941,7 +3188,7 @@ mod tests {
         use super::{made_move::{Anchor, Shot}, shot_pose};
         use bevy::prelude::Vec3;
         let mouth = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-        let shot = Shot { who: 0, node: 2, eye: [150., 90., 700.], look: [-120., -40., 0.], fov: 30., own: false };
+        let shot = Shot { who: 0, node: 2, eye: [150., 90., 700.], look: [-120., -40., 0.], fov: 30., own: false, twin: None };
         let (eye, look, lens) = shot_pose(Some(shot), mouth, (Vec3::ONE, Vec3::ZERO, 0.7));
         let ahead = (look - eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
@@ -2972,7 +3219,7 @@ mod tests {
         let mut all = m.sprites(2., user);
         let ring = all.iter().position(|s| s.emitter == 3).map(|n| all.remove(n)).expect("the ring");
         all.sort_by_key(|s| s.emitter);
-        let shot = Shot { who: 0, node: 5, eye: [200., 20., 450.], look: [0., 280., 50.], fov: 34.5, own: false };
+        let shot = Shot { who: 0, node: 5, eye: [200., 20., 450.], look: [0., 280., 50.], fov: 34.5, own: false, twin: None };
         let (eye, look, lens) = shot_pose(Some(shot), user, (Vec3::ONE, Vec3::ZERO, 0.7));
         let ahead = (look - eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
@@ -3025,7 +3272,7 @@ mod tests {
     fn a_spot_camera_is_measured_from_the_standing_place() {
         let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 0. } else { 6. }], yaw: 0. };
         let own = (Vec3::ZERO, Vec3::Z, 1.);
-        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false }), anchor, own);
+        let of = |who| shot_pose(Some(Shot { who, node: 0, eye: [0., 100., 500.], look: [0., 100., 0.], fov: 40., own: false, twin: None }), anchor, own);
         // Computed places: compared within a hundredth of a millimetre, never to the last digit.
         let near = |a: Vec3, b: Vec3| assert!(a.abs_diff_eq(b, 1e-5), "{a} {b}");
         near(of(0).0, Vec3::new(0., 1., 5.));
@@ -3320,19 +3567,11 @@ mod tests {
     /// A model that stands 2.2 m tall and idles 0.6 m up: a camera placed by its mouth with no named point counts from where it
     /// floats, so its head is inside the lens (30 degrees) of HYPER BEAM's first shot.
     #[test]
-    fn an_effects_measure_is_the_bodys_battle_size_and_no_more_than_1() {
-        use super::{body_beside, body_measure, effect_measure};
-
-    #[test]
     fn a_body_beside_lets_gos_is_its_drawn_height_over_its_battle_height() {
+        use super::{body_beside, body_measure};
         assert!((body_beside(2.02, Some(1.496)) - 1.35).abs() < 1e-3);
         assert!((body_beside(0.60, Some(0.642)) - 0.935).abs() < 1e-3);
         assert_eq!(body_beside(0.63, None), 1.);
-    }
-        assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
-        assert_eq!(effect_measure(1.37, Some(1.19)), 1.19);
-        assert_eq!(effect_measure(2.2, Some(2.8)), 2.8);
-        assert_eq!(effect_measure(0.63, None), 0.63);
         // the camera's measure stays the drawn height
         assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));
     }
@@ -4097,6 +4336,30 @@ mod tests {
         assert_eq!((worn.particle.added.y, worn.particle.second.w, worn.particle.dis), (5., 10., Vec4::new(0.9, 1.84, 1., 0.75)));
     }
 
+    /// BUG-5e1a7bf7 (D-2349): a Let's Go mesh's normal is turned only; a Brilliant Diamond one (`screen`) keeps Bevy's own.
+    #[test]
+    fn a_lets_go_mesh_alone_has_its_normal_turned_only() {
+        use bevy::ecs::system::RunSystemOnce;
+        let turned_of = |screen: bool| {
+            let (mut app, depth) = lay_app();
+            app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
+                mut materials: ResMut<Assets<StandardMaterial>>, mut twos: ResMut<Assets<TwoColour>>, mut bends: ResMut<Assets<Bend>>| {
+                let picture: made_move::Picture = serde_json::from_str(r#"{"file":"ring.png","across":1,"down":1,"frames":1}"#).unwrap();
+                let mesh: made_move::MeshData = serde_json::from_str(r#"{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2],"alpha":[1,0.5,1]}"#).unwrap();
+                let files = std::collections::HashMap::from([("f".to_string(), vec![made_move::Emitter { picture: Some(picture), mesh: Some(mesh), view_fade: Some([1., 0.1]), ..Default::default() }])]);
+                let sprite = made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: 0, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1., 0.5, 0.2, 0.6], cell: 0, turn: 0., blend: Blend::Over,
+                    second: Some([0.29, 0.2, 0.14]), combine: Combine::Mix, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: Some([1., 0.1]), lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
+                let mut made = Made::default();
+                lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite, &files)].into_iter(), &Transform::IDENTITY,
+                    std::iter::empty(), std::iter::empty(), std::iter::empty(), (), (&depth, false, false));
+            }).unwrap();
+            let twos = app.world().resource::<Assets<TwoColour>>();
+            let turned = twos.iter().next().expect("the own material").1.turned;
+            turned
+        };
+        assert!(turned_of(false) && !turned_of(true));
+    }
+
     /// BUG-5e1a7c4e (D-2348): the game's dissolve program is the same with and without the material's soft word, so a dissolving
     /// part is not thinned where something solid is close behind it; a plain soft part still is.
     #[test]
@@ -4548,7 +4811,7 @@ mod tests {
         assert_eq!(Vec3::from(still(0, 2).pos), Vec3::from(anchor_at(Vec3::ZERO, 0, 2.02, 2, at[2]).pos), "the shot's point is the ball's");
         // HYPER BEAM's two rows on SNORLAX (his body's number 1.35): his ears, and his toes 0.40 ahead on the ground
         for eye in [[120., 160., 200.], [120., 60., 300.]] {
-            let shot = Shot { who: 0, node: 2, eye, look: [0.; 3], fov: 30., own: false };
+            let shot = Shot { who: 0, node: 2, eye, look: [0.; 3], fov: 30., own: false, twin: None };
             let (from, look, lens) = shot_pose_beside(Some(shot), still, (Vec3::ONE, Vec3::ZERO, 0.7), [1.35, 1.]);
             let view = Transform::from_translation(from).looking_at(look, Vec3::Y).compute_affine().inverse();
             for (what, point) in [("ears", Vec3::Y * 2.02), ("toes", battle_stage::facing(0) * Vec3::Z * 0.40)] {
@@ -4618,7 +4881,7 @@ mod lens_tests {
     fn a_shot_with_no_lens_of_its_own_is_seen_with_the_game_s_lens_not_the_battle_view_s() {
         let own = (Vec3::new(0., 2., 5.), Vec3::ZERO, 42_f32.to_radians());
         let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov, own: false });
+        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov, own: false, twin: None });
         assert!((shot_pose(shot(0.), anchor, own).2.to_degrees() - 34.5).abs() < 1e-3);
         assert!((shot_pose(shot(40.), anchor, own).2.to_degrees() - 40.).abs() < 1e-3, "a lens the record says stands");
         assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
@@ -4787,7 +5050,7 @@ mod by_size_tests {
     #[test]
     fn a_sized_shot_stands_nearer_a_small_body() {
         let anchor = |_: usize, node: u32| Anchor { pos: [0., if node & made_move::SIZE != 0 { 0.5 } else { 0. }, 0.], yaw: 0. };
-        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
+        let of = |node| shot_pose(Some(Shot { who: 1, node, eye: [300., 30., 350.], look: [0., 0., 0.], fov: 30., own: false, twin: None }), anchor, (Vec3::ZERO, Vec3::ZERO, 1.)).0;
         let (plain, sized) = (of(5), of(5 | 0x200));
         assert!((sized - plain * 0.5).length() < 1e-4, "{plain:?} {sized:?}");
     }
@@ -5129,6 +5392,30 @@ mod glare_tests {
 mod onlooker_view_tests {
     use super::*;
 
+    /// BUG-5e1a7c9a (D-2345): people watching stay in view through a move, but one whose body the move's own model passes through is
+    /// away while the move's file has the trainers away, and back with them (VICE GRIP's pincer through Route 1's boy).
+    #[test]
+    fn an_onlooker_a_moves_model_passes_through_is_away_while_the_trainers_are() {
+        let feet = Vec3::new(2., 0., 1.);
+        let arm = (Vec3::new(1.8, 0.5, 0.9), Vec3::new(2.4, 0.9, 1.1));
+        assert!(passes_through(arm.0, arm.1, feet));
+        let off = Vec3::X * 1.6;
+        assert!(!passes_through(arm.0 + off, arm.1 + off, feet), "a metre off his body");
+        assert!(!passes_through(arm.0 + Vec3::Y * 2., arm.1 + Vec3::Y * 2., feet), "over his head");
+        assert!(!passes_through(Vec3::new(0., -0.05, 0.), Vec3::new(4., 0.05, 2.), feet), "a patch of ground under his feet");
+        assert!(!passes_through(Vec3::new(-20., 0., -20.), Vec3::new(20., 12., 20.), feet), "a move's own dome about the whole field");
+
+        let who = Entity::from_raw_u32(7).expect("an entity");
+        // The trainers are away from 20 to 160; the model is in him from 28 to 35.
+        let mut passed = Passed::default();
+        let seen: Vec<bool> = (0..200).map(|f| !passed.away(who, !(20..160).contains(&f), || (28..35).contains(&f))).collect();
+        assert!(seen[10] && !seen[30] && !seen[100] && seen[160] && seen[190], "{:?}", [10, 30, 100, 160, 190].map(|f| seen[f]));
+        let mut clear = Passed::default();
+        assert!((0..200).all(|f| !clear.away(who, !(20..160).contains(&f), || false)), "one a metre off is never hidden");
+        let mut wordless = Passed::default();
+        assert!((0..200).all(|f| !wordless.away(who, true, || (28..35).contains(&f))), "a move without the word hides nobody");
+    }
+
     /// BUG-5e1a7c0a: the cameras a made move cuts to are asked of those who watch: the foe's shot lies at the foe, from either side.
     #[test]
     fn a_made_moves_camera_is_asked_from_both_sides() {
@@ -5163,7 +5450,7 @@ mod own_shot_size_tests {
     }
 
     fn plain(who: usize, node: u32) -> Shot {
-        Shot { who, node, eye: [120., 60., 300.], look: [0.; 3], fov: 30., own: false }
+        Shot { who, node, eye: [120., 60., 300.], look: [0.; 3], fov: 30., own: false, twin: None }
     }
 
     /// The angle at the eye between the head's top and the feet.
@@ -5300,7 +5587,7 @@ mod node0_camera_tests {
     }
 
     fn row(node: u32, at: Vec3, eye: [f32; 3], look: [f32; 3], height: f32) -> (Vec3, Vec3, f32) {
-        let shot = Shot { who: 1, node, eye, look, fov: 0., own: false };
+        let shot = Shot { who: 1, node, eye, look, fov: 0., own: false, twin: None };
         shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, Some(at)), OWN)
     }
 
@@ -5312,7 +5599,7 @@ mod node0_camera_tests {
     #[test]
     fn a_ground_row_without_a_lens_keeps_the_file_s_centimetres() {
         let of = |height| {
-            let shot = Shot { who: 1, node: 0, eye: [300., 50., 450.], look: [0., 20., 0.], fov: 0., own: false };
+            let shot = Shot { who: 1, node: 0, eye: [300., 50., 450.], look: [0., 20., 0.], fov: 0., own: false, twin: None };
             shot_pose(Some(shot), |side, node| anchor_at(Vec3::ZERO, side, height, node, None), OWN)
         };
         assert_eq!(of(0.6), of(2.0));
@@ -5342,7 +5629,7 @@ mod node0_camera_tests {
         let (foe, user, red) = (stand(0., -3.8, 0.65, 0.35), stand(0., 1.6, 1.5, 0.5), stand(-0.3, 3.9, 1.6, 0.35));
         let home = View { eye: Vec3::new(0.9, 1.5, 5.6), look: Vec3::new(-0.1, 0.45, -1.), lens: 42. };
         let node = foe.feet + Vec3::Y * 0.33 + ahead() * 0.3;
-        let shot = Shot { who: 1, node: 5 | made_move::SIZE, eye: [280., 80., 400.], look: [0., 30., 0.], fov: 0., own: false };
+        let shot = Shot { who: 1, node: 5 | made_move::SIZE, eye: [280., 80., 400.], look: [0., 30., 0.], fov: 0., own: false, twin: None };
         let anchor = |side, number| {
             if number & made_move::SIZE != 0 { anchor_at(foe.feet, side, foe.height, number, None) } else { anchor_at(foe.feet, side, foe.height, number, Some(node)) }
         };
