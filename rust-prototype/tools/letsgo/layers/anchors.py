@@ -194,22 +194,53 @@ def sided(place, cells):
     return lambda event, cell: event not in east or tuple(cell) not in before and (not east[event] or (cell[0] - x) * east[event] > 0)
 
 
-def by_their_places(events_, nurse, cells, spot_of, spots, fits):
-    """A Center's people deal their own spots among themselves so that each is nearest where FireRed has him from the nurse (BUG-5e1a7c9d:
-    VIRIDIAN's BOY and YOUNGSTER held each other's side of the room). Moves `cells` and `spot_of`."""
-    at = next(e["at"] for e in events_ if e["id"] == nurse)
-    for kind in ("person", "trainer"):
-        stood = [e for e in events_ if e["id"] != nurse and e["kind"] == kind and spots.get(spot_of.get(e["id"]), {}).get("kind") == kind]
-        if not 1 < len(stood) <= 7:
-            continue
-        held = [(cells[e["id"]], spot_of[e["id"]]) for e in stood]
-        want = [(cells[nurse][0] + e["at"][0] - at[0], cells[nurse][1] + e["at"][1] - at[1]) for e in stood]
-        far = lambda deal: sum(abs(c[0] - w[0]) + abs(c[1] - w[1]) for (c, _), w in zip(deal, want))
-        deals = (d for d in itertools.permutations(held) if all(fits(e["id"], c) for e, (c, _) in zip(stood, d)))
-        best = min(deals, key=far, default=held)
-        if far(best) < far(held):
-            for e, (cell, spot) in zip(stood, best):
-                cells[e["id"]], spot_of[e["id"]] = cell, spot
+def nearest_deal(want, floor, fits):
+    """{who: cell} of `floor` for `want` = {who: cell wanted}, one cell each and only where `fits(who, cell)`: the wanted cell itself
+    where it is free floor, and for the rest the deal whose LARGEST distance is smallest (then the smallest sum). {}: none."""
+    deal = {}
+    for who, cell in want.items():
+        if cell in floor and cell not in deal.values() and fits(who, cell):
+            deal[who] = cell
+    rest = [w for w in want if w not in deal]
+    far = lambda who, c: abs(c[0] - want[who][0]) + abs(c[1] - want[who][1])
+    free = {w: sorted((c for c in floor - set(deal.values()) if fits(w, c)), key=lambda c: (far(w, c), c[1], c[0])) for w in rest}
+    for most in sorted({far(w, c) for w in rest for c in free[w]}):
+        best = [None, float("inf")]
+
+        def deal_out(i, taken, total):
+            if total >= best[1]:
+                return
+            if i == len(rest):
+                best[:] = [list(taken), total]
+                return
+            who, tried = rest[i], 0
+            for c in free[who]:
+                if far(who, c) > most or tried == len(rest):      # (a nearer free cell than the others can hold is always among these)
+                    break
+                if c not in taken:
+                    tried += 1
+                    deal_out(i + 1, taken + [c], total + far(who, c))
+
+        deal_out(0, [], 0)
+        if best[0] is not None:
+            return dict(deal, **dict(zip(rest, best[0])))
+    return {} if rest else deal
+
+
+def by_their_places(events_, nurse, cells, spot_of, spots, floor, fits):
+    """A Center's people each stand where FireRed has him from the nurse (BUG-5e1a7c9d: VIRIDIAN's BOY stood in the lane to the
+    counter, ROUTE 4's BALDING MAN in front of it): `nearest_deal` over `floor`, Let's Go's spots counting for nothing. One whose
+    wanted cell holds a spot of his kind takes the spot with it. Moves `cells` and `spot_of`; those of `events_` given are dealt."""
+    nurse_at, at = next(e["at"] for e in events_ if e["id"] == nurse), cells[nurse]
+    stood = {e["id"]: e for e in events_ if e["id"] != nurse and e["kind"] in ("person", "trainer")}
+    taken = {c for i, c in cells.items() if i not in stood}
+    want = {i: (at[0] + e["at"][0] - nurse_at[0], at[1] + e["at"][1] - nurse_at[1]) for i, e in stood.items()}
+    for ident, cell in nearest_deal(want, floor - taken, fits).items():
+        cells[ident] = cell
+        spot_of.pop(ident, None)
+        spot = next((s for s in spots.values() if s["cell"] == cell and s["kind"] == stood[ident]["kind"]), None)
+        if spot:
+            spot_of[ident] = spot["id"]
 
 
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
@@ -282,7 +313,11 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
                 used.add(spot["id"])
                 cells[e["id"]], spot_of[e["id"]] = spot["cell"], spot["id"]
     if kept:
-        by_their_places(all_events, kept[0], cells, spot_of, spots, fits)
+        hand = {row["event"] for row in rows if "event" in row}
+        pc = centre.beside_desk(zone, kept[1])
+        by_their_places([e for e in all_events if e["id"] not in hand or e["id"] == kept[0]], kept[0], cells, spot_of, spots,
+                        zone["walked"] - set(pc or ()) - {cells[i] for i in hand if i in cells}, fits)
+        held = set(cells.values())
     # Out of doors the pen one of FireRed's scenery Pokemon is to stand in is its own (penned_world): who took it stands by where
     # FireRed has him instead, and every other keeps the spot he took.
     if not place.get("indoor"):
@@ -302,11 +337,6 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         if e["id"] in cells:
             continue
         cell = None
-        if kept and e["kind"] in ("person", "trainer"):      # in a Center: by his own FireRed place, on his side of the nurse
-            nurse = next(o for o in all_events if o["id"] == kept[0])
-            want = (cells[kept[0]][0] + e["at"][0] - nurse["at"][0], cells[kept[0]][1] + e["at"][1] - nurse["at"][1])
-            ok = {c for c in zone["walked"] if fits(e["id"], c)}
-            cell = _free(ok & side(e["at"]), taken, want) or _free(ok, taken, want)
         if cell is None and (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
             by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
             want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
