@@ -151,6 +151,7 @@ pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
             s.size = s.size.map(|v| v * place.scale[0]);
             s.water = place.water;      // the foam and the mist; the sheet and the lip are shapes of their own
         }
+        s.strip_wide.iter_mut().for_each(|w| *w *= place.scale[0]);
         s.turn += place.turn;
         s.along = s.along.map(|way| turned(way, place.turn));
         s.turn3 = s.turn3.map(|[x, y, z]| [x, y + place.turn, z]);

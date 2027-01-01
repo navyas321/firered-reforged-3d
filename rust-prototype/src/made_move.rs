@@ -3806,7 +3806,8 @@ impl Made {
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
             let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(43)));
             let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
-            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown_at = |a: usize, t: f32| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown = |a: usize| grown_at(a, t);
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -4075,10 +4076,19 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
+            // The strip's program takes a width for each point (FOUND, BUG-5e1a7bf6). A READING: the game writes there the width
+            // its particle had when it was at that point, so a growing particle's strip is narrower at the foot than at the head.
+            let grows = e.grow.windows(2).any(|k| k[0][1] != k[1][1]);
+            let strip_wide: Vec<f32> = (0..STRIP).filter(|_| grows).map(|k| {
+                let u = k as f32 / (STRIP - 1) as f32;
+                let when = (frame - u * trail.life * life).min(born + life).max(born);
+                let then = (t - (frame - when) / life.max(f32::EPSILON)).clamp(0., 1.);
+                grown_at(0, then) * trail.width * (1. - trail.width_random * r(41))
+            }).collect();
             // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
             // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
             let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
-            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
+            out.push(Sprite { strip, strip_wide, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
