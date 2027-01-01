@@ -4357,6 +4357,10 @@ fn screen_value(v: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[path = "flat_mesh_turn_test.rs"]
+mod flat_mesh_turn_test;
+
+#[cfg(test)]
 #[path = "follower_drawn_test.rs"]
 mod follower_drawn_test;
 
