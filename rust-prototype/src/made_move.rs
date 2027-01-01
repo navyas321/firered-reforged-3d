@@ -6576,6 +6576,7 @@ mod tests {
                 {"at":0,"to":0,"do":"screen_colour_on","visible":1},
                 {"at":13,"to":37,"do":"screen_colour","colour":[0,0,0.1],"alpha":0.7},
                 {"at":20,"to":135,"do":"model","handle":0,"file":"shell"},
+                {"at":20,"to":20,"do":"model_place","handle":0,"who":0},
                 {"at":60,"to":60,"do":"visible","who":0,"visible":0},
                 {"at":133,"to":133,"do":"visible","who":0,"visible":1}]},"files":{}}"#,
         )
@@ -6586,6 +6587,26 @@ mod tests {
         }
         let shell = m.steps.iter().find(|s| s.what == "model").expect("the shell");
         assert_eq!(m.cut_home(shell), 133.);
+    }
+
+    /// BUG-5e1a7cb5: LEECH LIFE's fangs (placed by nobody), a model placed by the foe and one the file runs on past the user's
+    /// return all play on. Only one that stood by the user and ends just after it is gone.
+    #[test]
+    fn a_model_that_stands_in_nobody_s_place_plays_on_when_the_user_is_back() {
+        let home = |placed: &str, to: u32| {
+            let json = r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[
+                {"at":30,"to":TO,"do":"model","handle":0,"file":"fangs"},PLACED
+                {"at":24,"to":24,"do":"visible","who":0,"visible":0},
+                {"at":86,"to":86,"do":"visible","who":0,"visible":1}]},"files":{}}"#;
+            let m = Made::parse(&json.replace("TO", &to.to_string()).replace("PLACED", placed)).expect("the made-up move reads");
+            let model = m.steps.iter().find(|s| s.what == "model").expect("the model");
+            m.cut_home(model)
+        };
+        let by = |who: u32| format!(r#"{{"at":30,"to":30,"do":"model_place","handle":0,"who":{who}}},"#);
+        assert_eq!(home("", 129), f32::INFINITY, "placed by nobody");
+        assert_eq!(home(&by(1), 88), f32::INFINITY, "placed by the foe");
+        assert_eq!(home(&by(0), 90), f32::INFINITY, "the user's, four frames past the return");
+        assert_eq!(home(&by(0), 89), 86., "the user's, three frames past it");
     }
 
     #[test]
