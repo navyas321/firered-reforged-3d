@@ -67,3 +67,23 @@ pub(super) fn update(
         l.intensity = if lit { 60_000. } else { 0. };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The PC's light stood left of and below Pewter's monitor, by FireRed's cell (card pc-light-square). It is the monitor's
+    /// own screen: the model's screen picture first, else its screen's light, the nearest of the best kind within two cells.
+    #[test]
+    fn the_pcs_light_is_on_the_models_own_screen() {
+        let names = ["pc02_r025r01", "bm_pc02_01", "screen01_t009r01", "pc01_r025r01", "bm_pc01_01", "bm_desk02_01"];
+        assert_eq!(names.map(screen_rank), [Some(0), Some(0), Some(1), None, None, None]);
+        let at = |x: f32, z: f32| Vec3::new(x, 1.05, z);
+        let cell = Vec2::new(12., 4.);
+        // Pewter's: the screen at 12.37 by the model, its small light beside it, another desk far off.
+        let found = screen_for(cell, [(1, at(12.4, 3.89), "light"), (0, at(12.37, 3.89), "screen"), (0, at(18., 4.), "far")].into_iter());
+        assert_eq!(found, Some("screen"));
+        assert_eq!(screen_for(cell, [(1, at(12.4, 3.89), "light")].into_iter()), Some("light"));
+        assert_eq!(screen_for(cell, [(0, at(15., 4.), "far")].into_iter()), None, "no screen piece, no light");
+    }
+}
