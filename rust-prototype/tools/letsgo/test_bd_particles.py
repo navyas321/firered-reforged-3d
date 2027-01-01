@@ -3,6 +3,7 @@ the colour it makes a yellow sheet."""
 import json
 import math
 import os
+import zlib
 
 import pytest
 
@@ -887,7 +888,7 @@ def test_a_world_part_takes_the_share_of_its_sets_speed_its_module_says():
     assert [carry(1.0, 0), carry(0.0, 1), carry(1.0, 1, on=False)] == [None, None, None], 'a part that goes with its set, no share, module off'
 
 
-def _animated(monkeypatch, on=True):
+def _animated(monkeypatch, on=True, curves=None, shape=None, made=None):
     """`read` over one made-up emitter whose own object an Animator's clip lowers: y 0 at 0 and 0.5 s, -3 at 1 s."""
     from types import SimpleNamespace
     import bdsp_unity
@@ -899,10 +900,15 @@ def _animated(monkeypatch, on=True):
     clip = dict(m_Name='sink', m_SampleRate=60.0, m_ClipBindingConstant=dict(genericBindings=[dict(typeID=4, attribute=1, path=0)]),
                 m_MuscleClip=dict(m_StartTime=0.0, m_StopTime=1.0, m_LoopTime=False, m_Clip=dict(data=dict(
                     m_StreamedClip=dict(curveCount=0, data=[]), m_DenseClip=dense, m_ConstantClip=dict(data=[])))))
+    if curves:
+        attributes, frames = curves
+        dense = dict(m_CurveCount=len(attributes), m_FrameCount=len(frames), m_SampleRate=2.0, m_BeginTime=0.0, m_SampleArray=[v for f in frames for v in f])
+        clip['m_ClipBindingConstant'] = dict(genericBindings=[dict(typeID=198, attribute=zlib.crc32(a.encode()), path=0) for a in attributes])
+        clip['m_MuscleClip']['m_Clip']['data']['m_DenseClip'] = dense
     held = {'GameObject': [obj(1, dict(m_Name='root', m_IsActive=True)), obj(2, dict(m_Name='pillar', m_IsActive=True))],
             'Transform': [obj(11, place(1, 0, dict(x=0.0, y=0.0, z=0.0))), obj(12, place(2, 11, dict(x=0.0, y=0.0, z=0.0)))],
             'Animator': [obj(20, dict(m_GameObject=ptr(2), m_Enabled=int(on), m_Controller=ptr(30)))],
-            'MonoBehaviour': [], 'ParticleSystemRenderer': [], 'ParticleSystem': [obj(40, dict(m_GameObject=ptr(2)))]}
+            'MonoBehaviour': [], 'ParticleSystemRenderer': [], 'ParticleSystem': [obj(40, dict(m_GameObject=ptr(2), **({'ShapeModule': shape} if shape else {})))]}
     others = {30: obj(30, dict(m_AnimationClips=[ptr(31)])), 31: obj(31, clip)}
 
     class Bundles:
@@ -919,7 +925,7 @@ def _animated(monkeypatch, on=True):
             return others.get(pointer['m_PathID'])
 
     monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
-    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'delay': 2, 'path': [[0, 0.0, 5.0, 0.0]]})
+    monkeypatch.setattr(bd_particles, 'emitter', made or (lambda name, t, *rest: {'name': name, 'delay': 2, 'path': [[0, 0.0, 5.0, 0.0]]}))
     monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     return bd_particles.read(b'prefab')[0]
@@ -932,6 +938,27 @@ def test_an_emitter_is_where_its_animator_s_clip_puts_it(monkeypatch):
     assert path[0] == [0.0, 5.0, 0.0] and path[13] == [0.0, 5.0, 0.0], 'frames 2 to 15: still'
     assert path[18] == [0.0, -95.0, 0.0] and path[28] == [0.0, -295.0, 0.0], (path[18], path[28])      # frames 20 and 30
     assert _animated(monkeypatch, on=False)['path'] == [[0, 0.0, 5.0, 0.0]]
+
+
+def test_an_emitter_s_birth_shape_grows_as_its_animator_s_clip_says(monkeypatch):
+    """BUG-5e1a7ca4: Diamond grows a birth shape by an Animator (PERISH SONG's among them). The shape's own size is read as one
+    along each axis the clip moves, and `radius_over` (frames since the effect began) carries the clip's numbers."""
+    shape = dict(enabled=True, type=0, radius=dict(value=2.0), m_Scale=dict(x=0.5, y=0.5, z=0.5))
+
+    def made(name, t, *rest):
+        s = t['ShapeModule']
+        return {'name': name, 'shape': 'sphere', 'delay': 2, 'radius': [s['radius']['value'] * s['m_Scale'][a] for a in 'xyz']}
+
+    grows = (['ShapeModule.m_Scale.%s' % a for a in 'xyz'], [(0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (1.0, 3.0, 0.5)])
+    e = _animated(monkeypatch, curves=grows, shape=shape, made=made)
+    assert e['radius'] == [2.0, 2.0, 1.0]
+    over = {k[0]: k[1:] for k in e['radius_over']}
+    assert over[0] == over[15] == [0.5, 0.5, 1.0] and over[30] == [1.0, 3.0, 1.0], over
+    wide = (['ShapeModule.radius.value'], [(2.0,), (2.0,), (6.0,)])
+    e = _animated(monkeypatch, curves=wide, shape=shape, made=made)
+    assert e['radius'] == [0.5, 0.5, 0.5] and e['radius_over'][30] == [30, 6.0, 6.0, 6.0]
+    still = _animated(monkeypatch, on=False, curves=grows, shape=shape, made=made)
+    assert still['radius'] == [1.0, 1.0, 1.0] and 'radius_over' not in still
 
 
 @pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
