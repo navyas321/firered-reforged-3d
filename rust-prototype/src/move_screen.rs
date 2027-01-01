@@ -305,10 +305,10 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
     }
     out.boxes_hidden = [!stage.other_boxes; move_tasks::SIDES];
-    // Diamond's tint multiplies the Pokemon and lays nothing over it (BUG-5e1a7c55: PERISH SONG's bodies stayed grey in the
-    // dark); only a white, which no multiply can show, is laid flat (fully from 0.9 in its least channel, not at all under 0.7).
-    // Let's Go's lays its colour by its power.
-    let wash = stage.wash.map(|w| if made.lets_go() { w } else { [w[0], w[1], w[2], w[3] * ((w[0].min(w[1]).min(w[2]) - 0.7) / 0.2).clamp(0., 1.)] });
+    // A tint multiplies the Pokemon and lays nothing over it, in either game (BUG-5e1a7c55: PERISH SONG's bodies stayed grey in
+    // the dark; BUG-5e1a7cb3: FIRE BLAST's became flat orange shapes); only a white, which no multiply can show, is laid flat
+    // (fully from 0.9 in its least channel, not at all under 0.7).
+    let wash = stage.wash.map(|w| [w[0], w[1], w[2], w[3] * ((w[0].min(w[1]).min(w[2]) - 0.7) / 0.2).clamp(0., 1.)]);
     // The user last: a look on itself is the user's.
     for who in [1, 0] {
         let visible = if stage.visible[who] { 1. } else { 0. };
