@@ -623,6 +623,18 @@ def _from_the_far_end(e, keys):
         del e['reversed']
 
 
+def turned_once(e):
+    """A part laid on the place in the whole sheet, turned a quarter by its own controller, on a grid `sheet_said` swapped for a
+    stretched particle: that turn IS the quarter (the program takes the cell first, in the grid as said, then turns about the
+    sheet's middle), so the grid stays as said and the card is not turned again. Twice turned, a card held a slice across every
+    cell: bundles of thin parallel lines (BUG-5e1a7cb0, WHIRLPOOL's hit)."""
+    turn = (e.get('places') or [{}])[0].get('turn', [0.0, 0.0])[1]
+    if e.get('quarter') and e.get('sheet') and abs(math.sin(turn)) > 0.9:
+        e['sheet'] = e['sheet'][::-1]
+        e.pop('quarter')
+        e.pop('reversed', None)
+
+
 def sheet_said(e, sheet, picture):
     _sheet_said(e, sheet, picture)
     _from_the_far_end(e, e.get('frames_at'))
@@ -2260,6 +2272,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             made['places'], made['wraps'], made['places_by_life'] = moving['places'], moving['wraps'], True
             if moving.get('on_sheet'):
                 made['places_on_sheet'] = True
+        if made.get('places_on_sheet'):
+            turned_once(made)
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']

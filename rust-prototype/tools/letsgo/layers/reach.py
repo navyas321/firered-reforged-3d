@@ -225,6 +225,33 @@ def pocketed(maps, zones, layers):
     return pockets(*our_world(empty, zones, layers, set()), doors)
 
 
+def least_cuts(maps, zones, layers, place, ident):
+    """The fewest cut trees cut on the way from a door of `place` to beside its person `ident`, in the made world (None: no way),
+    every gate open and nobody else standing."""
+    empty = {name: dict(p, npcs=[]) for name, p in maps.items()}
+    floors, jumps, _ = our_world(empty, zones, layers, set())
+    mine = [x for x in layers if x["firered"] == place]
+    trees = {(x["zone"], tuple(x["cells"]["npc:%d" % n["local_id"]])) for x in mine for n in maps[place]["npcs"]
+             if str(n.get("graphics", "")).endswith("CUT_TREE") and "npc:%d" % n["local_id"] in x["cells"]}
+    trees |= {(x["zone"], tuple(c)) for x in mine for c in x.get("trees", [])}
+    goal = {(x["zone"], c) for x in mine if "npc:%d" % ident in x["cells"] for c in talked_from(tuple(x["cells"]["npc:%d" % ident]))}
+    cost = {(x["zone"], tuple(c)): 0 for x in mine for key, c in x["cells"].items() if key.startswith("warp:")}
+    queue = collections.deque(cost)
+    while queue:
+        node = queue.popleft()
+        area, cell = node
+        if node in goal:
+            return cost[node]
+        cells, ledges = floors[area]
+        near = [(area, c) for c, steps in anchors.distances(cells, cell, ledges, 1).items() if steps == 1]
+        for n in near + list(jumps.get(node, ())):
+            c = cost[node] + (n in trees)
+            if n[0] in floors and c < cost.get(n, c + 1):
+                cost[n] = c
+                (queue.append if n in trees else queue.appendleft)(n)
+    return None
+
+
 def talked_from(cell, counter=()):
     out = {(cell[0] + x, cell[1] + y) for x, y in STEPS}
     out |= {(cell[0] + 2 * x, cell[1] + 2 * y) for x, y in STEPS if (cell[0] + x, cell[1] + y) in counter}
