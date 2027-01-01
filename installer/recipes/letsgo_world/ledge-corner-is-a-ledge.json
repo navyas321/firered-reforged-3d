@@ -1,0 +1,1 @@
+{"id": "ledge-corner-is-a-ledge", "areas": ["dotted_hole_1f", "mt_ember_ruby_path_1f"], "changes": "Where two ledges meet in a cave the corner cell is the ledge's own turn, with no rock on it", "gains": "No square rock stands where a ledge turns", "at": "2.3.4"}

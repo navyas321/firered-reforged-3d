@@ -1237,7 +1237,7 @@ def surface(zone, tops):
                     for i in (2 * x, 2 * x + 1):
                         out[i, 2 * z] = out[i, 2 * z + 1] = (tops_[x, z], 'rock') if (x, z) in tops_ else faced[x, z]
                     continue
-                top = tops.get(letter, 0) * (course((x, z)) * fall((x, z)) if cave and letter == 'r' else 1)
+                top = 0 if ledge_turn(zone, x, z) else tops.get(letter, 0) * (course((x, z)) * fall((x, z)) if cave and letter == 'r' else 1)
                 if any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
                                               for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
@@ -1275,10 +1275,19 @@ def surface(zone, tops):
     return half
 
 
+def ledge_turn(zone, x, z):
+    """Whether (x, z) is the lone shut cell of a cave where two ledge runs meet: the ledge's own turn, floor at its height and no rock
+    (D-2364 rule B; DOTTED HOLE 1F (11,7))."""
+    cells = zone['cells']
+    at = lambda a, b: cells[b][a] if 0 <= b < len(cells) and 0 <= a < len(cells[b]) else ' '
+    return (zone.get('kind') == 'cave' and at(x, z) == '#' and any(at(x, z + d) in '<>' for d in (-1, 1)) and any(at(x + d, z) in '^v' for d in (-1, 1))
+            and not any(at(x + a, z + b) == '#' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))))
+
+
 def rock_at(zone, x, z):
     """Whether (x, z) is a shut cell of a cave's own rock."""
     cells, walls = zone['cells'], zone.get('walls')
-    return 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and (not walls or walls[z][x] in 'r ')
+    return 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and (not walls or walls[z][x] in 'r ') and not ledge_turn(zone, x, z)
 
 
 def notch_top(zone, half, notch):
