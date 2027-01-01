@@ -8858,3 +8858,27 @@ def test_the_added_caves_rock_by_the_page_s_table(name, floor, top, face):
             got = [want[kind][c] * light for c in range(3)]
             assert max(got) <= 1.0, (name, kind, got)
             assert [float(make_zone.from_light(v)) for v in got] == pytest.approx(seen, abs=2), (name, kind, [float(make_zone.from_light(v)) for v in got])
+
+
+# D-2377: (the place, the row's mark, its picture's slot, a grey of the brightness ours has there, the colour FireRed's hue gives it)
+@pytest.mark.parametrize('name, mark, slot, grey, want', [
+    ('navel_rock_1f', 'floor', 'GrassTex01', 170, (160, 173, 167)),
+    ('dotted_hole_b1f', 'floor', 'GrassTex02', 194, (183, 198, 191)),
+    ('icefall_cave_b1f', None, 'Rock_tex', 149, (121, 152, 186)),
+])
+def test_an_added_cave_s_floors_and_stones_take_fire_red_s_hue_and_keep_their_brightness(tmp_path, name, mark, slot, grey, want):
+    def seen(row):
+        data = (tmp_path / row['model']).read_bytes()
+        j = json.loads(data[20:][:struct.unpack_from('<I', data, 12)[0]])
+        texture = j['materials'][0]['extras']['lg_world']['maps'][0]['texture']
+        with open(tmp_path / 'pieces' / j['images'][j['textures'][texture]['source']]['uri'], 'rb') as f:
+            pixels = make_zone.mips.rgba(f.read())
+        return [int(round(float(pixels[..., c].mean()))) for c in range(3)]
+
+    row = sand_glb(tmp_path, 'one', slot, 'grd001', grey, mark)
+    wall = sand_glb(tmp_path, 'wall', 'GroundTex01', 'cliff001', grey, 'wall')
+    out = make_zone.cave_hues(str(tmp_path), dict(zone=name, kind='cave'), [row, wall])
+    assert seen(out[0]) == pytest.approx(want, abs=3), seen(out[0])
+    assert out[1] == wall
+    assert make_zone.cave_hues(str(tmp_path), dict(zone='mt_moon_1f', kind='cave'), [row, wall]) == [row, wall]
+
