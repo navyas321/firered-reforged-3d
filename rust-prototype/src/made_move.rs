@@ -5957,6 +5957,25 @@ mod tests {
         Made::parse(&text.replace("TILL", &to.to_string()).replace("FAR", &far.to_string()).replace("WAY", way)).expect("the made-up move reads")
     }
 
+    /// BUG-5e1a7caf (design/hoops-picture-design-1231.md 7.1): Let's Go measures the way in the set's own space, so a set drawn at
+    /// twice its size counts half of it. 180 units, one each 10: nine at scale 2, eighteen at 1. Diamond's is the world's.
+    #[test]
+    fn lets_gos_way_is_measured_in_the_sets_own_scale() {
+        let of = |game: &str, scale: u32| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"game":"{game}","rate":60,"end":100,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},
+                {{"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[{scale},{scale},{scale}]}},
+                {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}},
+                {{"at":10,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,180]}}]}},
+              "files":{{"f":[{{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.1}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+            .sprites(40., anchor)
+            .len()
+        };
+        assert_eq!([of("letsgo", 1), of("letsgo", 2), of("bdsp", 2)], [18, 9, 18]);
+    }
+
     #[test]
     fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
         let m = Made::parse(
