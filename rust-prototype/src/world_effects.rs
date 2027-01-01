@@ -214,8 +214,6 @@ mod tests {
             let crossing: Vec<bool> = crate::seagallop::wake(ship, 0., 0.).iter().flat_map(|p| drawn(p, secs)).collect();
             assert!(!crossing.is_empty() && crossing.iter().all(|stands| !stands), "at {secs}: {crossing:?}");
         }
-        let hers = drawn(&crate::ss_anne_scene::sheen_effect(ship, 0.), 1.);
-        assert_eq!(hers, [true, true], "her sheets on her own scene, the stern's left out");
     }
 
     /// The mask her sheets' program multiplies in (BUG-5e1a7bb5): born half round, a card lays its half turned third picture as it is

@@ -316,20 +316,38 @@ fn wake_x2(w: Wake) -> i32 {
 mod tests {
     use super::*;
 
-    /// Her hull's two sheets are laid unmasked on her keel's height, and the stern's is not laid (BUG-5e1a7bb5, D-2294).
+    /// BUG-5e1a7bb5 (second reader 20:49): the sheets along her hull read as a flat white net over bare plates, and Let's Go's
+    /// own scene has mist, splashes and confetti there: no sheet is laid.
     #[test]
-    fn the_leaving_ship_lays_her_hull_s_foam_unmasked_and_no_sheet_across_her_stern() {
-        let one = r#"{"file":"pictures/p.png","across":1,"down":1,"frames":1,"second":{"file":"pictures/q.png","across":1,"down":1,"frames":1},"third":{"file":"pictures/m.png","across":1,"down":1,"frames":1}}"#;
-        let row = |name: &str| format!(r#"{{"name":"{name}","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":[880,500,200],"draw":"own","endless":true,"places":[{{"slide":[0.01,0]}},{{"slide":[0,0.01]}},{{"turn":[0,3.1416,0]}}],"picture":{one}}}"#);
-        let made = crate::world_effects::parse(&format!(r#"{{"effects":{{"{WAKE_EFFECT}":{{"emitters":[{},{},{}]}}}}}}"#, row("teri_R"), row("teri_Back"), row("teri_L")));
-        let ship = [41., -1.5, 25.];
-        let sheen = sheen_effect(ship, 0.);
-        assert!((sheen.at[1] - (ship[1] + 0.5)).abs() < 1e-4, "{}", sheen.at[1]);
-        let out = crate::world_effects::sprites(&made[WAKE_EFFECT], 0.1, &sheen);
-        assert_eq!(out.len(), 2, "her two sides, not the stern's");
-        for card in &out {
-            let (_, turns) = card.apart.expect("its two pictures");
-            assert_eq!(turns[2], 0., "no mask");
+    fn no_sheet_is_laid_along_her_hull() {
+        let made = file_s_rows();
+        let wake = wake_effect([41., -1.5, 25.], 0., -0.5);
+        let out = crate::world_effects::sprites(&made[WAKE_EFFECT], 4., &wake);
+        assert!(!out.is_empty() && out.iter().all(|s| !made[WAKE_EFFECT].files[&s.file][s.emitter].endless));
+        let standing = crate::world_effects::Placed { part: crate::world_effects::Part::Standing, ..wake };
+        assert!(crate::world_effects::sprites(&made[WAKE_EFFECT], 1., &standing).is_empty(), "her file's three sheets are left out");
+    }
+
+    /// What she throws stays on the sea where it was thrown, so that a trail lies astern (FireRed draws one): her own speed,
+    /// a pixel every 5 frames times her length over the picture's, the way her bow points (west at turn 0).
+    #[test]
+    fn her_water_is_left_behind_as_she_sails() {
+        let k = 26.3 / 8.;
+        let speed = 60. / BOAT_FRAMES_PER_PIXEL as f32 / TILE as f32 * k;
+        for (turn, way) in [(0., -1.0_f32), (std::f32::consts::PI, 1.)] {
+            let going = trailing(wake_effect([41., -1.5, 25.], turn, -0.5), turn, k).going;
+            assert!((going[0] - way * speed).abs() < 1e-3 && going[1] == 0. && going[2].abs() < 1e-3, "{going:?} against {speed}");
+        }
+    }
+
+    /// Let's Go's confetti falls over the water between her and the quay the player stands on, and stays there as she goes.
+    #[test]
+    fn confetti_falls_between_her_and_the_quay() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        for (player_z, side) in [(13., -1.0_f32), (37., 1.)] {
+            let confetti = confetti_effect(ship, sea, player_z);
+            assert_eq!((confetti.name.as_str(), confetti.going), ("ev0440_TickerTape02", [0.; 3]));
+            assert_eq!(confetti.at, [41., sea + CONFETTI_OVER_SEA, 25. + side * CONFETTI_OUT]);
         }
     }
 
@@ -378,63 +396,6 @@ mod tests {
         crate::world_effects::parse(&format!(r#"{{"effects":{{"{WAKE_EFFECT}":{{"emitters":[{},{},{water}]}}}}}}"#, sheet("teri_R", -380, -0.6109), sheet("teri_L", 380, 0.6109)))
     }
 
-    /// BUG-5e1a7bb5: her side turns in to the bow 5 ahead of her middle (her model's half width, 4.0 there and 2.5 at the old end), and
-    /// the foam ends there, meeting the sea at her plates, not out over open water and the rocks beside her.
-    #[test]
-    fn the_foam_ends_where_her_side_turns_in_and_lies_at_her_plates() {
-        let ship = [41., -1.5, 25.];
-        let sheen = sheen_effect(ship, 0.);
-        let cards = crate::world_effects::sprites(&file_s_rows()[WAKE_EFFECT], 1., &sheen);
-        assert_eq!(cards.len(), 2);
-        for card in &cards {
-            let (bow, stern) = (card.pos[0] - card.size[0] / 2. - ship[0], card.pos[0] + card.size[0] / 2. - ship[0]);
-            assert!((bow - (-5.)).abs() < 0.05 && (stern - 12.44).abs() < 0.05, "from {bow} to {stern}");
-            // (leaning 0.6109 out, its middle 1.1 under the sea)
-            let meets = (card.pos[2] - ship[2]).abs() + 0.6109_f32.tan() * (-0.5 - card.pos[1]);
-            assert!((3.8..=4.0).contains(&meets), "meets the sea {meets} out");
-        }
-    }
-
-    /// Whether her foam is drawn at a point of the ground: by one of the placements, whose box, if it has one, holds the point.
-    fn foam_at(drawn: &[crate::world_effects::Placed], x: f32, z: f32) -> usize {
-        drawn.iter().filter(|p| p.water.is_none_or(|[along, across, up]| up[2] == 1. && up[3] == 1. && x >= along[0] && x < along[1] && z >= across[0] && z < across[2])).count()
-    }
-
-    /// BUG-5e1a7bb5, D-2334: where a rock's cell stands under one of her side sheets there is no waterline for foam to lie on: that
-    /// length of that side is left out, a cell at a time, and no other.
-    #[test]
-    fn her_foam_is_left_out_where_a_rock_s_cell_stands_under_the_sheet() {
-        // As the harbour has her: her centre line at z 24.5665, so a sheet's foot and top lie 3.87 and 4.53 out, over rows 20 and 21
-        // of the one side and 28 and 29 of the other. She lies with her middle at x 30, her sheets from 25 to 42.44.
-        let ship = [30., -1.5, 24.5665];
-        for turn in [0., std::f32::consts::PI] {
-            let way: f32 = if turn == 0. { 1. } else { -1. };
-            let sheen = sheen_effect(ship, turn);
-            // Rocks: a run of two and one alone under the south side, one under the north; one far off her side, one past her ends.
-            let at = |x: f32| (30. + way * (x - 30.)).round() as i32;
-            let rocks = [(at(28.), 20), (at(29.), 21), (at(35.), 21), (at(38.), 29), (at(32.), 18), (at(60.), 20)].map(|(x, z)| crate::Cell(x, z));
-            let drawn = sheets_held(sheen.clone(), &rocks);
-            for step in 0..=170 {
-                let x = 30. + way * (-4.9 + step as f32 * 0.1);
-                // (a cell's own square, half a cell to each side of its number)
-                let under = |rows: [i32; 2]| rocks.iter().any(|r| rows.contains(&r.1) && (x - r.0 as f32).abs() < 0.5);
-                if rocks.iter().any(|r| ((x - r.0 as f32).abs() - 0.5).abs() < 0.02) {
-                    continue;
-                }
-                for z in [ship[2] - 4.5, ship[2] - 3.9] {
-                    assert_eq!(foam_at(&drawn, x, z), usize::from(!under([20, 21])), "south at {x}, turned {turn}");
-                }
-                assert_eq!(foam_at(&drawn, x, ship[2] + 4.2), usize::from(!under([28, 29])), "north at {x}, turned {turn}");
-            }
-            assert!(drawn.iter().all(|p| (&p.name, p.at, p.turn, p.part) == (&sheen.name, sheen.at, sheen.turn, sheen.part)), "the same sheet, held");
-        }
-        // With no rock under either sheet she is drawn as she was, whole.
-        let sheen = sheen_effect(ship, 0.);
-        for clear in [vec![], vec![crate::Cell(30, 18), crate::Cell(60, 20), crate::Cell(10, 21)]] {
-            assert_eq!(sheets_held(sheen.clone(), &clear), [sheen.clone()]);
-        }
-    }
-
     /// BUG-5e1a7bb5: FireRed draws a wake behind her as she leaves; the file's water astern lies 0.4 under the sea at a quarter of its
     /// cover and was never seen.
     #[test]
@@ -446,47 +407,6 @@ mod tests {
             let seen: Vec<(f32, f32)> = crate::world_effects::sprites(&made[WAKE_EFFECT], secs, &wake).iter()
                 .filter(|s| s.pos[0] - ship[0] > 13.).map(|s| (s.pos[1] - sea, s.rgba[3])).collect();
             assert!(seen.iter().filter(|(over, cover)| *over >= -0.2 && *cover >= 0.35).count() >= 2, "at {secs} s (over the sea, cover): {seen:?}");
-        }
-    }
-
-    /// The sheets stand against her plates: the card 5 high, leaning 0.6109 out, its place (12.28, -0.6, -3.1) from the effect's.
-    #[test]
-    fn her_sheets_stand_against_her_plates_no_higher_than_her_round_windows() {
-        let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        let sheen = sheen_effect(ship, 0.);
-        assert_eq!(sheen.part, crate::world_effects::Part::Standing);
-        let (lean, card) = (0.6109_f32, 5.0_f32);
-        let place = made_at(&sheen, [(FOAM_FROM + FOAM_TO) / 2. - SIDE_SHOT_FIRST, -0.6, -FOAM_OUT / 100.]);
-        let top = place[1] + card / 2. * lean.cos();
-        assert!((top - (sea + 0.95)).abs() < 0.01, "its top edge: {top}");
-        assert!(top < ship[1] + 1.94 + 0.05, "under the round windows' rim: {top}");
-        let crosses = FOAM_OUT / 100. + lean.tan() * (sea - place[1]).abs();
-        assert!((crosses - 3.87).abs() < 0.01, "at her plates at the sea line: {crosses}");
-        let forward = sheen.at[0] - ship[0];
-        assert!((forward - (-8.56)).abs() < 1e-3, "the effect's place: {forward}");
-    }
-
-    /// The sheets are placed where the file first stands them against her (the side shot's first frame), so that none stands in open
-    /// water behind her (BUG-5e1a7bb5): her stern's end is 13 cells from her middle (13.02 her model's), the sea line at 12.5.
-    #[test]
-    fn her_sheets_end_at_her_stern_and_none_stands_in_open_water_behind_her() {
-        let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
-            let sheen = sheen_effect(ship, turn);
-            let along = (sheen.at[0] - ship[0]) * way;
-            assert!((along - (-8.56)).abs() < 1e-3, "the side shot's first frame: {along}");
-            assert!((FOAM_TO - 12.44).abs() < 0.01 && FOAM_TO <= 12.5, "the side sheets end at her stern: {FOAM_TO}");
-            // The stern's sheet: its place 21.2 of the effect's, 1.1 under the sea, leaning 0.6632 astern, 5 high.
-            let (lean, card) = (0.6632_f32, 5.0_f32);
-            let place = made_at(&sheen, [21.2, -0.6, 0.]);
-            let out = (place[0] - ship[0]) * way;
-            assert!((out - 12.64).abs() < 0.01, "at her stern's plates: {out}");
-            let crosses = out + lean.tan() * (sea - place[1]);
-            assert!((crosses - 13.50).abs() < 0.02 && (crosses - 13.02).abs() < 0.6, "crosses the sea close behind her: {crosses}");
-            let top = place[1] + card / 2. * lean.cos();
-            assert!((top - (sea + 0.87)).abs() < 0.01, "its top edge: {top}");
-            let wake = wake_effect(ship, turn, sea);
-            assert!(((wake.at[0] - ship[0]) * way - (-6.785)).abs() < 1e-3, "what flows keeps the shot's middle: {:?}", wake.at);
         }
     }
 
