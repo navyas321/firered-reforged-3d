@@ -1,0 +1,7 @@
+{
+  "id": "moves-effect-points-counted",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond effect model's numbered points are counted as its file numbers them",
+  "gains": "WEATHER BALL's four stars circle apart instead of rising in one column, and MILK DRINK, BATON PASS, ANCIENT POWER and QUICK GUARD place their effects where the game does",
+  "at": "2.3.4"
+}
