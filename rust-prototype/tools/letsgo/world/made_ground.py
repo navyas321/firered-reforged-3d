@@ -613,6 +613,17 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         faces[cell] = (high, 'rock')
 
 
+def worn_rock(tops, out):
+    """A face cell with rock at its own height on two sides or more is top of the wall to look at: it wears rock, not the ground it
+    continues (BUG-5e1a7bc1: a square of lawn lay on top of the wall). The rock beside is what wears rock, a top or a face, as it stood
+    before any cell here was turned."""
+    rock = {**{c: h for c, h in tops.items()}, **{c: h for c, (h, ground) in out.items() if ground == 'rock'}}
+    for (x, z), (own, ground) in list(out.items()):
+        beside = (rock.get(n) for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))
+        if ground not in ('rock', 'lid') and sum(h is not None and abs(h - own) < 0.01 for h in beside) >= 2:
+            out[x, z] = (own, 'rock')
+
+
 def rock_field(zone, way=None):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -751,6 +762,7 @@ def rock_field(zone, way=None):
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     flight_sides(zone, heights, tops, out)
+    worn_rock(tops, out)
     held = kept_cells(zone, cells, heights, out) | gate_rock | {tuple(c) for c in (*zone.get('corners', ()), *zone.get('upper', ()))}
     held |= {(x, v) for x, z in (tuple(m) for m in zone.get('mouths', ())) for v in (z - 1, z - 2)}
     filled_last(cells, tops, out, near, held)

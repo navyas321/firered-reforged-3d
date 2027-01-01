@@ -37,6 +37,7 @@ bdsp_pokemon/moves-damped-particles
 bdsp_pokemon/moves-dissolve-effects
 bdsp_pokemon/moves-dissolve-first-colour
 bdsp_pokemon/moves-dissolve-program
+bdsp_pokemon/moves-emitter-clips
 bdsp_pokemon/moves-fade-by-view
 bdsp_pokemon/moves-fixed-gradient
 bdsp_pokemon/moves-fixed-gradient-tinted
@@ -75,6 +76,7 @@ bdsp_pokemon/moves-screen-cards
 bdsp_pokemon/moves-screen-cards-whole
 bdsp_pokemon/moves-screen-kind
 bdsp_pokemon/moves-set-colour
+bdsp_pokemon/moves-shape-clips
 bdsp_pokemon/moves-sheet-by-speed
 bdsp_pokemon/moves-sheet-pictures-once
 bdsp_pokemon/moves-sheet-places-on-sheet
@@ -1135,11 +1137,13 @@ letsgo_world/cave-rock-spots
 letsgo_world/cave-sand-pale-floor
 letsgo_world/cave-shore-corner-round
 letsgo_world/cave-side-ways-cut
+letsgo_world/cave-stair-side
 letsgo_world/cave-stone-one-way
 letsgo_world/cave-thin-walls-turn-round
 letsgo_world/cave-tops-as-light-as-fire-reds
 letsgo_world/cave-turns-beside-a-ladder
 letsgo_world/cave-wall-behind-somebody
+letsgo_world/cave-wall-one-foot
 letsgo_world/cave-wall-picture-own-size
 letsgo_world/cave-walls-and-band-tones
 letsgo_world/cave-walls-are-rock
@@ -1157,6 +1161,7 @@ letsgo_world/caves-only-way
 letsgo_world/center-front-clear
 letsgo_world/center-journal-read
 letsgo_world/center-people-keep-their-sides
+letsgo_world/center-people-nearest-their-places
 letsgo_world/center-screen-and-counter
 letsgo_world/cerulean-mart-door
 letsgo_world/chairs-turn-to-sitter
@@ -1285,6 +1290,7 @@ letsgo_world/ground-below-a-bank
 letsgo_world/ground-sheets-own-pictures
 letsgo_world/gym-covers-lifted
 letsgo_world/gym-door-grunt
+letsgo_world/gym-pocket-no-way-back
 letsgo_world/gym-shade-as-stored
 letsgo_world/gym-stands-seated
 letsgo_world/gym-statue-signs
@@ -1565,6 +1571,7 @@ letsgo_world/silph-door-signs
 letsgo_world/silph-door-step
 letsgo_world/silph-president
 letsgo_world/sit-only-on-a-seat
+letsgo_world/sitters-keep-their-seats
 letsgo_world/six-island-ledge-and-marks
 letsgo_world/slanting-coast
 letsgo_world/slanting-inland-wall
@@ -1606,6 +1613,7 @@ letsgo_world/tanoby-chambers-lit
 letsgo_world/tanoby-chambers-stone
 letsgo_world/tanoby-round-studs
 letsgo_world/tanoby-sand-and-jade
+letsgo_world/tanoby-sand-stays
 letsgo_world/tanoby-studs-north
 letsgo_world/tanoby-temple-fronts
 letsgo_world/tanoby-wall-tops
