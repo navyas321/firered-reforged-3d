@@ -18,6 +18,7 @@ import walks        # noqa: E402
 import hidden_feet  # noqa: E402
 import unseen       # noqa: E402
 import par          # noqa: E402  (tools/letsgo: the maker's own workers)
+from world import room_views  # noqa: E402
 
 SEEN, PART, CAP, GONE = "seen", "part", "cap", "gone"
 JUDGE_MEMORY = 600 << 20        # what one worker may hold: the largest places' faces
@@ -574,6 +575,9 @@ def _game(data):
 def seer(world, layer, zone, views, cache):
     """(cell, ball) -> whether play's camera shows the one there in `layer`'s zone; True where nothing is drawn."""
     rooms, view = {}, []
+    if str(layer.get("firered", "")).endswith("_center"):      # a Center has no raised box (BUG-5e1a7cc1): none shows anyone
+        raised = room_views.raised_rows(zone.get("cameras", []))
+        zone = dict(zone, cameras=[row for row in zone.get("cameras", []) if row not in raised])
 
     def room(form):      # the layout's drawn faces, loaded when the first cell is asked of it; None where nothing is drawn
         if form not in rooms:

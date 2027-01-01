@@ -5,6 +5,7 @@ import os
 
 import pytest
 
+import asked
 import centre
 import sight
 
@@ -57,6 +58,7 @@ def test_all_twenty_centers_leave_red_his_ways(tmp_path):
 
     print("\n".join(centre.front_world(str(tmp_path)) + centre.ways_world(str(tmp_path), maps, seer)))
     assert centre.ways_world(str(tmp_path), maps, seer) == [], "held: a second pass finds nobody to move"
+    hidden = []
     for name in places:
         layer = json.loads((tmp_path / "layers" / (name + ".json")).read_text(encoding="utf-8"))
         zone = json.loads((tmp_path / "zones" / (name + ".json")).read_text(encoding="utf-8"))
@@ -69,5 +71,15 @@ def test_all_twenty_centers_leave_red_his_ways(tmp_path):
         for who, home in people.items():
             assert not centre.roams(npcs[who]["movement"], home, floor) & used, (name, who, home)
         taken = {c for who, c in people.items() if len(centre.roams(npcs[who]["movement"], c, floor)) == 1}
+        # and play's camera shows each, with no raised box (BUG-5e1a7cc1): who sits, walks in a script or is no body keeps his cell
+        seen = seer(layer, zone)
+        walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still" and w.get("actor")}
+        hidden += [(name, who, c) for who, c in people.items() if who not in walkers and asked.kind_of(npcs[who]["graphics"]) and not seen(c, False)]
         doors = [tuple(c) for d in zone["doors"] for c in d["cells"] if tuple(c) in floor]
         assert used & floor <= centre._joined(doors, floor - taken), (name, "a way of RED's is shut", used - centre._joined(doors, floor - taken))
+    assert not hidden, hidden
+
+
+def test_one_goes_to_the_nearest_shown_free_cell_to_firered_s_place():
+    got = centre.ways_open({"npc:2": (6, 0)}, FLOOR, {PC, DOOR}, [DOOR], {"npc:2": "MOVEMENT_TYPE_FACE_DOWN"}, lambda c: c != (4, 2), {"npc:2": (4, 2)})
+    assert got == {"npc:2": (5, 2)}, got
