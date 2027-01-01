@@ -5872,6 +5872,44 @@ mod tests {
         assert!(at[4] - at[0] > 1.4, "along the whole of the 1.8 m: {at:?}");
     }
 
+    /// BUG-5e1a7be6, D-2367 (design/hoops-picture-design-1231.md): a picture not finished bears nothing yet, so no particle comes
+    /// early and none slides along the way between one picture and the next.
+    #[test]
+    fn a_picture_not_finished_bears_nothing_by_the_way() {
+        let m = held_way(60, 10, 16, 180, r#","way":[0,5]"#, "0,\"to\":60");
+        let of = |frame: f32| -> Vec<f32> {
+            let mut at: Vec<f32> = m.sprites(frame, anchor).iter().map(|s| s.pos[2]).collect();
+            at.sort_by(f32::total_cmp);
+            at
+        };
+        assert_eq!([11., 12., 13., 14., 15., 16.].map(|f| of(f).len()), [0, 1, 1, 3, 3, 5]);
+        assert_eq!((of(13.), of(15.)), (of(12.), of(14.)));
+    }
+
+    /// TAKE DOWN's own numbers: a set that starts at an odd frame counts on the game's pictures, not from its own start.
+    #[test]
+    fn the_way_is_counted_on_the_games_pictures_from_an_odd_start() {
+        let m = held_way(60, 35, 57, 600, r#","way":[0,5]"#, "33,\"to\":62");
+        assert_eq!(m.sprites(60., anchor).len(), 20);
+    }
+
+    /// A part with no most is as it was, and a move of thirty frames a second steps one frame.
+    #[test]
+    fn a_part_with_no_most_and_a_move_of_thirty_count_by_the_frame() {
+        assert_eq!(held_way(60, 10, 16, 180, "", "0,\"to\":60").sprites(40., anchor).len(), 60);
+        assert_eq!(held_way(30, 10, 16, 180, r#","way":[0,5]"#, "0,\"to\":60").sprites(40., anchor).len(), 10);
+    }
+
+    /// An emitter (`span`: its step's frames) moved `far` units from `from` to `to`, a particle each 3 units of the way.
+    fn held_way(rate: u32, from: u32, to: u32, far: u32, way: &str, span: &str) -> Made {
+        let text = r#"{"format":1,"move":{"rate":RATE,"end":100,"steps":[{"at":SPAN,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+            {"at":FROM,"to":TILL,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,FAR]}]},
+          "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.33333334WAY}]}}"#;
+        let text = text.replace("RATE", &rate.to_string()).replace("SPAN", span).replace("FROM", &from.to_string());
+        Made::parse(&text.replace("TILL", &to.to_string()).replace("FAR", &far.to_string()).replace("WAY", way)).expect("the made-up move reads")
+    }
+
     #[test]
     fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
         let m = Made::parse(
