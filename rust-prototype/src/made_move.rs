@@ -7088,6 +7088,53 @@ mod tests {
         assert!(m.stage(60., anchor).offset[0][1].abs() < 1e-4);
     }
 
+    /// BUG-5e1a7bb2 (design/move-easings-1231.md), FLY: the step at 44 is one metre up and two back from where he hangs at six, not a
+    /// drop to one metre: he rises fast, hangs, and falls with the file's own `move_to` at 99; the sky shot keeps its height.
+    #[test]
+    fn a_spot_from_where_the_body_stands_is_counted_from_there() {
+        let m = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":188,"steps":[
+            {"at":0,"to":0,"do":"move_pos","who":0,"pos":[0,600,0]},
+            {"at":0,"to":0,"do":"float","who":0,"on":1},
+            {"at":22,"to":22,"do":"camera_to","who":0,"node":15,"pos":[80,-150,500],"look":[0,-150,0],"fov":30,"rate":100,"by_size":1},
+            {"at":22,"to":45,"do":"camera_to","who":0,"node":15,"pos":[80,-50,500],"look":[0,0,0],"fov":30,"rate":120,"ease":8,"by_size":1},
+            {"at":44,"to":108,"do":"move_pos","who":0,"pos":[0,100,-200],"relative":1,"ease":11},
+            {"at":45,"to":82,"do":"camera_to","who":0,"node":15,"pos":[300,-50,500],"look":[0,0,0],"fov":30,"rate":100,"ease":8,"by_size":1},
+            {"at":99,"to":127,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,-400],"rate":80,"ease":0,"axes":[0,1,1]}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        let y = |frame: f32| m.stage(frame, anchor).offset[0][1];
+        for (frame, high) in [(44., 6.), (60., 6.68), (80., 6.96), (98., 7.)] {
+            assert!((y(frame) - high).abs() < 0.02, "{frame}: {} for {high}", y(frame));
+        }
+        assert!((22..=98).all(|f| y(f as f32) > 5.99), "never under its six on the way");
+        assert!((y(113.) - 3.5).abs() < 0.05, "then the file's own fall, half way: {}", y(113.));
+        for frame in [30., 50., 80.] {
+            assert!((m.camera(frame).lift[1] - 6.).abs() < 0.05, "{frame}: {:?}", m.camera(frame).lift);
+        }
+    }
+
+    /// AGILITY's swings go each from where the body is and add to nothing; two of one frame are two settings (ROAR's sides) and are
+    /// not added: the later one plays.
+    #[test]
+    fn spots_from_the_body_follow_one_another_and_two_of_one_frame_are_not_added() {
+        let m = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[
+            {"at":40,"to":49,"do":"move_pos","who":0,"pos":[50,0,0],"relative":1},
+            {"at":50,"to":61,"do":"move_pos","who":0,"pos":[-100,0,0],"relative":1},
+            {"at":62,"to":69,"do":"move_pos","who":0,"pos":[100,0,0],"relative":1},
+            {"at":70,"to":77,"do":"move_pos","who":0,"pos":[-50,0,0],"relative":1},
+            {"at":104,"to":125,"do":"move_pos","who":1,"pos":[-1500,0,900],"relative":1,"ease":9},
+            {"at":104,"to":125,"do":"move_pos","who":1,"pos":[1500,0,-900],"relative":1,"ease":9}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        for (frame, x) in [(49., 0.5), (61., -0.5), (69., 0.5), (77., 0.)] {
+            let at = m.stage(frame, anchor).offset[0][0];
+            assert!((at - x).abs() < 1e-3, "{frame}: {at} for {x}");
+        }
+        assert!((40..=80).all(|f| m.stage(f as f32, anchor).offset[0][0].abs() < 0.501));
+        let foe = m.stage(125., anchor).offset[1];
+        assert!((foe[0] - 15.).abs() < 1e-3 && (foe[2] + 9.).abs() < 1e-3, "the later one, not their sum: {foe:?}");
+    }
+
     /// BODY SLAM's steps: up, onto the foe, and up again from there (D-2350).
     #[test]
     fn a_step_of_its_own_after_one_to_the_foe_goes_on_from_the_foe() {
