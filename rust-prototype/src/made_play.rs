@@ -2323,7 +2323,11 @@ pub(super) fn draw(
         _ => (42_f32.to_radians(), 16. / 9.),
     };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
-    let up_now = m.models_stood(frame, &held.placed, anchor);
+    let mut up_now = m.models_stood(frame, &held.placed, anchor);
+    // The move's own ground, ahead of its step: waited for with the rest, and drawn too small to see until its step comes.
+    let early: Vec<made_move::Model> = m.stage_ahead(frame, &held.placed, anchor).into_iter().filter(|s| !up_now.iter().any(|n| n.handle == s.handle && n.file == s.file)).collect();
+    let early_handles: Vec<u32> = early.iter().map(|s| s.handle).collect();
+    up_now.extend(early);
     // Those whose step is about to begin, as they will stand then: spawned unseen (BUG-5e1a7c4a).
     let mut coming: Vec<made_move::Model> = m.model_begins(frame, MODELS_AHEAD_SECS).into_iter().flat_map(|at| m.models_stood(at, &held.placed, anchor)).collect();
     coming.retain(|s| !up_now.iter().any(|n| n.handle == s.handle && n.file == s.file));
@@ -2342,7 +2346,8 @@ pub(super) fn draw(
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
     for (ahead, s) in up_now.into_iter().map(|s| (false, s)).chain(coming.into_iter().map(|s| (true, s))) {
-        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage, move_stage.0, &camera.0);
+        let unseen = !ahead && early_handles.contains(&s.handle);
+        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage || unseen, move_stage.0 && !unseen, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));

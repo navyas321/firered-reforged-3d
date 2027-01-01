@@ -248,7 +248,7 @@ pub(super) struct Last {
 
 /// The dark the file hid the arena under, held while its own stage is not yet in view.
 fn dark_until_the_stage(out: &mut move_tasks::Out, made: &firered_native_prototype::made_move::Made, frame: f32, arena_left: bool) {
-    if arena_left || !made.stage(frame, |_, _| firered_native_prototype::made_move::Anchor { pos: [0.; 3], yaw: 0. }).own_stage {
+    if arena_left || !made.hidden_for_its_ground(frame) {
         return;
     }
     if let Some(dark) = made.dark_at_the_hide(frame) {
