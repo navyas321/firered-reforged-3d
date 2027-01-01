@@ -3142,3 +3142,38 @@ def test_a_mesh_picture_turned_half_round_at_its_start_lies_light_at_the_rings_o
     for got, want in zip(seen, ([1.0, 0.07, 0.0], [0.67, 0.0, 0.0])):
         assert all(abs(a - b) <= 0.05 for a, b in zip(got, want)), (seen, e)
     assert e['slide'][0][0] == -1.0 and e['slide_at'][0][0] == 1.0, 'across as well: half round'
+
+
+def turned_mesh(turns, third=False, uv2=False):
+    """A worn mesh of two pictures whose places say the start angles `turns` (radians; None: none), as `made.wear` leaves it."""
+    mesh = {'uv': [[1.0, 0.5], [0.5, 1.0]]}
+    if uv2:
+        mesh['uv2'] = [[0.0, 0.5], [0.5, 0.0]]
+    e = {'mesh': mesh, 'picture': {'tiles': True}, 'places': [{'turn': [0.0, t, 0.0]} if t else {} for t in turns]}
+    if uv2:
+        e['second_places'] = [1]
+    slot = lambda name: {'file': name, 'wrap': ['repeat', 'repeat']}
+    made.wear(e, [slot('a'), slot('b')] + ([slot('c')] if third else []))
+    return e
+
+
+def test_a_mesh_s_picture_turned_by_any_angle_is_read_at_places_turned_about_the_middle():
+    """BUG-5e1a7cb9: the vertex program turns the place about the picture's middle first (u' = u cos a + v sin a, v' = v cos a -
+    u sin a, from the middle), then takes times and slide; only half turns were laid."""
+    quarter = [[0.5, 0.0], [1.0, 0.5]]
+    both = turned_mesh([math.pi / 2, math.pi / 2])
+    assert both['mesh']['uv'] == quarter and 'uv2' not in both['mesh'] and not both.get('second_places')
+    one = turned_mesh([None, math.pi / 2])
+    assert one['mesh']['uv'] == [[1.0, 0.5], [0.5, 1.0]] and one['mesh']['uv2'] == quarter and one['second_places'] == [1]
+    first = turned_mesh([math.pi / 2, None])
+    assert first['mesh']['uv'] == quarter and first['mesh']['uv2'] == [[1.0, 0.5], [0.5, 1.0]] and first['second_places'] == [1]
+    # A third picture reads the mesh's own places, which stay.
+    kept = turned_mesh([math.pi / 2, math.pi / 2], third=True)
+    assert kept['mesh']['uv'] == [[1.0, 0.5], [0.5, 1.0]] and kept['mesh']['uv2'] == quarter and kept['second_places'] == [0, 1]
+    # A picture read at the second places is turned from those.
+    second = turned_mesh([None, math.pi / 2], uv2=True)
+    assert second['mesh']['uv2'] == [[0.5, 1.0], [0.0, 0.5]] and second['second_places'] == [1]
+    # Three sets of places would be wanted and a mesh has two: the turns are left, as before.
+    three = turned_mesh([math.pi / 2, math.pi / 4], third=True)
+    assert three['mesh'] == {'uv': [[1.0, 0.5], [0.5, 1.0]]}
+    assert turned_mesh([None, None])['mesh'] == {'uv': [[1.0, 0.5], [0.5, 1.0]]}
