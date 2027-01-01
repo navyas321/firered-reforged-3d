@@ -1,0 +1,1 @@
+{"id": "gym-pocket-no-way-back", "areas": ["t007gym01"], "changes": "The one-way step east of the Gym's west half is jumped down the way its floor falls", "gains": "RED can no longer jump into a strip of CELADON's Gym that had no way out", "at": "2.3.3"}
