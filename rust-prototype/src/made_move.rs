@@ -6485,6 +6485,21 @@ mod tests {
         assert_eq!((shot.who, shot.eye, shot.look, shot.fov), (1, [100., 50., 0.], [0., 10., 0.], 40.));
     }
 
+    /// BUG-5e1a7caa: Brilliant Diamond's place of the camera with no shot ahead of it stands by itself, a view of the field told
+    /// from its middle, until the next camera word (SUNNY DAY, SANDSTORM: the far, high view of a weather).
+    #[test]
+    fn a_camera_place_with_no_shot_ahead_of_it_stands_by_itself() {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"camera_reset"},
+            {"at":0,"to":0,"do":"camera_pos","pos":[550,250,650],"look":[0,100,0],"fov":30,"relative":0},
+            {"at":0,"to":0,"do":"camera_pos","pos":[680,300,730],"look":[0,100,0],"fov":30,"relative":0},
+            {"at":70,"to":70,"do":"camera_reset"}]},"files":{}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let shot = m.camera(10.).to.expect("a camera");
+        assert_eq!((shot.who, shot.own, shot.eye, shot.look, shot.fov), (2, false, [680., 300., 730.], [0., 100., 0.], 30.));
+        assert_eq!(m.camera(10.).lift, [0.; 2]);
+        assert_eq!(m.camera(80.).to, None);
+    }
+
     /// With no shot of its own yet, a place beside the camera is beside the battle's own: the step's offsets, and the battle's
     /// own again at the reset.
     #[test]
