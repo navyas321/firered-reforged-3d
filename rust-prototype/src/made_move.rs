@@ -1387,19 +1387,30 @@ pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]
     (eye, look)
 }
 
-/// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
-/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); 2 fast first and 1 slow first (A READING,
-/// BUG-5e1a7c4e: the numbers go in threes, and GIGA IMPACT's strip lies between the second and third power; the second is the
-/// pick); any other but 0 a smooth step (not read).
+/// How far a step is along its way at share `k` of its time, by its ease number (design/move-easings-1231.md). 1 to 15 go in
+/// threes, slow first, fast first, both ends, each three steeper: sine, square, cube, fourth, fifth power. 5, 7, 8, 9 and 11 are
+/// measured on the games' own films; the rest is A READING by that order (no file names the numbers). 16 and up are not known: a
+/// smooth step.
 pub fn eased(ease: u32, k: f32) -> f32 {
+    let slow = |k: f32| match (ease - 1) / 3 {
+        0 => 1. - (k * std::f32::consts::FRAC_PI_2).cos(),
+        family => k.powi(family as i32 + 1),
+    };
     match ease {
         0 => k,
-        1 => k * k,
-        2 => 1. - (1. - k) * (1. - k),
-        7 => k * k * k,
-        8 => 1. - (1. - k) * (1. - k) * (1. - k),
+        1..=15 => match (ease - 1) % 3 {
+            0 => slow(k),
+            1 => 1. - slow(1. - k),
+            _ if k < 0.5 => slow(2. * k) / 2.,
+            _ => 1. - slow(2. - 2. * k) / 2.,
+        },
         _ => k * k * (3. - 2. * k),
     }
+}
+
+/// How far step `s` is at `frame`, whose change runs over `over` frames from it: by its ease number; no time given, at once.
+fn share(s: &Step, frame: f32, over: f32) -> f32 {
+    if over > 0. { eased(s.ease, ((frame - s.at) / over).clamp(0., 1.)) } else { 1. }
 }
 
 /// One picture's own place on its card, as Let's Go's programs take it: how often it lies across and down, its slide a frame,
@@ -2580,6 +2591,8 @@ impl Made {
         let (mut bound, mut due) = ([0.; 4], 0.);
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
+        // Where each body stood when its last `move_pos` began: the frame and the offset.
+        let mut began = [(f32::NAN, [0.; 3]); 2];
         // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
         // two stand on one ground line, the user under the foe, and the user rises past it (Let's Go's film, 620.0 to 621.0). Our
         // two spots are 5.4 m apart, and the eye placed beside the foe had the user behind it. No other made move says both.
@@ -2666,9 +2679,21 @@ impl Made {
                         let rises = lifted || on_ground_node(s.node);
                         to = std::array::from_fn(|i| out.offset[who][i] + if i != 1 || rises { by[i] * part } else { 0. });
                     }
+                    // A spot from where the body stands (`relative`: FLY's one up and two back) is counted from its place at the step's
+                    // start; two of one frame are two settings, not a sum (ROAR's sides).
+                    let from_here = s.what == "move_pos" && s.relative != 0;
+                    if s.what == "move_pos" {
+                        if began[who].0 != s.at {
+                            began[who] = (s.at, out.offset[who]);
+                        }
+                        if from_here {
+                            let by = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(s.pos);
+                            to = std::array::from_fn(|i| began[who].1[i] + if i != 1 || lifted { by[i] * part } else { 0. });
+                        }
+                    }
                     // On the one ground line, the user's own spot is the foe's ground point.
                     // (a step from where the body stands has that line in it already)
-                    if !own && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                    if !own && !from_here && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
                         let foe = anchor(1, 0).pos;
                         (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
                     }
@@ -2783,7 +2808,7 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.what == what && s.handle == handle && s.at <= frame) {
             let to = value(s);
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         now.unwrap_or(none)
@@ -2806,7 +2831,7 @@ impl Made {
         let mut now = [1.; 4];
         for s in self.steps.iter().filter(|s| s.what == what && handle.is_none_or(|h| s.handle == h) && s.at <= frame) {
             let to = if s.reset != 0 { [1.; 4] } else { [s.colour[0], s.colour[1], s.colour[2], s.alpha] };
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * k);
         }
         now
@@ -2960,7 +2985,7 @@ impl Made {
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
             for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
-                let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+                let k = share(p, frame, p.to - p.at);
                 turn = std::array::from_fn(|i| {
                     let to = if p.relative != 0 { turn[i] + p.rot[i] } else { p.rot[i] };
                     turn[i] + (to - turn[i]) * k
@@ -3096,7 +3121,7 @@ impl Made {
             let from = now.unwrap_or(to);
             // A particle sent to a point says its own time on the way; any other change runs over its step.
             let over = if s.what.ends_with("_to_point") { s.frames } else { s.to - s.at };
-            let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, over);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         // A particle or a model that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
@@ -3277,7 +3302,7 @@ impl Made {
 
     /// A set whose particles drift up (`particle_drift`, STEALTH ROCK's rocks): all of them, by the share of the step's frames gone by.
     fn drift(&self, handle: u32, frame: f32, sprites: &mut [Sprite]) {
-        let up: f32 = self.steps.iter().filter(|p| p.what == "particle_drift" && p.handle == handle && frame >= p.at).map(|p| p.rise * if p.to > p.at { ((frame - p.at) / (p.to - p.at)).min(1.) } else { 1. }).sum();
+        let up: f32 = self.steps.iter().filter(|p| p.what == "particle_drift" && p.handle == handle && frame >= p.at).map(|p| p.rise * share(p, frame, p.to - p.at)).sum();
         for one in sprites {
             one.pos[1] += up / 100.;
         }
@@ -3368,7 +3393,7 @@ impl Made {
             let stood = if s.relative != 0 { Self::scaled(&steps[..n], s.at) } else { None };
             let to = stood.map_or(said, |was| std::array::from_fn(|i| was[i] * said[i]));
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         now
@@ -3550,7 +3575,7 @@ impl Made {
     /// its own, or on by its own where it is relative, as the set's turns are (a reading).
     fn turn_offset(&self, handle: u32, frame: f32) -> [f32; 3] {
         self.steps.iter().filter(|p| p.what == "particle_turn_offset" && p.handle == handle && p.at <= frame).fold([0.; 3], |was, p| {
-            let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+            let k = share(p, frame, p.to - p.at);
             std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - if p.relative != 0 { 0. } else { was[i] }) * k)
         })
     }
@@ -7142,6 +7167,53 @@ mod tests {
         assert!(m.stage(60., anchor).offset[0][1].abs() < 1e-4);
     }
 
+    /// BUG-5e1a7bb2 (design/move-easings-1231.md), FLY: the step at 44 is one metre up and two back from where he hangs at six, not a
+    /// drop to one metre: he rises fast, hangs, and falls with the file's own `move_to` at 99; the sky shot keeps its height.
+    #[test]
+    fn a_spot_from_where_the_body_stands_is_counted_from_there() {
+        let m = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":188,"steps":[
+            {"at":0,"to":0,"do":"move_pos","who":0,"pos":[0,600,0]},
+            {"at":0,"to":0,"do":"float","who":0,"on":1},
+            {"at":22,"to":22,"do":"camera_to","who":0,"node":15,"pos":[80,-150,500],"look":[0,-150,0],"fov":30,"rate":100,"by_size":1},
+            {"at":22,"to":45,"do":"camera_to","who":0,"node":15,"pos":[80,-50,500],"look":[0,0,0],"fov":30,"rate":120,"ease":8,"by_size":1},
+            {"at":44,"to":108,"do":"move_pos","who":0,"pos":[0,100,-200],"relative":1,"ease":11},
+            {"at":45,"to":82,"do":"camera_to","who":0,"node":15,"pos":[300,-50,500],"look":[0,0,0],"fov":30,"rate":100,"ease":8,"by_size":1},
+            {"at":99,"to":127,"do":"move_to","who":0,"toward":1,"node":0,"offset":[0,0,-400],"rate":80,"ease":0,"axes":[0,1,1]}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        let y = |frame: f32| m.stage(frame, anchor).offset[0][1];
+        for (frame, high) in [(44., 6.), (60., 6.68), (80., 6.96), (98., 7.)] {
+            assert!((y(frame) - high).abs() < 0.02, "{frame}: {} for {high}", y(frame));
+        }
+        assert!((22..=98).all(|f| y(f as f32) > 5.99), "never under its six on the way");
+        assert!((y(113.) - 3.5).abs() < 0.05, "then the file's own fall, half way: {}", y(113.));
+        for frame in [30., 50., 80.] {
+            assert!((m.camera(frame).lift[1] - 6.).abs() < 0.05, "{frame}: {:?}", m.camera(frame).lift);
+        }
+    }
+
+    /// AGILITY's swings go each from where the body is and add to nothing; two of one frame are two settings (ROAR's sides) and are
+    /// not added: the later one plays.
+    #[test]
+    fn spots_from_the_body_follow_one_another_and_two_of_one_frame_are_not_added() {
+        let m = Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[
+            {"at":40,"to":49,"do":"move_pos","who":0,"pos":[50,0,0],"relative":1},
+            {"at":50,"to":61,"do":"move_pos","who":0,"pos":[-100,0,0],"relative":1},
+            {"at":62,"to":69,"do":"move_pos","who":0,"pos":[100,0,0],"relative":1},
+            {"at":70,"to":77,"do":"move_pos","who":0,"pos":[-50,0,0],"relative":1},
+            {"at":104,"to":125,"do":"move_pos","who":1,"pos":[-1500,0,900],"relative":1,"ease":9},
+            {"at":104,"to":125,"do":"move_pos","who":1,"pos":[1500,0,-900],"relative":1,"ease":9}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1. } else { -2. }], yaw: 0. };
+        for (frame, x) in [(49., 0.5), (61., -0.5), (69., 0.5), (77., 0.)] {
+            let at = m.stage(frame, anchor).offset[0][0];
+            assert!((at - x).abs() < 1e-3, "{frame}: {at} for {x}");
+        }
+        assert!((40..=80).all(|f| m.stage(f as f32, anchor).offset[0][0].abs() < 0.501));
+        let foe = m.stage(125., anchor).offset[1];
+        assert!((foe[0] - 15.).abs() < 1e-3 && (foe[2] + 9.).abs() < 1e-3, "the later one, not their sum: {foe:?}");
+    }
+
     /// BODY SLAM's steps: up, onto the foe, and up again from there (D-2350).
     #[test]
     fn a_step_of_its_own_after_one_to_the_foe_goes_on_from_the_foe() {
@@ -7244,6 +7316,9 @@ mod tests {
         let (still, drifting) = (made(""), made(r#"{"at":20,"to":40,"do":"particle_drift","handle":1,"rise":50},"#));
         let up = |frame: f32| drifting.sprites(frame, anchor)[0].pos[1] - still.sprites(frame, anchor)[0].pos[1];
         assert!(up(10.).abs() < 1e-6 && (up(30.) - 0.25).abs() < 1e-5 && (up(60.) - 0.5).abs() < 1e-5, "{} {} {}", up(10.), up(30.), up(60.));
+        let fast = made(r#"{"at":20,"to":40,"do":"particle_drift","handle":1,"rise":50,"ease":8},"#);
+        let up = |frame: f32| fast.sprites(frame, anchor)[0].pos[1] - still.sprites(frame, anchor)[0].pos[1];
+        assert!((up(30.) - 0.4375).abs() < 1e-5, "by its ease number: {}", up(30.));
     }
 
     /// SPIKE CANNON's spike (spike-cannon-spike-on-end): a cone with its tip up, its place 100 under its set, and the set told
@@ -8420,26 +8495,28 @@ mod tests {
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
     }
 
-    /// BUG-5e1a7c4e: ease 2 runs fast first, ease 1 slow first.
+    /// BUG-5e1a7bb2, section 2 (design/move-easings-1231.md): 1 to 15 in threes (slow first, fast first, both ends), each three
+    /// steeper: sine, square, cube, fourth, fifth. 16 and up are not known and keep the smooth step.
     #[test]
-    fn ease_2_runs_fast_first_and_ease_1_slow_first() {
-        for (ease, k, done) in [(2, 0.5, 0.75), (1, 0.5, 0.25), (2, 0.25, 0.4375), (1, 0.25, 0.0625), (3, 0.5, 0.5), (2, 1., 1.), (1, 0., 0.)] {
-            assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}");
+    fn a_steps_ease_number_gives_its_curve() {
+        let half = std::f32::consts::FRAC_PI_2;
+        let near = |ease: u32, k: f32, done: f32| assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}: {}", super::eased(ease, k));
+        near(0, 0.25, 0.25);
+        near(1, 0.25, 1. - (0.25 * half).cos());
+        near(2, 0.25, 0.382_683_4);
+        near(2, 0.5, std::f32::consts::FRAC_1_SQRT_2);
+        near(3, 0.25, 0.146_446_6);
+        for (ease, quarter, middle) in [(4, 0.0625, 0.25), (5, 0.4375, 0.75), (6, 0.125, 0.5), (7, 0.015625, 0.125), (8, 0.578125, 0.875),
+            (9, 0.0625, 0.5), (10, 0.00390625, 0.0625), (11, 0.683_593_75, 0.9375), (12, 0.03125, 0.5), (13, 0.0009765625, 0.03125),
+            (14, 0.762_695_3, 0.96875), (15, 0.015625, 0.5), (17, 0.15625, 0.5), (29, 0.15625, 0.5)]
+        {
+            near(ease, 0.25, quarter);
+            near(ease, 0.5, middle);
         }
-    }
-
-    #[test]
-    fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
-        let at = |ease, k| super::eased(ease, k);
-        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} is not {b}");
-        near(at(8, 0.25), 0.578125);
-        near(at(8, 0.5), 0.875);
-        near(at(7, 0.5), 0.125);
-        for other in [3, 5, 9] {
-            near(at(other, 0.5), 0.5);
-            near(at(other, 0.25), 0.15625);
+        for ease in 0..=30 {
+            near(ease, 0., 0.);
+            near(ease, 1., 1.);
         }
-        near(at(0, 0.25), 0.25);
     }
 
     #[test]
@@ -9709,6 +9786,36 @@ mod by_size_tests {
             r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{steps}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}}]}}}}"#
         );
         Made::parse(&text).expect("the made-up move reads")
+    }
+
+    /// BUG-5e1a7bb2 (design/move-easings-1231.md): a set's and a model's own steps run by their ease numbers too, not evenly. Each
+    /// goes from 0 (or 1) over frames 0 to 20 by ease 8; half way it is seven eighths there.
+    #[test]
+    fn a_sets_and_a_models_own_steps_run_by_their_ease_numbers() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[
+                {"at":0,"to":40,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":40,"do":"model","handle":2,"file":"m"},
+                {"at":0,"to":0,"do":"particle_spot","handle":1,"spot":0,"pos":[0,0,0]},
+                {"at":0,"to":20,"do":"particle_spot","handle":1,"spot":0,"pos":[0,800,0],"ease":8},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"particle_scale","handle":1,"scale":[3,3,3],"ease":8},
+                {"at":0,"to":20,"do":"particle_turn_offset","handle":1,"rot":[0,80,0],"ease":8},
+                {"at":0,"to":20,"do":"particle_colour","handle":1,"colour":[0,0,0],"alpha":0,"ease":8},
+                {"at":0,"to":0,"do":"model_scale","handle":2,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"model_scale","handle":2,"scale":[3,3,3],"ease":8},
+                {"at":0,"to":20,"do":"model_turn","handle":2,"rot":[0,80,0],"ease":8}]},
+              "files":{"f":[{"count":1,"every":10,"duration":1,"life":100,"size":[50,50,50]}]},"models":{"m":"m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 1e-4, "{what}: {a} is not {b}");
+        let at = |frame| m.placed("particle", 1, frame, &Stood::default(), &anchor).0[1];
+        near(at(10.) - at(0.), (at(20.) - at(0.)) * 0.875, "the set's place");
+        near(m.set_scale(1, 10.)[0], 2.75, "the set's scale");
+        near(m.turn_offset(1, 10.)[1], 70f32.to_radians(), "the set's turn");
+        near(m.multiplied("particle_colour", Some(1), 10.)[3], 0.125, "the set's colour");
+        near(m.along("model_scale", 2, 10., |p| p.scale.unwrap_or([1.; 3]), [1.; 3])[0], 2.75, "the model's scale");
+        near(m.models(10., anchor)[0].rot[1] - m.models(0., anchor)[0].rot[1], 70f32.to_radians(), "the model's turn");
     }
 
     /// BUG-5e1a7ba6: the stat fall's set on SNORLAX, drawn 1.35 times Let's Go's, and on RATTATA, 0.93 times.
