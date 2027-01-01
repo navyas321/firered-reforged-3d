@@ -192,6 +192,37 @@ def test_the_second_dress_floors_a_rock_cell_by_a_stair_where_the_first_did(tmp_
     assert got and 0.25 not in got, got
 
 
+def test_the_second_dress_leaves_shut_a_rock_cell_the_first_floored_as_a_slope(tmp_path, monkeypatch):
+    """MT. EMBER SUMMIT PATH 2F (15,24): floored 0.5 to 0.75 by the first dress, laid flat at 1.0 it stood open over a dark notch."""
+    zone = _stair()
+    zone['heights'][4][2] = 100
+    first = [((2.0, 0.5, 4.0), (2.0, 0.75, 5.0), (3.0, 0.75, 5.0))]
+    got = _heights_at(_second_dress_floor(tmp_path, monkeypatch, zone, first, {(2, 4)}), 2, 4)
+    assert 1.0 not in got, got
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_WORLD'), reason='no made world named')
+def test_no_floored_rock_cell_of_a_made_cave_is_opened_over_lower_ground():
+    import math
+    import sinnoh_dress
+    world, found = os.environ['FR3D_MADE_WORLD'], {}
+    for path in sorted(Path(world, 'zones').glob('*.json')):
+        zone = json.loads(path.read_text(encoding='utf-8'))
+        if path.stem[1:4].isdigit() or zone.get('kind') != 'cave' or not zone.get('heights'):
+            continue
+        floored = set(sinnoh_dress.floored_by(world, path.stem))
+        if not floored:
+            continue
+        first = sinnoh_dress.outdoor_floor(world, path.stem, zone)
+        opened = floored - sinnoh_dress.floored_apart(zone, first)
+        for t in first:
+            x, z = (math.floor(sum(p[i] for p in t) / 3) for i in (0, 2))
+            upright = abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) < 1e-6
+            if (x, z) in opened and zone['cells'][z][x] == '#' and not upright and zone['heights'][z][x] / 100 - min(p[1] for p in t) > 0.05:
+                found.setdefault(path.stem, set()).add((x, z))
+    assert not found, {k: (len(v), sorted(v)[:6]) for k, v in found.items()}
+
+
 @pytest.mark.skipif(not os.environ.get('FR3D_MADE_WORLD'), reason='no made world named')
 def test_no_step_stands_beside_the_summit_s_stair(tmp_path, monkeypatch):
     """MT. EMBER SUMMIT PATH 2F: cells (13,25) and (15,25) beside the stair, level with the walk floor south of them."""

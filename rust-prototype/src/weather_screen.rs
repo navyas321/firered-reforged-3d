@@ -122,6 +122,11 @@ struct Sheet {
 /// How high over the floor the sheet lies, in cells.
 const SHEET_LIFT: f32 = 0.03;
 
+/// The sheet is drawn ahead of every other see-through thing, as the ground's veil of a move is (`move_screen.rs` VEIL_FIRST): they are
+/// ordered by one point each, and from some looks the fog, its point the room's middle, was drawn over the black skin of a room's way out
+/// and left the floor's end hard (BUG-5e1a7c82). As a raster bias it is under a hundredth of the sheet's lift.
+const FOG_FIRST: f32 = -100.;
+
 /// The weather's state: the map it started on, the field frame it has run to, the shade's gamma index, the fog, and the node showing it.
 #[derive(Resource, Default)]
 pub(super) struct Weather {
@@ -358,7 +363,7 @@ fn lay_sheet(c: &mut Commands, level: f32, s: &Simulation, server: &AssetServer,
                     ..bevy::image::ImageSamplerDescriptor::linear()
                 });
             });
-            let material = sheets.add(StandardMaterial { base_color: tint.into(), base_color_texture: Some(picture), unlit: true, alpha_mode: AlphaMode::Premultiplied, uv_transform: uv, ..default() });
+            let material = sheets.add(StandardMaterial { base_color: tint.into(), base_color_texture: Some(picture), unlit: true, alpha_mode: AlphaMode::Premultiplied, uv_transform: uv, depth_bias: FOG_FIRST, ..default() });
             let mesh = meshes.add(Plane3d::new(Vec3::Y, size / 2.).mesh());
             let entity = c.spawn((Mesh3d(mesh), MeshMaterial3d(material.clone()), Transform::from_translation(at), bevy::light::NotShadowCaster)).id();
             weather.sheet = Some(Sheet { entity, material, map: s.game.map.clone() });
@@ -457,6 +462,83 @@ pub(super) mod tests {
         let tint = floor_tint(blend_of(12, 8), 0.3);
         assert!((tint.red - 0.225).abs() < 1e-6 && (tint.blue - 0.225).abs() < 1e-6, "{tint:?}");
         assert_eq!(tint.alpha, 0.5, "the floor behind keeps FireRed's half");
+    }
+
+    /// BUG-5e1a7c82: LOST CAVE's floor ended in a hard line at a way out. The sheet as `lay_sheet` lays it carries the bias that draws it
+    /// ahead of the other see-through things.
+    #[test]
+    fn the_laid_fog_sheet_is_drawn_ahead_of_the_other_see_through_things() {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<Weather>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world,
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            });
+        app.world_mut()
+            .run_system_once(|mut c: Commands, server: Res<AssetServer>, s: Res<Simulation>, mut weather: ResMut<Weather>, mut meshes: ResMut<Assets<Mesh>>, mut sheets: ResMut<Assets<StandardMaterial>>, mut moved: Query<&mut Transform>| {
+                lay_sheet(&mut c, 1., &s, &server, &mut weather, &mut meshes, &mut sheets, &mut moved)
+            })
+            .expect("the sheet is laid");
+        let handle = app.world().resource::<Weather>().sheet.as_ref().expect("a sheet").material.clone();
+        assert_eq!(app.world().resource::<Assets<StandardMaterial>>().get(&handle).expect("its material").depth_bias, FOG_FIRST);
+    }
+
+    /// Whether the fog sheet of a `wide` by `deep` room is drawn before a way out's black skin standing at `skin` with its bias of 0.5, from
+    /// every look and pitch: the engine sorts by the view depth of one point plus the bias, the lower drawn first.
+    fn fog_is_first(wide: f32, deep: f32, skin: Vec3) {
+        let fog = Vec3::new(wide / 2. - 0.5, SHEET_LIFT, deep / 2. - 0.5);
+        for look in 0..360 {
+            for step in 1..=24 {
+                let (sin, cos) = (look as f32).to_radians().sin_cos();
+                let pitch = step as f32 * 0.05;
+                let ahead = Vec3::new(-sin * pitch.cos(), -pitch.sin(), -cos * pitch.cos());
+                let (sheet, black) = (-ahead.dot(fog) + FOG_FIRST, -ahead.dot(skin) + 0.5);
+                assert!(sheet < black, "{wide} by {deep}, skin at {skin}, look {look}, pitch {pitch}: {sheet} {black}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_fog_is_drawn_before_a_way_out_s_dark_from_every_look() {
+        fog_is_first(11., 11., Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_fog_is_drawn_first_in_the_largest_map_with_fog_weather() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let largest = world.maps.iter().filter(|m| m.weather == w::FOG).max_by_key(|m| m.width() + m.height()).expect("a map with fog");
+        let (wide, deep) = (largest.width() as f32, largest.height() as f32);
+        for skin in [Vec3::ZERO, Vec3::new(wide, 0., 0.), Vec3::new(0., 0., deep), Vec3::new(wide, 0., deep)] {
+            fog_is_first(wide, deep, skin);
+        }
+    }
+
+    /// The same bias in the depth buffer (reverse Z, near plane 0.1, 32-bit float) moves the sheet a small part of its lift at 30 cells.
+    #[test]
+    fn the_fog_s_bias_moves_the_sheet_far_less_than_its_lift() {
+        let (near, far) = (0.1f32, 30f32);
+        let step = 2f32.powi((near / far).log2().floor() as i32 - 23);
+        let moved = far * far / near * step * FOG_FIRST.abs();
+        assert!(moved < SHEET_LIFT / 10., "{moved}");
     }
 
     /// The test app's part: the weather's resources and its two systems after the field's update, as main.rs has them; the kit's one

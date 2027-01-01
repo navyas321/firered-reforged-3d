@@ -1959,8 +1959,7 @@ SHAPE_SPIN = {zlib.crc32(('ShapeModule.m_Rotation.' + a).encode()): i for i, a i
 def swayed_by_clips(bundles):
     """{game object's id: what an Animator's clip does to an emitter beside its way and its shape's size (BUG-5e1a7ca4)}:
     `place`, its birth shape's way from where it rests, Unity's units a frame; `spin`, {axis: degrees a frame} of the shape;
-    `turn`, (axis, degrees a frame) of its own object where that is about one axis from no turn at rest (a turn about more than
-    one is not read); `size`, its own object's scale over the resting one, a frame."""
+    `turn`, {axis: degrees a frame} of its own object from no turn at rest (about more than one axis: a mesh's alone); `size`, its own object's scale over the resting one, a frame."""
     shapes, places = {}, {}
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
@@ -1985,8 +1984,8 @@ def swayed_by_clips(bundles):
                             out.setdefault(go, {}).setdefault(key, {})[axis] = [v[0] - (rest if key == 'place' else 0.0) for v in values]
             elif kind == 'euler' and abs(places[go]['m_LocalRotation']['w']) > 0.99996:
                 axes = [a for a in range(3) if any(abs(v[a]) > 1e-4 for v in values)]
-                if len(axes) == 1:
-                    out.setdefault(go, {})['turn'] = axes[0], [v[axes[0]] for v in values]
+                if axes:
+                    out.setdefault(go, {})['turn'] = {a: [v[a] for v in values] for a in axes}
             elif kind == 'scale':
                 rest = [places[go]['m_LocalScale'][a] or 1.0 for a in 'xyz']
                 grown = [[v[a] / rest[a] for a in range(3)] for v in values]
@@ -2010,9 +2009,9 @@ def sway(e, got, shape, own):
         if keys:
             e['path'] = keys
     turning = dict(got.get('spin', {}))
-    if 'turn' in got:
-        axis, degrees = got['turn']
-        turning[axis] = degrees
+    # (a mesh's angles are composed in the file's own order; a place's turned by the frame are not, so more than one axis is a mesh's)
+    if len(got.get('turn', ())) == 1 or e.get('draw') == 'mesh':
+        turning.update(got.get('turn', {}))
     if turning:
         # (a line's, a box's and a cone's resting turn is in `tilt` already: emitter)
         laid = e.get('shape') in ('line_y', 'block_z', 'cone') or shape.get('type') == 18

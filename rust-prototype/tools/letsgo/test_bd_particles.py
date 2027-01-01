@@ -1001,7 +1001,10 @@ def test_an_emitter_goes_turns_and_grows_as_its_animator_s_clip_says(monkeypatch
     e = _animated(monkeypatch, curves=([4], [(0, 0, 0), (0, 0, 0), (0, 180, 0)]), shape=shape, made=made)
     assert e['tilt_over'][30] == [30, 0.0, -3.1416, 0.0]
     three_axes = _animated(monkeypatch, curves=([4], [(-45, 90, 0), (-45, 90, 0), (-45, 90, 36)]), shape=shape, made=made)
-    assert 'tilt_over' not in three_axes, 'a turn about more than one axis is not read'
+    assert 'tilt_over' not in three_axes, 'a turn about more than one axis is read for a mesh alone'
+    mesh = lambda name, t, *rest: dict(made(name, t), draw='mesh', mesh={'pos': []})
+    hand = _animated(monkeypatch, curves=([4], [(-45, 90, 0), (-45, 90, 0), (-45, 90, 36)]), shape=shape, made=mesh)
+    assert hand['tilt_over'][30] == [30, -0.7854, -1.5708, -0.6283] and hand['tilt_frame']
 
     e = _animated(monkeypatch, curves=([3], [(1, 1, 1), (1, 1, 1), (3, 3, 3)]), shape=shape, made=made)
     assert e['size_over'][30] == [30, 30.0, 30.0, 30.0] and e['radius_over'][30] == [30, 3.0, 3.0, 3.0]

@@ -978,10 +978,10 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     colour (the first table, read `lit[0]` further on); green, what is added (the second table times `lit[1]`)."""
     from PIL import Image
 
-    def row(one):
+    def row(one, channel='R'):
         with Image.open(os.path.join(out_dir, one['file'])) as img:
-            red = img.convert('RGBA').getchannel('R').resize((256, img.size[1]))
-        return [red.getpixel((x, 0)) for x in range(256)]
+            held = img.convert('RGBA').getchannel(channel).resize((256, img.size[1]))
+        return [held.getpixel((x, 0)) for x in range(256)]
 
     shift, strength = lit
     # Past its end the first table is read as its slot wraps it (the program adds the shift and samples): mirrored or repeated,
@@ -990,13 +990,20 @@ def light_picture(first, second, lit, out_dir, added_as_ramp=False):
     at = lambda i: 510 - i if i > 255 and wrap == 'mirror' else i - 256 if i > 255 and wrap == 'repeat' else min(i, 255)
     mix = row(first)
     added = row(second) if second and (added_as_ramp or is_ramp(second)) else [0] * 256
-    out = Image.new('RGB', (256, 1))
-    out.putdata([(mix[at(round(x + shift * 255))], min(round(added[x] * strength), 255), 0) for x in range(256)])
+    # A ramp with colour of its own (its green or blue lit and not its red's twin) is three mixes, read channel by channel
+    # (BUG-5e1a7c35): those, and what is added in alpha. One of red alone is a number.
+    others = [row(first, c) for c in 'GB']
+    coloured = any(max(other) > 8 and max(abs(a - b) for a, b in zip(mix, other)) > 8 for other in others)
+    places = [at(round(x + shift * 255)) for x in range(256)]
+    adds = [min(round(added[x] * strength), 255) for x in range(256)]
+    out = Image.new('RGBA' if coloured else 'RGB', (256, 1))
+    out.putdata([(mix[p], others[0][p], others[1][p], add) if coloured else (mix[p], add, 0) for p, add in zip(places, adds)])
     told = '%s %s %g %g' % (first['file'], second and second['file'], shift, strength) + ('' if wrap == 'clamp' else ' ' + wrap)
+    told += ' coloured' if coloured else ''
     rel = 'made/pictures/light-%s.png' % hashlib.md5(told.encode()).hexdigest()[:8]
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
-    return dict(file=rel, across=1, down=1, frames=1, linear=True)
+    return dict(file=rel, across=1, down=1, frames=1, linear=True, **({'coloured': True} if coloured else {}))
 
 
 def bake(e, words, further, infos, out_dir, squared=False, slots=(), rgb=()):

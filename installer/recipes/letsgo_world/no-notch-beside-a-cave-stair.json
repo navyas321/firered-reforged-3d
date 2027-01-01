@@ -1,0 +1,1 @@
+{"id": "no-notch-beside-a-cave-stair", "areas": ["mt_ember_summit","mt_ember_summit_path_2f","navel_rock_summit"], "changes": "a rock cell floored as a slope is not opened as level floor over it", "gains": "No dark notch beside the cave stairs on Mt. Ember and Navel Rock", "at":"2.3.3"}
