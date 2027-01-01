@@ -5723,6 +5723,8 @@ def kind_dress(romfs, world, work, kind):
         extra['room_wall'] = room_wear(romfs, world, work, entry.get('rock') or dict(own, material=entry['wall']))
         if entry.get('wall_bands'):
             extra['room_bands'] = entry['wall_bands']
+        if entry.get('wall_loop'):      # BUG-5e1a7cb6: the part of the wall's sheet that meets itself
+            extra['room_loop'] = entry['wall_loop']
         sill = pictured(model, settings, index, texdir, entry.get('wall'), entry.get('sill'))
         if sill:      # the top of a low wall in the wall's own material and a picture of its own
             donor = dict(textures=sill[0]['textures'], materials=sill[0]['materials'])
@@ -6660,7 +6662,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
                 part = 'pillar' if x in north['pillars'] else 'brick'
                 scale = height if part == 'pillar' else 1.0
                 drawn[i] = ((x, z), part, [(point, (point[0] - x, point[1] / scale)) for point, _ in corners], normal)
-    for quad in drawn + made_rooms.posts(posts, repeat, True) + made_rooms.wells(wells, WELL):
+    for quad in made_rooms.looped(drawn + made_rooms.posts(posts, repeat, True) + made_rooms.wells(wells, WELL), dress.get('room_loop')):
         quads.setdefault(quad[1], []).append(quad)
     out, files = [], set()
 
@@ -6695,7 +6697,7 @@ def room_walls(world, zone, dress, cells, stood=(), counters=(), posts=(), wells
         ways = {tuple(c) for d in zone.get('doors', ()) if d.get('dir') == 'south' for c in d['cells']}
         south = made_rooms.fourth(cells, height, repeat, dress.get('room_bands') or (), ways, sky)
         if south:
-            piece(south['wall'], worn_, mark='_fourthwall')
+            piece(made_rooms.looped(south['wall'], dress.get('room_loop')), worn_, mark='_fourthwall')
             piece(south['black'], black, 'bm_combg_made', mark='_fourthwall')
     if not sky:      # a roof is open
         piece(made_rooms.lid(rows, height, skirt.BORDER_REACH, made_rooms.BLACK_SOUTH, pitch, stood, stood_of(world, zone.get('zone')), counters), black, 'bm_combg_made')
