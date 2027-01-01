@@ -301,6 +301,32 @@ def lid(cells, height, reach, south, pitch=None, stood=(), shown=(), counters=()
     return out
 
 
+def looped(quads, window):
+    """`quads` with each upright wall face's picture read inside `window` = [from, to] across the sheet and begun again at `from`, the face
+    split where that falls (BUG-5e1a7cb6: a sheet whose two ends do not meet broke the dotted band). No window: `quads` as they are."""
+    if not window:
+        return quads
+    low, high = window
+    wide, out = high - low, []
+    for quad in quads:
+        cell, kind, corners, normal = quad
+        (a, (u0, v0)), (b, (u1, v1)), (c, (u2, v2)), (d, (u3, v3)) = corners
+        if kind != 'wall' or u1 - u0 <= 1e-9 or abs(u0 - u3) > 1e-9 or abs(u1 - u2) > 1e-9:
+            out.append(quad)
+            continue
+        seams = [low + k * wide for k in range(math.floor((u0 - low) / wide) + 1, math.ceil((u1 - low) / wide))]
+        edges = [u0] + [u for u in seams if u0 + 1e-6 < u < u1 - 1e-6] + [u1]
+        for start, end in zip(edges, edges[1:]):
+            shift = math.floor(((start + end) / 2 - low) / wide) * wide
+            first, last = (start - u0) / (u1 - u0), (end - u0) / (u1 - u0)
+
+            def at(p, q, t):
+                return tuple(m + (n - m) * t for m, n in zip(p, q))
+            out.append((cell, kind, [(at(a, b, first), (round(start - shift, 6), v0)), (at(a, b, last), (round(end - shift, 6), v1)),
+                                     (at(d, c, last), (round(end - shift, 6), v2)), (at(d, c, first), (round(start - shift, 6), v3))], normal))
+    return out
+
+
 def model_of(quads, material, source):
     """(model, materials) in gfbmdl.load's form of `quads` (walls()) wearing the material numbered `material` of `source` = (model, settings)."""
     theirs, settings = source
