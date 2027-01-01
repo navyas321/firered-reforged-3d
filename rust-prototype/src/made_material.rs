@@ -534,6 +534,17 @@ fn a_lets_go_soft_card_does_not_thin_on_a_pokemon() {
     assert_eq!(share_left(3., 0.15, ground, body), 1.);
 }
 
+/// BUG-5e1a7c9c: EGG BOMB's white star had a round hole for two pictures where the egg had been: the see-through depth of the
+/// picture before was taken as solid wherever it stood, though it is kept for the sea alone.
+#[test]
+fn a_move_s_part_heeds_the_last_picture_s_see_through_depth_at_the_sea_s_face_alone() {
+    assert!(!after_is_the_sea(false, None, 1.2), "no sea in this battle: never");
+    assert!(!after_is_the_sea(false, Some(0.), 1.2), "the egg over the water a picture ago: the star keeps its alpha");
+    assert!(after_is_the_sea(false, Some(0.), 0.05), "the sea itself");
+    assert!(after_is_the_sea(true, None, 1.2), "the made world's mist as before");
+    assert!(WGSL.contains("if (p.soft.y > 0.5 || (p.sea.y > 0.5 && abs(drawn - p.sea.x) < 0.3)) {"));
+}
+
 #[test]
 fn the_shader_leaves_the_bodies_out_of_the_thinning() {
     assert!(WGSL.contains("let b = p.bodies[i];") && WGSL.contains("point.y > p.floors[i]"));
