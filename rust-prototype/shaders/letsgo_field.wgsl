@@ -868,6 +868,10 @@ fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
         vc = in.color;
 #endif
         white = vec4<f32>((one.rgb + two.rgb) * vc.rgb * ((one.a + two.a) * vc.a), 0.0);
+        if ((lg.flags & F_OWN_WATER) != 0u) {
+            // An arena's fog sheet: mixed over, not added (letsgo_material::fog_light).
+            white = vec4<f32>((one.rgb + two.rgb) * 0.5 * vc.rgb, (one.a + two.a) * 0.5 * vc.a);
+        }
     }
 #endif
     (*pbr_input).material.base_color = white;
@@ -1299,7 +1303,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if (lg.kind == KIND_WAVE) {
         // The white band is not a solid thing: its own white, at the light and level water takes (BUG-5e1a7bd0).
         let light = char_light(pbr_input).full / lg.light_ref;
+        // (a fog sheet keeps its cover, F_OWN_WATER's bit on a band; the band itself is written with none, to be added)
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * light * lg.tune.z, 0.0);
+        if ((lg.flags & F_OWN_WATER) != 0u) {
+            out.color.a = pbr_input.material.base_color.a;
+        }
     } else if (lg.conifer_green.w > 0.5) {
         out.color = vec4<f32>(conifer_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if (lg.glass_top.w > 0.5) {
@@ -1345,9 +1353,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if (lg.kind == 0u && lg.rim.y > lg.rim.x && (lg.flags & (F_FOLIAGE | F_LEAVES | F_CARD)) == 0u) {
             edge_of = smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv);
         }
+        // A cliff's or a rock's rim is Let's Go's own (FieldCliffShader01, FieldRockShader, their programs' text, BUG-5e1a7c85): a straight
+        // line from the file's RimLight_Min to RimLight_Max of 1 - V.N, times the strength; pow 3 over the whole face drew a yellow band.
+        if (lg.kind == KIND_CLIFF) {
+            edge_of = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4));
+        }
         let rim = lg.rim_color.rgb * edge_of * strength;
         var lit = out.color.rgb;
         var edge = rim;
+        // The programs add it to the side's picture, ahead of the shade and the vertex colour: in a shadow and on a dark foot it is dim.
+        if (lg.kind == KIND_CLIFF) {
+            edge = rim * mix(lg.shadow.rgb, vec3<f32>(1.0), char_light(pbr_input).open);
+#ifdef VERTEX_COLORS
+            edge = edge * in.color.rgb;
+#endif
+        }
         // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour
         // is far over 1 (green 6.9): added alone it painted the firs a pale mint. Trees and hedges; the encounter grass keeps its rim.
         // The same for a made world's plants (their leaves under Let's Go's object shading) and for the grass cards, whose rim colour is a teal.

@@ -155,6 +155,16 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
     c.insert_resource(kit);
 }
 
+/// The pictures a move's model programs sample are held with the battle's others, so none is read from the disk when its model
+/// comes (SEISMIC TOSS's sky came three pictures after its globe).
+fn hold_program_pictures(kit: &mut Kit, server: &AssetServer, made: &firered_native_prototype::made_move::Made) {
+    let screen = made.screen_pictures();
+    for (file, wrap) in made.program_pictures() {
+        // (by the tables' mark: a program's picture is never widened as a grey one)
+        kit.external.entry(format!("{}letsgo_effects/{file}", made_play::TABLE_MARK)).or_insert_with(|| made_play::program_picture(server, file, wrap, screen.contains(file)));
+    }
+}
+
 /// O4 (MO-37): for a player with Let's Go, asks for the pictures and effect models of the dressed rows of the moves of those in the
 /// battle (and of the look playing: a move called by another), from the files Setup made; lets them go when the battle's screen goes.
 /// Before this every move's were loaded at the game's start (378 MB, held twice). Without Let's Go there are none.
@@ -173,8 +183,9 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
     }
     let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
     // A move made as its game made it: its own pictures and models, so none is still loading when its step comes.
-    for id in screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing) {
-        let Some(made) = firered_native_prototype::made_move::plays(id, false) else { continue };
+    // (both turns of a two-turn move: the charge's file names models and pictures its strike does not)
+    let asked = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
+    for made in asked.filter_map(|id| firered_native_prototype::made_move::plays(id, false)).flat_map(firered_native_prototype::made_move::Made::turns) {
         let (pictures, models) = made.files_drawn();
         for picture in pictures {
             made_play::image_of(&mut kit, &server, "letsgo_effects", picture);
@@ -188,6 +199,7 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         for (file, clip) in made.motions_drawn() {
             scenes.1.entry(format!("{file}#{clip}")).or_insert_with(|| server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
         }
+        hold_program_pictures(&mut kit, &server, made);
         for table in made.tables_drawn() {
             let path = format!("letsgo_effects/{table}");
             // (the tables are read as stored; a gloss is a picture of colours)
@@ -1235,6 +1247,22 @@ pub(super) fn marks(
 
 #[cfg(test)]
 mod tests {
+    /// A battle holds its moves' program pictures under the tables' mark, which it lets go with the battle's others.
+    #[test]
+    fn a_battle_holds_its_moves_program_pictures() {
+        use bevy::asset::{AssetApp, AssetPlugin, AssetServer};
+        use bevy::prelude::{Assets, Image, Mesh, MinimalPlugins};
+        let mut app = bevy::app::App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let mut kit = super::Kit::new(&mut Assets::<Mesh>::default(), &mut Assets::<Image>::default());
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":60,"steps":[]},"files":{},"looks":{"models/a.glb":{
+            "space":{"rim":[0,0,0],"power":1,"program":{"shader":"","pictures":["pictures/sky.png"],"wraps":[[1,1]],"blend":"over"}}}}}"#).expect("reads");
+        super::hold_program_pictures(&mut kit, &server, &made);
+        assert!(kit.external.contains_key("table:letsgo_effects/pictures/sky.png"), "{:?}", kit.external.keys());
+    }
+
     #[test]
     fn a_lights_table_is_read_as_its_file_holds_it() {
         use bevy::prelude::{Assets, Image};

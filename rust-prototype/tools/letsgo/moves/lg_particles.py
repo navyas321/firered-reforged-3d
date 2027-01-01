@@ -253,13 +253,24 @@ SPHERE_PARTS = (
 )
 
 
-def emitter(name, block):
+# How a burst is dealt to a circle's equal parts (BUG-5e1a7bf6, design superpower-bolts; the meaning from public descriptions of the
+# same particle library, not Let's Go's own program): 0 all parts at once, a burst bears count x parts; else it bears the count alone,
+# each particle at one part by chance, or at the next in turn.
+DEALT = 0x874
+DEALT_AS = {1: 'chance', 2: 'next'}
+
+
+def emitter(name, block, every=True):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
          'size': _three(block, 0x9c0), 'size_random': [round(v / 100, 4) for v in _three(block, 0x9cc)],
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
-    if block[0x838] == 2:               # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
+    # What a part takes from the point it hangs on (the library's follow type, a reading): 0 place, turn and size; 1 nothing after
+    # its birth; 2 the place alone.
+    if block[0x753] == 2:
+        e['place_only'] = True
+    if block[0x838] == 2 and not _i(block, DEALT):    # the circle in equal parts, their number at 0x880: a burst is one to each (a reading)
         e['count'] *= max(1, _i(block, 0x880))
     if block[0x838] == 6 and 'sphere_parts' in ON and block[0x83d] > 1:
         # A ball in equal parts, their number at 0x83d: one emission bears one particle at each, the count word does not multiply it
@@ -272,6 +283,15 @@ def emitter(name, block):
         e['line'] = [_f(block, 0x858), _f(block, 0x854)]
         if block[0x838] == 13 and _i(block, 0x888) > 0:
             e['line_parts'] = _i(block, 0x888)
+            # The word at 0x874 says where a burst is born (D-2342, from public accounts of the library, a reading): 0 one at
+            # every part at once, less by chance the share at 0x88c (a count above 1 bears no more: not settled); 1 the count
+            # alone, each at a part by chance; 2 the count alone, each at the next part.
+            if _i(block, DEALT) == 1:
+                e['parts_pick'] = 'chance'
+            elif not _i(block, DEALT) and every:
+                e['count'] = e['line_every'] = float(e['line_parts'])
+                if 0 < _i(block, 0x88c) <= 100:
+                    e['line_less'] = round(_i(block, 0x88c) / 100, 4)
     if block[0x995] in (1, 2) and 'fade' in ON:
         # A part fades by how squarely its face is to the eye: a smooth step from the first number to the second (the file's
         # own program). Kinds 1 and 2 do the same sum.
@@ -286,6 +306,12 @@ def emitter(name, block):
         e['outward'] = _f(block, 0x97c)
     if block[0x838] == 2 and _i(block, 0x880) > 1:      # in equal parts about the circle, so a burst stands one at each (BUG-5e1a7c27)
         e['parts'] = _i(block, 0x880)
+        if _i(block, DEALT) in DEALT_AS:
+            e['parts_pick'] = DEALT_AS[_i(block, DEALT)]
+    if block[0x838] == 2 and block[0x839] == 1 and _f(block, 0x840) >= 6.28:    # each burst's circle starts at an angle by chance
+        e['parts_start'] = 'chance'
+    if block[0x838] == 2 and _f(block, 0x84c):       # each particle is thrown up to this many radians either way along the circle
+        e['parts_scatter'] = round(_f(block, 0x84c), 4)
     if _f(block, 0xd8):         # the particle is drawn this far (game units) toward the eye: its program adds it to the view depth
         e['toward_eye'] = round(_f(block, 0xd8), 3)
     if 'card_hang' in ON and (_f(block, 0xd0) or _f(block, 0xd4)):    # the card hangs by half this share of its size
@@ -310,6 +336,10 @@ def emitter(name, block):
         if unit > 0:
             e['per_unit'] = round(1 / unit, 6)
             del e['count'], e['every']
+        # The least and the most of its way counted in one frame (0x828, 0x82c; no most: no bound). A reading (D-2332): it fits
+        # TAKE DOWN's hoops, WATER GUN's tail and EMBER.
+        if _f(block, 0x82c) > 0:
+            e['way'] = [round(_f(block, 0x828), 3), round(_f(block, 0x82c), 3)]
     for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
         keys = _keys(block, where, wide)
         if keys:
@@ -430,12 +460,15 @@ def keyed(e, tag, body, block):
     keys = keys_of(body, wide)
     if not keys:
         return
-    if field == 'count_over' and block[0x838] == 2:     # the circle in equal parts, as the constant's: one to each
+    if field == 'count_over' and block[0x838] == 2 and not _i(block, DEALT):     # the circle in equal parts, as the constant's: one to each
         keys = [[f, v * max(1, _i(block, 0x880))] for f, v in keys]
     elif field == 'tilt_over':                          # the keys are degrees, the block's own turn radians
         keys = [[k[0]] + [round(math.radians(v), 4) + 0.0 for v in k[1:]] for k in keys]
     elif field == 'fall_over':                          # the fall's strength by the way it goes (0xb0), as `fall` is
         keys = [[f] + [round(v * _f(block, 0xb0 + 4 * i), 4) + 0.0 for i in range(3)] for f, v in keys]
+    if field == 'count_over' and e.get('line_every'):   # one at every part, whatever the count's keys say above none
+        e[field] = [[f, e['line_every'] if v > 0 else 0.0] for f, v in keys]
+        return
     e[field] = keys
 
 
@@ -867,15 +900,18 @@ def lies_level(e, block):
 
 def faces_eye(e, block):
     """A mesh whose stand byte is 1 is turned to the eye: Brilliant Diamond's twins of 19 such meshes in the same effect files all
-    say render alignment 3, Unity's Facing. A card faces the eye already."""
-    if 'mesh' not in e or block[0x8aa] != 1:
+    say render alignment 3, Unity's Facing. So is a flat mesh in its own upright plane whose byte is 0 (BUG-5e1a7c8c, LEECH LIFE's
+    ring on edge): the game's vertex program turns its points by the view's billboard matrix (buf5[192..224]), as a card's corners.
+    A card faces the eye already."""
+    pos = (e.get('mesh') or {}).get('pos')
+    flat = bool(pos) and max(p[2] for p in pos) - min(p[2] for p in pos) < 1e-3
+    if 'mesh' not in e or not (block[0x8aa] == 1 or (block[0x8aa] == 0 and flat)):
         return e
     e['stands'] = 'view'            # the turn Brilliant Diamond's view-aligned meshes get
 
     # A flat ring turned to the eye takes no chance turn about x or y, which would tip it edge on: PSYCHIC's rings stand
     # upright in the real game, and none of Brilliant Diamond's flat facing meshes holds such a turn (a reading).
-    pos = e['mesh'].get('pos')
-    if pos and 'turn3' in e and max(p[2] for p in pos) - min(p[2] for p in pos) < 1e-3:
+    if flat and 'turn3' in e:
         e['turn3'] = [[0.0, 0.0] if k < 2 and share else [high, share] for k, (high, share) in enumerate(e['turn3'])]
     unread = [u for u in e.pop('unread', ()) if u != 'stand 1']
     if unread:
@@ -1054,7 +1090,7 @@ def program_says(made, block, vertex, fragment):
     return out
 
 
-def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False):
+def read(data, world=False, spins=False, first_speed=False, places=False, goes_on=False, every=True):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`). `spins`: a spin field (`FSPN`) is read (`spun`).
     `first_speed`: the share of its first speed a card may lose by chance (`speed_random`, at 0x98c in hundredths) is read: only
@@ -1077,7 +1113,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
             block = data[e['data']:min(cuts + [e['at'] + e['size']])]
             if len(block) != BLOCK:
                 raise lg_particle.ParticleError('an emitter block of %d bytes, not %d' % (len(block), BLOCK))
-            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block)
+            made = emitter(lg_particle.cstr(data, e['data'] + 0x10), block, every)
             bred = parents.get(e['at']) in placed
             for part in e['attrs']:
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
@@ -1162,7 +1198,7 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                 turned(stand(made, block), block)
                 plane(made, block)
                 kept_going(made, block)
-            elif goes_on and not block[ONCE] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
+            elif goes_on and not block[ONCE] and not block[ENDLESS] and (made.get('count', 0) > 0 or made.get('per_unit')) and 'born_of' not in made:
                 made['loop'] = True
                 if 'every' in made:     # (one fired by the way it goes holds no count by the frame: its way bears on)
                     made['duration'] = made['every']
@@ -1170,6 +1206,10 @@ def read(data, world=False, spins=False, first_speed=False, places=False, goes_o
                     turned(stand(made, block), block)
             elif 'stand' in ON:
                 turned(stand(made, block), block)
+            # BUG-5e1a7c38: a move's part that holds the never-dies byte does not die of its age, and is born once, as in the world:
+            # WATERFALL's rock and water went at their 100 frames in a set that runs 135, and showed the bare black scene.
+            if goes_on and block[ENDLESS]:
+                made['endless'] = True
             if not world and 'stand' in ON:
                 plane(made, block)
             number = struct.unpack_from('<I', block, lg_program.PROGRAM)[0]

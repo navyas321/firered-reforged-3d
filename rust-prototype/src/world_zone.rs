@@ -663,11 +663,18 @@ pub struct Placed {
 }
 
 /// Where each door's leaf stands among what `drawing` stands, with the cells of its door (FORM.md "A door"): the maker's piece that
-/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`.
-pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+/// names its door in `models/<zone>.json`, the door's cells from `zones/<zone>.json`; and whether he stands before it as it opens
+/// (`door_anim::he_stands`, read from the leaf's own model).
+pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>, bool)>, String> {
     #[derive(Deserialize)]
     struct Leaf {
         at: [f32; 3],
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        turn: f32,
+        #[serde(default)]
+        scale: Option<[f32; 3]>,
         #[serde(default)]
         door: Option<String>,
     }
@@ -698,8 +705,62 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
     Ok(pieces.pieces.into_iter().filter_map(|p| {
         let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect()))
+        // (a north door's piece stands unturned)
+        let shapes = if p.turn == 0. { leaf_shapes(&folder.join(&p.model), [p.at[0], p.at[2]], p.scale.map_or(1., |s| s[0])) } else { Vec::new() };
+        let stands = !shapes.is_empty() && door.cells.iter().any(|c| crate::door_anim::he_stands(&shapes, (c.0, c.1)));
+        Some((at, door.cells.iter().map(|c| c.offset(offset)).collect(), stands))
     }).collect())
+}
+
+/// The leaves of a door's model (a GLB: each node with a mesh a cell high or more), stood at `at` at `scale`, with what the model's
+/// motion does to each by its last key; none for a file that does not read so.
+pub fn leaf_shapes(file: &Path, at: [f32; 2], scale: f32) -> Vec<crate::door_anim::LeafShape> {
+    let read = || -> Option<Vec<crate::door_anim::LeafShape>> {
+        let data = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(data.get(12..16)?.try_into().ok()?) as usize;
+        let j: serde_json::Value = serde_json::from_slice(data.get(20..20 + long)?).ok()?;
+        let bin = data.get(28 + long..)?;
+        let num = |v: &serde_json::Value, i: usize| v.get(i).and_then(|v| v.as_f64()).unwrap_or(0.) as f32;
+        let index = |v: &serde_json::Value| v.as_u64().map(|n| n as usize);
+        // the last value of an accessor of `width` floats
+        let last = |accessor: usize, width: usize| -> Option<Vec<f32>> {
+            let a = &j["accessors"][accessor];
+            let view = &j["bufferViews"][index(&a["bufferView"])?];
+            let from = index(&view["byteOffset"]).unwrap_or(0) + index(&a["byteOffset"]).unwrap_or(0) + (index(&a["count"])?.checked_sub(1)?) * width * 4;
+            (0..width).map(|i| Some(f32::from_le_bytes(bin.get(from + i * 4..from + i * 4 + 4)?.try_into().ok()?))).collect()
+        };
+        let motion = &j["animations"][0];
+        let mut out = Vec::new();
+        for (node, n) in j["nodes"].as_array()?.iter().enumerate() {
+            let Some(mesh) = index(&n["mesh"]) else { continue };
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for part in j["meshes"][mesh]["primitives"].as_array()? {
+                let a = &j["accessors"][index(&part["attributes"]["POSITION"])?];
+                for i in 0..3 {
+                    (lo[i], hi[i]) = (lo[i].min(num(&a["min"], i)), hi[i].max(num(&a["max"], i)));
+                }
+            }
+            // (a handle or a plate is no leaf of its own)
+            if hi[1] - lo[1] < 1. {
+                continue;
+            }
+            let shut = [num(&n["translation"], 0), num(&n["translation"], 2)];
+            let (mut turn, mut shift) = (0., [0.; 2]);
+            for c in motion["channels"].as_array().into_iter().flatten().filter(|c| index(&c["target"]["node"]) == Some(node)) {
+                let out_of = index(&motion["samplers"][index(&c["sampler"])?]["output"])?;
+                if c["target"]["path"] == "rotation" {
+                    let q = last(out_of, 4)?;
+                    turn = 2. * q[1].atan2(q[3]);
+                } else if c["target"]["path"] == "translation" {
+                    let v = last(out_of, 3)?;
+                    shift = [(v[0] - shut[0]) * scale, (v[2] - shut[1]) * scale];
+                }
+            }
+            out.push(crate::door_anim::LeafShape { node: [at[0] + shut[0] * scale, at[1] + shut[1] * scale], lo: [lo[0] * scale, lo[2] * scale], hi: [hi[0] * scale, hi[2] * scale], turn, shift });
+        }
+        Some(out)
+    };
+    read().unwrap_or_default()
 }
 
 /// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): each one's model, where it stands among
@@ -824,23 +885,6 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
         let cell = p.removable?.offset(offset);
         Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
     }).collect())
-}
-
-#[cfg(test)]
-mod statue_tests {
-    use super::*;
-
-    #[test]
-    fn the_statue_is_the_mansion_s_own_piece_as_tall_as_its_cell_says() {
-        let dir = crate::TestPath::new(format!("zone-statue-{}", crate::test_run_id()));
-        for part in ["zones", "models"] {
-            std::fs::create_dir_all(dir.join(part)).unwrap();
-        }
-        assert_eq!(statue(&dir), None, "no made world");
-        std::fs::write(dir.join("zones").join("t009r0201.json"), r#"{"spots":[{"model":"door.gfbmdl","cell":[1,1],"at":[1.0,0.0,1.5]},{"model":"t009r02_statue01.gfbmdl","cell":[7,6],"at":[7.0,0.0,6.5]}]}"#).unwrap();
-        std::fs::write(dir.join("models").join("t009r0201.json"), r#"{"pieces":[{"model":"pieces/door.glb","at":[1.0,0.0,1.5]},{"model":"pieces/statue.glb","at":[7.0,0.0,6.5]}],"solid":[[1,1,200],[7,6,182]]}"#).unwrap();
-        assert_eq!(statue(&dir), Some(("pieces/statue.glb".to_string(), 1.82)));
-    }
 }
 
 #[cfg(test)]
@@ -985,6 +1029,11 @@ const SHELF_MOST: f32 = 2.5;
 /// else, for a doll (D-1122: FireRed draws a piece's top in the wall row, where the doll sits), what stands on the cell south of it.
 /// A top is `tops`' flat face, else the highest point of the piece (`solid`: a locker's top is not flat). `floor`: the ground there.
 pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -> Option<(f32, Cell)> {
+    rest_where(folder, zone, cell, floor, doll, |_, top| Some(top))
+}
+
+/// `rest_top`, each cell that has a figure asked of `drawn` for the height there: None and the next cell is looked at.
+fn rest_where(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool, drawn: impl Fn(Cell, f32) -> Option<f32>) -> Option<(f32, Cell)> {
     let json = kept_json(&folder.join("models").join(format!("{zone}.json"))).ok();
     let said = |key: &str, at: Cell, most: f32| {
         let rows = json.as_ref()?[key].as_array()?;
@@ -992,12 +1041,18 @@ pub fn rest_top(folder: &Path, zone: &str, cell: Cell, floor: f32, doll: bool) -
         Some(row[2].as_f64()? as f32 / 100.).filter(|h| *h - floor <= most)
     };
     let below = Cell(cell.0, cell.1 + 1);
-    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).map(|top| (top, at)))
+    [(cell, FURNITURE_MOST), (below, SHELF_MOST)].into_iter().take(if doll { 2 } else { 1 }).find_map(|(at, most)| said("tops", at, most).or_else(|| said("solid", at, most)).and_then(|top| drawn(at, top)).map(|top| (top, at)))
 }
 
-/// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell.
+/// Where a doll on `cell` rests, and the cell it is drawn on: `rest_top`, and `walked` is whether FireRed walks that cell. The height
+/// is the highest face drawn under that cell's middle: a piece that only reaches into the cell holds no doll, which then stands on the
+/// floor (BUG-5e1a7c31: a bed reaching 0.04 into three cells held three dolls in the air). A cell with no face read keeps its figure.
 pub fn doll_top(folder: &Path, zone: &str, cell: Cell, floor: f32, walked: bool) -> Option<(f32, Cell)> {
-    rest_top(folder, zone, cell, floor, !walked)
+    let faces = faces_of(folder, zone);
+    rest_where(folder, zone, cell, floor, !walked, |at, top| match faces.0.get(&at) {
+        Some(here) => here.iter().copied().filter(|h| *h > floor + 0.05 && *h <= top + 0.01).reduce(f32::max),
+        None => Some(top),
+    })
 }
 
 /// Reads `zone`'s faces for `face_under` now: asked on a task while the player walks to the zone, so that the frame that crosses
@@ -1193,6 +1248,11 @@ pub fn on_deck(folder: &Path, zone: &str) -> bool {
     json["kind"].as_str() == Some("room") && json["arena"].as_str() == Some("btl_N_deck")
 }
 
+/// Whether the zone's file says the sky is over it: every place out of doors, and a harbour's room, which is lit as a room.
+pub fn says_sky(folder: &Path, zone: &str) -> bool {
+    kept_json(&folder.join("zones").join(format!("{zone}.json"))).is_ok_and(|json| json["sky"] == true)
+}
+
 /// Which of the light sets `zones/<zone>.json` names: `default` under the open sky, `room` or `dungeon` under a roof.
 pub fn light(folder: &Path, zone: &str) -> Option<String> {
     let json = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok()?;
@@ -1265,17 +1325,6 @@ pub fn machines(folder: &Path, zone: &str, offset: Cell) -> Vec<[f32; 3]> {
     let spots = kept_json(&folder.join("zones").join(format!("{zone}.json"))).ok().and_then(|j| j["spots"].as_array().cloned()).unwrap_or_default();
     spots.iter().filter(|s| s["model"] == "pc_machine.gfbmdl").filter_map(|s| serde_json::from_value::<[f32; 3]>(s["at"].clone()).ok())
         .map(|at| placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32])).collect()
-}
-
-/// Let's Go's Pokemon Mansion statue, the one a secret switch is read on: its piece's file in the made world and how tall it stands,
-/// by the Mansion's own zone (its spot names the model, its piece stands there, its `solid` says the height). None with no made world.
-pub fn statue(folder: &Path) -> Option<(String, f32)> {
-    let zone = kept_json(&folder.join("zones").join("t009r0201.json")).ok()?;
-    let spot = zone["spots"].as_array()?.iter().find(|s| s["model"] == "t009r02_statue01.gfbmdl")?;
-    let list = kept_json(&folder.join("models").join("t009r0201.json")).ok()?;
-    let file = list["pieces"].as_array()?.iter().find(|p| p["at"] == spot["at"])?["model"].as_str()?.to_string();
-    let high = list["solid"].as_array()?.iter().find(|s| s[0] == spot["cell"][0] && s[1] == spot["cell"][1])?[2].as_f64()? as f32 / 100.;
-    (high > 0.).then_some((file, high))
 }
 
 /// What a healing machine's piece says of the heal (FORM.md `heal`), in the game's places: where the piece stands, the balls' places on the
@@ -1847,6 +1896,26 @@ mod tests {
         assert_eq!(tops[&Cell(4, 0)], 2.6, "the loft's own floor stands");
         assert_eq!((tops[&Cell(0, 0)], tops[&Cell(1, 0)], tops[&Cell(2, 0)]), (0., 1.0, 4.6), "the light, the seat under one, the wall");
         assert_eq!((tops[&Cell(3, 0)], tops[&Cell(9, 9)]), (3., 3.), "only a floor drawn, or nothing at all: as the zone says");
+    }
+
+    /// BUG-5e1a7c31: a bed reaching 0.04 into the cells beside it gave them its height, and LORELEI's dolls hung there in the air.
+    #[test]
+    fn a_doll_beside_a_piece_that_only_reaches_into_its_cell_stands_on_the_floor() {
+        // a tall piece in the corner of cell (1, 0), a table over cell (2, 0), a floor under cell (1, 0)
+        let points: [[f32; 3]; 8] = [[1.7, 1.25, 0.7], [1.95, 1.25, 0.7], [1.95, 1.25, 0.95], [1.7, 1.25, 0.95], [2., 0.65, 0.], [3., 0.65, 0.], [3., 0.65, 1.], [2., 0.65, 1.]];
+        let under = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.]];
+        let dir = std::env::temp_dir().join(format!("fr3d-doll-drawn-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::create_dir_all(dir.join("pieces")).unwrap();
+        std::fs::rename(made_glb(&points, [0, 0], serde_json::json!({})), dir.join("models").join("house.glb")).unwrap();
+        std::fs::rename(made_glb(&under, [0, 0], serde_json::json!({})), dir.join("pieces").join("floor.glb")).unwrap();
+        std::fs::write(dir.join("models").join("house.json"), r#"{"pieces": [{"model": "pieces/floor.glb", "at": [0, 0, 0]}], "solid": [[1, 0, 125], [2, 0, 65], [3, 0, 49]]}"#).unwrap();
+        let doll = |x, walked| doll_top(&dir, "house", Cell(x, 0), 0., walked);
+        assert_eq!(doll(1, true), None, "only a corner of a piece in the cell: the floor");
+        assert_eq!(doll(1, false), None, "a shut cell too");
+        assert_eq!(doll(2, true), Some((0.65, Cell(2, 0))), "the table under it");
+        assert_eq!(doll(3, true), Some((0.49, Cell(3, 0))), "no face read there: the zone's figure");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// BUG-5e1a7c41: item balls hung in the air beside a machine, a box, a desk: the cell's figure is the highest of anything in it.
@@ -2525,6 +2594,37 @@ mod kept_glb_tests {
 mod camera_tests {
     use crate::riding::camera_in;
     use crate::Cell;
+
+    /// BUG-5e1a7c6b: a door's leaf is read from its model: its joint, its box and what its motion does by the last key.
+    #[test]
+    fn a_door_s_leaf_is_read_from_its_model() {
+        let dir = crate::TestPath::new(format!("leaf-shape-{}", crate::test_run_id()));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let bin: Vec<u8> = [0f32, 0., 0., 1., 0., -0.6, 0., 0.8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut json = serde_json::json!({
+            "asset": {"version": "2.0"}, "nodes": [{"mesh": 0, "translation": [0.5, 0, 0]}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"min": [-1.0, 0.0, 0.0], "max": [0.0, 1.8, 0.2]}, {"bufferView": 0, "count": 2}],
+            "bufferViews": [{"byteOffset": 0}],
+            "animations": [{"samplers": [{"output": 1}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "rotation"}}]}]}).to_string();
+        while json.len() % 4 != 0 {
+            json.push(' ');
+        }
+        let mut glb = b"glTF".to_vec();
+        for n in [2, 28 + json.len() as u32 + bin.len() as u32, json.len() as u32, 0x4e4f534a] {
+            glb.extend(u32::to_le_bytes(n));
+        }
+        glb.extend(json.as_bytes());
+        glb.extend((bin.len() as u32).to_le_bytes());
+        glb.extend(0x004e4942u32.to_le_bytes());
+        glb.extend(&bin);
+        std::fs::write(dir.join("leaf.glb"), glb).unwrap();
+        let got = super::leaf_shapes(&dir.join("leaf.glb"), [5.0, 6.0], 1.);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].node, got[0].lo, got[0].hi, got[0].shift), ([5.5, 6.0], [-1.0, 0.0], [0.0, 0.2], [0.; 2]));
+        assert!((got[0].turn - 2. * (-0.6f32).atan2(0.8)).abs() < 1e-5, "{}", got[0].turn);
+        assert!(super::leaf_shapes(&dir.join("none.glb"), [0.; 2], 1.).is_empty());
+    }
 
     /// How many ways in a made place has: `cells` its rows, one door on `at` to the place itself, `dir` and `face` as written.
     fn doors_of(kind: &str, cells: &[&str], at: (i32, i32), dir: Option<&str>, face: &str) -> usize {

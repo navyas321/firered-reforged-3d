@@ -486,11 +486,13 @@ pub(super) struct ZoneRead {
     model: String,
     placed: Vec<firered_native_prototype::world_zone::Placed>,
     clip: Option<std::sync::Arc<super::scene_anim::SceneAnimData>>,
-    doors: Vec<([f32; 3], Vec<Cell>)>,
+    doors: Vec<([f32; 3], Vec<Cell>, bool)>,
     healers: Vec<[f32; 3]>,
     heals: Vec<firered_native_prototype::world_zone::Heal>,
     taken: Vec<([f32; 3], Cell)>,
     sky: bool,
+    /// Its file says sky: its own sheet of water is noted as its sea (`OpenWater`).
+    open: bool,
     barred: Vec<(String, Vec3, Vec<Cell>)>,
 }
 
@@ -531,7 +533,8 @@ fn read_zone(folder: &std::path::Path, zone: &str, offset: Cell, form: Option<&s
         error!("zone {zone}: its gates: {e}");
         Vec::new()
     }).into_iter().map(|(file, at, cells)| (file, Vec3::from(at), cells)).collect();
-    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred })
+    let open = firered_native_prototype::world_zone::says_sky(folder, zone);
+    Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, open, barred })
 }
 
 /// The read of a zone: the one done on the walk up, else done now.
@@ -561,7 +564,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         let from = std::time::Instant::now();
         match take_read(reads_ahead, folder, &zone, offset, m.layout_showing()) {
             None => {}
-            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, barred }) => {
+            Some(ZoneRead { model, placed, clip, doors, healers, heals, taken, sky, open, barred }) => {
                 // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
                 let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
@@ -575,7 +578,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let gate = barred.iter().filter(|(file, ..)| *file == p.file).map(|(_, stand, cells)| (stand, cells))
                         .chain(gates.iter().map(|(stand, cells)| (stand, cells)))
                         .find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
-                    let door = doors.iter().find(|(stand, _)| *stand == p.at);
+                    let door = doors.iter().find(|(stand, ..)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
                     let appears = (!p.shown_when.is_empty()).then(|| ZoneAppears(p.shown_when.clone()));
@@ -608,7 +611,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                             // (the cells alone: its motion, if it has one, goes on as it was)
                             root.insert(ZoneGate(cells.clone()));
                         }
-                        if let Some((_, cells)) = door {
+                        if let Some((_, cells, _)) = door {
                             let cells = cells.clone();
                             root.entry::<ZoneLeaf>().and_modify(move |mut leaf| leaf.cells = cells);
                         }
@@ -658,6 +661,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if sky {
                         root.insert(UnderSky);
                     }
+                    if open {
+                        root.insert(OpenWater);
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
@@ -693,14 +699,14 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     if let Some(data) = clip.as_ref().filter(|_| p.file == model) {
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
-                    if let Some((_, cells)) = door {
+                    if let Some((_, cells, stands)) = door {
                         let from = std::time::Instant::now();
                         let animated = firered_native_prototype::world_zone::animated(&folder.join(&p.file));
                         heads += from.elapsed();
                         let from = std::time::Instant::now();
                         let motion = animated.then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
                         loads += from.elapsed();
-                        root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
+                        root.insert(ZoneLeaf { cells: cells.clone(), motion, stands: *stands }).observe(leaf_ready);
                     }
                 }
             }
@@ -782,6 +788,11 @@ pub(super) fn show_appearing(session: Res<super::persistence::Session>, s: Res<S
 #[derive(Component)]
 pub(super) struct UnderSky;
 
+/// A model or piece of a zone whose file says it lies under the sky: its own sheet is noted as the zone's sea even where the zone is
+/// lit as a room (a harbour: the SEAGALLOP's crossing wears it, BUG-5e1a7c7d).
+#[derive(Component)]
+pub(super) struct OpenWater;
+
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
 pub(super) struct ZoneGate(Vec<Cell>);
@@ -825,6 +836,8 @@ pub(super) struct ZoneLeaf {
     cells: Vec<Cell>,
     /// The model's `open`, where Let's Go's files hold the leaf's motion.
     motion: Option<Handle<AnimationClip>>,
+    /// He stands before this door as it opens (D-2310).
+    stands: bool,
 }
 
 /// A swinging leaf's model has loaded: its motion is put on the player the model came with.
@@ -939,6 +952,11 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
 pub(super) struct ZoneFog(pub Option<firered_native_prototype::world_zone::Fog>);
 
 impl ZoneFog {
+    /// The haze about him is the dark caves' black one.
+    pub(super) fn black(&self) -> bool {
+        self.0.is_some_and(|f| f.colour == [0.; 3])
+    }
+
     fn set_if_neq_fog(&mut self, fog: Option<firered_native_prototype::world_zone::Fog>) {
         if self.0 != fog {
             self.0 = fog;
@@ -958,9 +976,12 @@ fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone:
 
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
 pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
-    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>) {
+    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>,
+    (sun, indoors): (Option<Res<ZoneSun>>, Option<Res<super::daynight_scene::Indoors>>)) {
+    // A black haze belongs to the dark: on no place that is not dimmed (a summit under the sky keeps its view).
+    let dim = || firered_native_prototype::daynight::place_level(sun.as_ref().and_then(|s| s.2), indoors.as_ref().is_some_and(|i| i.0), false, false) < 1.;
     // (a battle's own stage has its own distances: battle_stage sets them)
-    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active));
+    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active)).filter(|f| f.colour != [0.; 3] || dim());
     for (e, now) in &camera {
         match fog {
             Some(f) => {
@@ -1039,9 +1060,14 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
 
 /// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
 /// slides open and back, one without is taken out of the way.
-pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
+pub(super) fn open_doors(mut s: ResMut<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
     use firered_native_prototype::door_anim::Door;
+    // (the engine is told before he presses: the leaves stand with the place; written only when they change)
+    let stands: Vec<Cell> = leaves.iter().filter(|(_, leaf, _)| leaf.stands).flat_map(|(_, leaf, _)| leaf.cells.iter().copied()).collect();
+    if s.game.door_stands != stands {
+        s.game.door_stands = stands;
+    }
     for (e, leaf, mut visibility) in &mut leaves {
         let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
         let opening = matches!(door, Door::Opening(_) | Door::Open);
@@ -1173,7 +1199,7 @@ fn can_wait(folder: &std::path::Path, zone: &str, offset: Cell, gates: &[Vec3]) 
     clip_of(folder, zone);
     let moves = folder.join("models").join(format!("{zone}.anim.json")).is_file();
     let mut stands: Vec<Vec3> = gates.to_vec();
-    stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, _)| Vec3::from(at)));
+    stands.extend(leaves(folder, zone, offset).unwrap_or_default().into_iter().map(|(at, ..)| Vec3::from(at)));
     stands.extend(gate_pieces(folder, zone, offset).unwrap_or_default().into_iter().map(|(_, at, _)| Vec3::from(at)));
     stands.extend(firered_native_prototype::world_zone::machines(folder, zone, offset).into_iter().map(Vec3::from));
     stands.extend(firered_native_prototype::world_zone::heals(folder, zone, offset).unwrap_or_default().into_iter().map(|h| Vec3::from(h.at)));
@@ -1615,6 +1641,21 @@ mod tests {
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
     /// game takes it out of the doorway while the player is at the door.
+    /// BUG-5e1a7c7d: the harbour rooms are lit as rooms and their files say the sky is over them. Their water was noted nowhere, and the
+    /// crossing lay on a flat grey-blue.
+    #[test]
+    fn a_room_whose_file_says_sky_marks_its_model_and_pieces_for_their_water() {
+        for (says, marked) in [(r#""light": "room", "sky": true"#, 2), (r#""light": "room""#, 0), (r#""light": "default", "sky": true"#, 2)] {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), format!("{{{says}}}")).unwrap();
+                std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+            });
+            let w = app.world_mut();
+            assert_eq!(w.query_filtered::<(), (With<SceneRoot>, With<OpenWater>)>().iter(w).count(), marked, "{says}");
+        }
+    }
+
     #[test]
     fn only_a_zone_under_the_open_sky_marks_its_model_and_pieces_for_the_clouds() {
         for (light, marked) in [("default", 2), ("room", 0), ("dungeon", 0)] {
@@ -1787,6 +1828,42 @@ mod tests {
         let level = firered_native_prototype::daynight::CAVE_LEVEL;
         assert!(full.0 > 0. && (cave.0 - full.0 * level).abs() < 0.5, "the sun: {cave:?} against {full:?}");
         assert!(full.1 > 0. && (cave.1 - full.1 * level).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
+    }
+
+    /// BUG-5e1a7c86: a dim cave under a black haze is lit at CAVE_CLEAR and wears the haze, the two in the same picture; the haze
+    /// goes on no place that is not dimmed, and in a battle it is off.
+    #[test]
+    fn a_dim_cave_under_a_black_haze_is_lit_clear_and_wears_it() {
+        use crate::{battle_screen, daynight_scene, presentation};
+        use bevy::pbr::{DistanceFog, FogFalloff};
+        const BLACK: &str = r#"{"light_level": 0.3, "fog": {"colour": [0,0,0], "near": 8, "far": 17, "box": {"at": [0,0,0], "half": [1000,1000,1000]}}}"#;
+        const PALE: &str = r#"{"light_level": 0.3, "fog": {"colour": [0.5,0.4,0.3], "near": 8, "far": 17, "box": {"at": [0,0,0], "half": [1000,1000,1000]}}}"#;
+        let seen = |zone: &'static str, inside: bool, battle: bool| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.insert_resource(daynight_scene::Indoors(inside));
+            let mut screen = battle_screen::Screen::new(true);
+            screen.active = battle;
+            app.insert_resource(screen);
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine, zone_fog).chain());
+            let camera = app.world_mut().spawn(super::super::SceneCamera).id();
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.get::<DistanceFog>(camera).map(|f| format!("{:?}", f.falloff)))
+        };
+        let (clear, level) = (firered_native_prototype::daynight::CAVE_CLEAR, firered_native_prototype::daynight::CAVE_LEVEL);
+        let want = Some(format!("{:?}", FogFalloff::Linear { start: 8., end: 17. }));
+        let full = seen("{}", true, false).0;
+        let cave = seen(BLACK, true, false);
+        assert!((cave.0 - full * clear).abs() < 0.5 && cave.1 == want, "{cave:?} against {full}");
+        let pale = seen(PALE, true, false);
+        assert!((pale.0 - full * level).abs() < 0.5 && pale.1 == want, "a pale haze leaves the level: {pale:?}");
+        let out = seen(BLACK, false, false);
+        assert!(out.1.is_none() && (out.0 - seen("{}", false, false).0).abs() < 0.5, "under the sky: {out:?}");
+        assert!(seen(BLACK, true, true).1.is_none(), "a battle");
     }
 
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table

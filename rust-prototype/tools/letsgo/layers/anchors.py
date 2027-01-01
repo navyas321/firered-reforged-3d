@@ -1,6 +1,7 @@
 """FireRed's events on a zone's spots (design 2.0.0, section 4, "Anchors"): every FireRed cell an event stands on gets a cell of the zone.
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
+import centre
 import itertools
 import json
 import math
@@ -177,6 +178,19 @@ def door_of(place, zone, at, to, alias):
     return next((tuple(spot["cell"]) for i, spot in pairs.items() if any(tuple(e["at"]) == tuple(at) for e in doors[i])), None)
 
 
+def sided(place, cells):
+    """fits(event, cell) of a Center (BUG-5e1a7c9d): who stands left of the nurse in FireRed stands left of her, right of her right, and
+    nobody on the counter's talking cells before her. Anywhere else, and with no nurse laid yet, every cell fits."""
+    nurse = next((n for n in place.get("npcs", []) if n.get("graphics") == "OBJ_EVENT_GFX_NURSE"), None)
+    ident = nurse and "npc:%d" % nurse["local_id"]
+    if ident not in cells:
+        return lambda event, cell: True
+    x, y = cells[ident]
+    before = {(x, y + 1), (x, y + 2)}
+    east = {"npc:%d" % n["local_id"]: n["at"][0] - nurse["at"][0] for n in place.get("npcs", []) if n is not nurse and "at" in n}
+    return lambda event, cell: event not in east or tuple(cell) not in before and (not east[event] or (cell[0] - x) * east[event] > 0)
+
+
 def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> its zone or zones. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
@@ -193,6 +207,10 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[ident] = spots[row["spot"]]["cell"]
         else:
             cells[ident] = tuple(row["cell"])
+    kept = centre.keeper(place, zone)      # a Center's nurse first: the others keep FireRed's side of her (sided)
+    if kept and kept[0] not in cells:
+        cells[kept[0]], spot_of[kept[0]] = tuple(kept[1]["cell"]), kept[1]["id"]
+    fits = sided(place, cells) if kept else lambda event, cell: True
     used = set(spot_of.values())
     here = distances(fr_walked, tuple(fr_entrance), fr_ledges)
     there = distances(zone["walked"] | zone.get("water", set()), tuple(zone_entrance), zone.get("ledges"))
@@ -236,7 +254,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
 
     for e in open_events:
         if e["kind"] != "warp":
-            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held and not another_door(e, s["cell"])), None)
+            spot = next((s for s in free if s["kind"] == e["kind"] and s["id"] not in used and s["cell"] not in held and not another_door(e, s["cell"])
+                         and fits(e["id"], s["cell"])), None)
             if spot:
                 held.add(spot["cell"])
                 used.add(spot["id"])
@@ -260,7 +279,12 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         if e["id"] in cells:
             continue
         cell = None
-        if (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
+        if kept and e["kind"] in ("person", "trainer"):      # in a Center: by his own FireRed place, on his side of the nurse
+            nurse = next(o for o in all_events if o["id"] == kept[0])
+            want = (cells[kept[0]][0] + e["at"][0] - nurse["at"][0], cells[kept[0]][1] + e["at"][1] - nurse["at"][1])
+            ok = {c for c in zone["walked"] if fits(e["id"], c)}
+            cell = _free(ok & side(e["at"]), taken, want) or _free(ok, taken, want)
+        if cell is None and (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
             by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
             want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
             cell = _free(zone["walked"] & side(e["at"]), taken, want) or _free(zone["walked"], taken, want)
@@ -437,7 +461,9 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
         return {}
     width, height = len(place["tiles"][0]), len(place["tiles"])
     counter = {tuple(c) for f in furniture if any(w in f["name"].lower() for w in COUNTERS) for c in f["cells"]}
-    own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"}
+    # (a seated man's place of Let's Go's is nobody's who stands: SILPH 1F's receptionist stood sunk in his bench, BUG-5e1a7c3d)
+    seated = {tuple(s["cell"]) for s in spots if s["kind"] == "person" and str(s.get("pose", "")).startswith("chair")}
+    own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"} - seated
     stood = {tuple(c) for f in furniture if not any(w in f["name"].lower() for w in COUNTERS + ("floor",)) for c in f["cells"]} - own  # a shop's stand on it
 
     def at(c):
@@ -446,7 +472,7 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     def serves(c, side):
         dx, dy = SIDE_STEPS[side]
         front = (c[0] + dx, c[1] + dy)
-        return at(c) != " " and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
+        return at(c) != " " and c not in seated and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
 
     out = {}
     for n in place.get("npcs", []):
@@ -509,7 +535,8 @@ def keepers_off(place, cells, spot_of, spots):
 
 OBSTACLES = ("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SS_ANNE")
 def workable(place, cells, walked, entrance, held=(), keep=()):
-    """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579):
+    """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579)
+    with the two sides FireRed walks walked here too, in a narrow way of ours where one is near (BUG-5e1a7c96: a tree under a bank):
     the nearest free walked cell that serves and shuts nothing off. Moves `cells`; -> the events moved."""
     tiles = place.get("tiles") or []
     width, height = len(tiles[0]) if tiles else 0, len(tiles)
@@ -523,9 +550,15 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
         if here is None or ident in keep or not look.endswith(("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK")):
             continue
         x, y = n["at"]
-        ways = [(dx, dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)) if look.endswith("BOULDER")
-                and free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
-        serves = lambda c: c in walked and all((c[0] - dx, c[1] - dy) in walked and (c[0] + dx, c[1] + dy) in walked for dx, dy in ways)
+        ways = [(dx, dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))
+                if free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
+        through = lambda c, a: (c[0] - a[0], c[1] - a[1]) in walked and (c[0] + a[0], c[1] + a[1]) in walked
+        boulder = look.endswith("BOULDER")
+        # indoors a tree stays by the walls FireRed set it in: what is narrow of ours there is a strip behind a wall, and one moved
+        # into it kept that strip open and shut CELADON's Gym at ERIKA
+        room = not boulder and place.get("map_type") == "MAP_TYPE_INDOOR"
+        axes = [a for a in ((0, 1), (1, 0)) if a in ways and not room]      # a boulder is pushed every way; a tree or a rock is walked through one
+        serves = lambda c: c in walked and ((all if boulder or not axes else any)(through(c, a) for a in axes))
         if serves(tuple(here)):
             continue
         taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
@@ -537,7 +570,13 @@ def workable(place, cells, walked, entrance, held=(), keep=()):
 
         was = parted(tuple(here)) - parted(None)  # one that parts something off stays parting it
         reached = set(distances(walked - taken, entrance))
-        near = sorted((c for c in walked - taken if serves(c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        # a tree or a rock in the open is walked round: a way one cell wide, both sides of it shut, is worth eight cells further; and one
+        # that walks two cells on each side worth sixteen (cut down under a bank, the next step was the bank all the same)
+        clear = lambda c: boulder or room or any(through(c, a) and through(c, (2 * a[0], 2 * a[1])) for a in axes)
+        narrow = lambda c: not boulder and not room and any(through(c, (dx, dy)) and (c[0] - dy, c[1] - dx) not in walked and (c[0] + dy, c[1] + dx) not in walked
+                                               for dx, dy in axes)
+        near = sorted((c for c in walked - taken if serves(c)),
+                      key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]) - 8 * narrow(c) + 16 * (not clear(c)), c[1], c[0]))
         cell = next((c for c in near if (parted(c) - parted(None) == was if was else len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1)), None)
         if cell is not None:
             cells[ident] = cell

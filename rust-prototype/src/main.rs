@@ -1444,6 +1444,8 @@ fn main() {
         .register_asset_source(bevy::asset::io::AssetSourceId::Default, asset_read::source(&asset_root))
         .add_plugins(
             DefaultPlugins
+                // An effect model's third set of picture places (made_material.rs).
+                .set(bevy::gltf::GltfPlugin::default().add_custom_vertex_attribute("UV2", made_material::ATTRIBUTE_UV2))
                 .set(bevy::log::LogPlugin { custom_layer: report::log_layer, fmt_layer: report::fmt_layer, ..default() })
                 // GPU PREPROCESSING (BL-3098): decided above, before the window is made.
                 .set(bevy::pbr::PbrPlugin { use_gpu_instance_buffer_builder: gpu_preprocessing, ..default() })
@@ -1903,7 +1905,9 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, heal_screen::update.after(models::update))
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
+        .add_systems(Update, battle_stage::arena_warm::warm_arena.after(battle_stage::update))
         .add_systems(Update, made_play::warm_models.after(move_look::hold_look_files))
+        .add_systems(Update, made_play::hold_for_parts.after(made_play::warm_models))
         .add_systems(Update, move_look::widen_grey_pictures)
         .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
@@ -1947,6 +1951,7 @@ fn update_systems(app: &mut App) {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, models::part_shows.after(models::update))
         .add_systems(Update, models::ride_clock.after(models::update).after(models::ride_mount))
         .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
             // crash-log.txt says which map the player was on.
@@ -2026,7 +2031,7 @@ fn frame_chain() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Sche
         presentation::rebuild.run_if(title_gate::world_may_start),
         presentation::animate,
         presentation::effects,
-        (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::lens_pieces, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
+        (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::lens_pieces, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, models::person_boxes, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
         presentation::sway,
         models::update,
         (music::update, sound_device::output).chain(),

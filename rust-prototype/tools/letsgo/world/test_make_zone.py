@@ -1371,6 +1371,21 @@ def test_a_material_whose_shadow_ramp_is_flat_white_says_so(tmp_path, shader):
         assert 'flat' not in said_of(['white'], colors={'EmissionColor': (0.2, 0.6, 1.0)}, lamp=['white'])
 
 
+def test_a_card_laid_on_the_ground_takes_the_ground_s_flat_light(tmp_path):
+    """BUG-5e1a7ca2, MT. MOON 1F: the rubble cards on the floor name the floor's own white shadow ramp. The floor was drawn by that flat
+    light and the cards by the standard lighting: grey patches with a straight edge."""
+    shader = 'FieldGrassShader02'
+    switches, values = {'DiscardEnable': True}, {'BlendMode': 0, 'UVSet01': 1}
+    model = dict(textures=['soil', 'white'], materials=[dict(name='rockmask', shader=shader, maps=[('TextureMap01', 0)], switches=switches, values=values, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='rockmask', shader=shader, switches=switches, values=values, colors={}, render={},
+                     maps=[dict(slot=a, picture=p, sampler={}) for a, p in (('TextureMap01', 'soil'), ('ShadowToonTable', 'white'))])]
+    tex = folder(tmp_path / 'tex', soil=(160, 142, 111, 255), white=(255, 255, 255, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    lg = j['materials'][0]['extras']['lg']
+    assert lg['kind'] == make_zone.gf2glb.KIND_BLEND2 and lg['flat'] == 1
+
+
 def test_a_flat_cliff_with_no_light_ramp_keeps_no_picture_where_the_ramp_lies(tmp_path):
     """BUG-1d1559bc, Mt. Moon's striped walls: the game reads a flat cliff's slot 2 as its light ramp and clamps that picture to its
     edge. With no ramp the wall's own picture stayed there, so past its first width the wall was its last column drawn out."""
@@ -6205,8 +6220,9 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
         def building(self, source, to, *cut):
             return 'pieces/gate.glb', set(), (-2.16, -3.16, 2.16, 0.72), 0.0, None
 
-        def doorway(self, *a, black=False):
-            return 'pieces/%s.glb' % ('dark' if black else 'pale'), {'pictures/dark.ktx2'}, -1.05
+        def doorway(self, *a, black=False, dim=1.0):
+            # (the shade asked, not flat black: Let's Go's own opening is a dark teal the path fades into)
+            return 'pieces/%s.glb' % ('dark' if dim == make_zone.GATE_SHADE and not black else 'pale'), {'pictures/dark.ktx2'}, -1.05
 
         def piece(self, *a, **k):
             return None
@@ -6218,7 +6234,7 @@ def test_a_cave_gate_stands_in_the_rock_and_is_dark_inside():
     assert middle == pytest.approx(4.5) and 1.6 < dark['scale'][0] < 1.77      # on the door cell, not past the gate's posts
     gate = next(r for r in rows if r['model'] == 'pieces/gate.glb')
     assert gate['at'][0] == pytest.approx(4.5 + make_zone.GATE_EAST * gate['scale'][0]) and dark['at'][0] == pytest.approx(4.5 + (make_zone.GATE_EAST + make_zone.GATE_MOUTH[0]) * gate['scale'][0])
-    # black from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
+    # dark from the arch inwards: a box whose mouth stood at the gate's front was a pale frame out of the gateway (BUG-5e1a7bc5)
     front, arch = dark['at'][2] + depth / 2, gate['at'][2] + make_zone.GATE_MOUTH[4] * gate['scale'][0]
     assert front == pytest.approx(arch, abs=1e-3) and make_zone.GATE_MOUTH[4] <= -1.25 and depth >= 0.9
     assert 'pictures/dark.ktx2' in files
@@ -6250,6 +6266,8 @@ def test_let_s_go_s_doorway_is_shaded_by_its_second_picture(tmp_path):
     glb = struct.pack('<4sII', b'glTF', 2, 28 + len(said) + len(body)) + struct.pack('<I4s', len(said), b'JSON') + said + struct.pack('<I4s', len(body), b'BIN\0') + body
     got = make_zone.shaded_by_mask(glb, str(tmp_path))
     assert struct.unpack('<8f', got[-48:-16]) == (0, 0, 0, 1, 0.5, 0.25, 1, 0) and got[:-48] == glb[:-48] and got[-16:] == glb[-16:]
+    dim = make_zone.shaded_by_mask(glb, str(tmp_path), dim=0.5)      # a cave's mouth: the same fall of light, at the rock's shade
+    assert struct.unpack('<8f', dim[-48:-16]) == (0, 0, 0, 1, 0.25, 0.125, 0.5, 0)
     black = make_zone.shaded_by_mask(glb, str(tmp_path), black=True)      # a cave's mouth: no corner of it lit
     assert struct.unpack('<8f', black[-48:-16]) == (0, 0, 0, 1, 0, 0, 0, 0) and black[-16:] == glb[-16:]
 
@@ -7826,7 +7844,8 @@ def test_navel_rock_s_round_marks_are_one_mark_over_their_two_by_two():
     (name, _), = make_zone.made_gates.parts('floor_blot', 1)
     alpha = make_zone.made_gates.blot_picture(128).getchannel('A')
     assert name == 'blot_face' and {alpha.getpixel(p) for p in ((0, 0), (127, 0), (0, 127), (127, 127))} == {0}, 'round: clear at the corners'
-    assert alpha.getpixel((48, 94)) == 255 and sum(alpha.histogram()[20:236]) > 200, 'solid inside, its edge soft'
+    # a shade over the floor, not a solid colour (BUG-5e1a7c4c): inside it stands at its own strength, its edge soft
+    assert alpha.getpixel((48, 94)) == make_zone.made_gates.BLOT_MIDDLE and sum(alpha.histogram()[20:90]) > 200, 'even inside, its edge soft'
 
 
 def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubble_as_four_small_ones():
@@ -7865,22 +7884,18 @@ def test_firered_s_white_lumps_stand_pale_the_boulder_as_one_stone_and_the_rubbl
     assert not asked and {r['model'] for r in rows} == {'pieces/blue.glb', 'snow of pieces/blue.glb'}, "Icefall's lumps stay its own"
 
 
-def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_wears_a_mouth():
-    """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave; ours had a notch with
-    plain floor running into bare rock."""
-    class Pieces:
-        def doorway(self, black=False):
-            return 'dark', ['p'], -0.0
+def test_a_cave_s_way_up_the_wall_with_the_dark_on_its_cell_is_a_gap():
+    """BUG-5e1a7c5c, Icefall Cave (10,21): FireRed draws a black opening in the wall over a warp of the same cave. It is a gap in the
+    wall going dark (BUG-5e1a7c82, design cave-way-out-anew): noted for the made ground, no piece stood in it."""
     def cave(floor, north='#'):
         return dict(zone='z', kind='cave', floor_kinds={'c': 'cave', 'l': 'ladder'}, floor=['ccc', 'c%sc' % floor, 'ccc'],
                     cells=['.%s.' % north, '...', '...'], heights=[[0] * 3 for _ in range(3)],
                     doors=[dict(id='z:door:1', cells=[[1, 1]], dir=None, to='z2', face='north')])
     zone = cave('c')
-    rows, files, _ = make_zone.cave_ways(zone, Pieces())
-    assert [(r['model'], r['at'][0], r['at'][2], r['way']) for r in rows] == [('dark', 1.5, 0.5, 'z:door:1')] and 'dark' in files
-    assert zone['mound_doors'] == [[1, 1]] and zone['mouth_boxes'][0][:2] == [1.0, 2.0], 'the rock is cut and stands round it'
-    for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no mouth
-        assert make_zone.cave_ways(other, Pieces())[0] == [] and 'mound_doors' not in other
+    assert make_zone.cave_ways(zone, None) == ([], set(), set())
+    assert [n[:5] for n in zone['notches']] == [[1, 1, 0, -1, 'z:door:1']]
+    for other in (cave('l'), cave('c', '.')):      # a ladder, or open floor north of the warp: no gap
+        assert make_zone.cave_ways(other, None) == ([], set(), set()) and not other.get('notches')
 
 
 def test_an_icefall_rock_wears_a_snow_cap_on_its_top(monkeypatch):
@@ -8326,7 +8341,8 @@ def made_cave_in_both_dresses(tmp_path, monkeypatch, floor, kinds, cells, tilese
     first = json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces']
     monkeypatch.setattr(sinnoh_dress, 'EARTH', ())
     scene = lambda bundle: ([piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255)))
-    assert sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append), said
+    done = sinnoh_dress.make(str(tmp_path), 'cavern', scene, said.append)
+    assert done or any('pale' in line for line in said), said      # (a pale cave wears no second dress, BUG-5e1a7c4c)
     return first, json.loads((tmp_path / 'models' / 'cavern.json').read_text())['pieces'], said
 
 
@@ -8362,7 +8378,8 @@ def test_ruby_path_b4f_s_own_rows_are_made_to_their_end_in_both_dresses(tmp_path
     first, second, said = made_cave_in_both_dresses(tmp_path, monkeypatch, floor, {'c': 'cave', 'e': 'pale'}, cells, 'cave')
     import made_ice
     band = make_zone.np.asarray(made_ice.pale_picture(made_ice.BAND).convert('RGBA'), float).reshape(-1, 4)[:, :3].mean()
-    for pieces, grass in ((first, 'band_ground'), (second, 'set_floor')):
+    assert second == first      # a pale cave wears no second dress: its flat sheet of the band was a hard bar (BUG-5e1a7c4c)
+    for pieces, grass in ((first, 'band_ground'), (second, 'band_ground')):
         [(row, slots, over)] = apart_floor_pieces(tmp_path, pieces, '_pale_band')
         assert (slots['GroundTex01'], slots['GrassTex01']) == ('pale_ground', grass), (slots, said)
         j = read((tmp_path / row['model']).read_bytes())[0]
@@ -8713,3 +8730,42 @@ def test_altering_cave_s_stones_are_as_light_on_the_screen_as_fire_red_s():
     for mine, was in zip(theirs, white):
         assert np.allclose(np.ravel(mine['gain']) / np.ravel(was['gain']), 0.55, atol=0.02), mine
     assert 'cave_altering' in table['made']
+
+
+def test_a_heap_beside_a_course_keeps_to_the_ground_that_is_drawn():
+    """BUG-5e1a7c4b, Icefall 1F (10,1): the made faces call the whole cell level, the drawn course's slope takes half of it: the small heap
+    stood out over the slope. The footprint is taken from the triangles of the ground as drawn."""
+    zone = dict(zone='z', kind='cave', cells=['...'] * 3, floor=['ccc'] * 3, floor_kinds={'c': 'cave'}, heights=[[0] * 3 for _ in range(3)])
+    class Ground:      # a piece's parts as the maker reads them: arrays, about the piece's own corner
+        def triangles(self, uri):
+            return [np.array([[(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.5, 0.0, 1.0)], [(0.0, 0.0, 0.0), (0.5, 0.0, 1.0), (0.5, 0.0, 0.0)]])]
+
+    rows = [dict(model='pieces/course.glb', at=[1.0, 0.0, 1.0], turn=0, dress='floor'), dict(model='pieces/other.glb', at=[9.0, 0.0, 9.0])]
+    drawn = make_zone.drawn_ground(rows, Ground())
+    assert len(drawn) == 2
+    out, = make_zone.ground_marks(zone, [[1, 1, 'snow_lumps']], {'r': 1.0}, _Marks(), drawn=drawn)[0]
+    boxes = [b for _, b in make_zone.made_gates.parts('snow_lumps', 1)]
+    (x, _, _), (sx, _, _) = out['at'], out['scale']
+    assert 1.0 - 1e-3 <= x + sx * min(b[0] for b in boxes) and x + sx * max(b[1] for b in boxes) <= 1.5 + 1e-3, (x, sx)
+
+
+def test_a_cliff_s_sloped_stone_course_wears_the_cliff_picture_where_the_file_lays_it(tmp_path):
+    """Mt. Moon 1F's way out: the low stone course beside the light slopes 30 to 40 degrees (normal y 0.75 to 0.87) and was drawn as flat
+    soil. The file says what a face wears: a slope has its own side coordinates, a level top the set's no-side mark (u -0.2, v 1)."""
+    for side_set, level, cave, want in (((0.5, 0.5), 0.85, True, 'stones'), ((-0.2, 1.0), 0.85, True, 'soil'), ((0.5, 0.125), 1.0, True, 'soil'),
+                                        ((0.5, 0.5), 0.85, False, 'soil')):
+        data = b''
+        for x, z in ((100, 100), (100, 200), (200, 100)):
+            data += struct.pack('<3f3f2f2f', x, 0.0, z, 0.0, level, (1 - level * level) ** 0.5, 0.25, 0.75, *side_set)
+        attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+        values, maps = dict(Tex01_UV=1), [('CliffTex01', 'stones'), ('GroundTex01', 'soil')]
+        source = dict(name='cliff', shader='FieldCliffShader01', maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches={}, values=values, colors={})
+        model = dict(textures=['stones', 'soil'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                     meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='cliff', shader='FieldCliffShader01', switches={}, values=values, colors={}, render={},
+                         maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
+        pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', stones=(9, 9, 9, 255), soil=(90, 40, 9, 255)))
+        j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)}, cave=cave)[0])
+        prim, = j['meshes'][0]['primitives']
+        laid = rows(prim['attributes']['TEXCOORD_0'])[0]
+        assert (laid != (0.25, 0.75)) == (want == 'stones'), (side_set, level, laid)

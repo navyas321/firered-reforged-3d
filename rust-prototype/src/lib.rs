@@ -1713,6 +1713,9 @@ impl Motion {
 }
 #[derive(Clone, Debug)]
 pub struct Game {
+    /// The arrow held as a warp took him, and the place he left: until a frame without it, no warp of the grid's step leads him
+    /// back there (BUG-5e1a7c7b; the free walk holds its own, `free::Controller`).
+    pub(crate) back: Option<(Cell, String)>,
     /// FireRed's escape warp (gSaveBlock1Ptr->escapeWarp): the outdoor cell in front of the door last entered from the
     /// outdoors into a place that is not (UpdateEscapeWarp). The ESCAPE ROPE and DIG take the player there. The save keeps
     /// it (core::State::escape_warp); None until a door has been taken.
@@ -1771,6 +1774,9 @@ pub struct Game {
     /// install draws (the importer's per-door records, scenery.json fit.door_panels.doors) and how it sounds. A map with no records keeps
     /// the step-and-warp it always had: no door wait, no sequence. The real game fills this from the install; the tests' games keep it empty.
     pub door_cells: HashMap<String, Vec<(Cell, door_anim::DoorSound)>>,
+    /// The doors of the drawn place before which he stands as they open, by a cell of the door (D-2310, `door_anim::he_stands`). The
+    /// presentation fills it from the leaves it stands; empty, he walks in.
+    pub door_stands: Vec<Cell>,
     /// The door sequence under way, and whether the player is hidden by it (Task_DoorWarp case 2 hides him as the door closes).
     pub door_warp: Option<DoorWarp>,
     pub door_hidden: bool,
@@ -1877,6 +1883,7 @@ impl Game {
             slip: false,
             spun: false,
             escalator: false,
+            back: None,
             climbing: false,
             map: id.into(),
             position,
@@ -1908,6 +1915,7 @@ impl Game {
             pending_push: None,
             leaving_seen: None,
             door_cells: HashMap::new(),
+            door_stands: Vec::new(),
             door_warp: None,
             door_hidden: false,
             door_arrival: false,
@@ -1956,6 +1964,9 @@ impl Game {
         self.body = None;
         self.ticks += 1;
         self.sky_tick();
+        if self.back.as_ref().is_some_and(|(way, _)| input.direction != Some(*way)) {
+            self.back = None;
+        }
         // GetAdjustedInitialTransitionFlags: a map that does not allow cycling puts the player on foot, whatever brought him in.
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
@@ -2063,15 +2074,17 @@ impl Game {
         match event {
             Some(door_anim::Event::Walk(door_anim::Way::North)) => {
                 // MOVEMENT_ACTION_WALK_NORMAL_UP: one step at the normal pace, whatever he rides.
-                self.motion = Some(Motion { from: self.position, to: dw.cell, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
+                // (before a leaf he would walk into he stands, the step's time the same: D-2310)
+                let stands = self.door_stands.iter().any(|c| *c == dw.cell || *c == dw.cell.offset(SOUTH));
+                let to = if stands { self.position } else { dw.cell };
+                self.motion = Some(Motion { from: self.position, to, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
                 dw.walked = true;
             }
             Some(door_anim::Event::FadeOutAndWarp) => {
                 self.door_hidden = false;
                 // A laid zone's warp is on the cell before the door he walked into.
-                if world.map(&self.map).warp_doors.contains(&dw.cell.offset(SOUTH)) {
-                    self.position = dw.cell.offset(SOUTH);
-                }
+                // (FireRed's own door tile holds its warp itself, walked to or stood before)
+                self.position = if world.map(&self.map).warp_doors.contains(&dw.cell.offset(SOUTH)) { dw.cell.offset(SOUTH) } else { dw.cell };
                 self.arrive_at(world, true);
                 // Into a door as out of one, the room's first step waits for its light (BUG-24511ded: a held key walked him back out unseen).
                 self.door_arrival = true;
@@ -2310,7 +2323,7 @@ impl Game {
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
         // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken; where a hole drops him is not a way back. A directional
         // stairs only the way it leads (BUG-d65a974e, `Map::warp_taken_by`: the way he steps, which is the way he faces).
-        let taken = here.warp_taken_by(self.position, self.facing);
+        let taken = here.warp_taken_by(self.position, self.facing).filter(|w| self.back.as_ref().is_none_or(|(_, left)| *left != w.map));
         let door_face = taken.and_then(|w| here.door_faces.get(w.source_index).copied());
         let ordinary = taken.map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
@@ -2334,6 +2347,7 @@ impl Game {
             // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only
             // out of a door or down a directional stair), and the arrow-warp and stair rules below are for arrivals from another map.
             let pad = to_map == self.map;
+            self.back = (!pad).then(|| (self.facing, self.map.clone()));
             self.map = to_map;
             self.position = to;
             self.spin = None;
@@ -3151,8 +3165,13 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("pokemon_tower_5f", Cell(4, 9)));
         let at = route::At { map: landing.map.clone(), cell: landing.position, elevation: landing.elevation };
         assert!(route::route(&w, &at, "pokemon_tower_6f", None).is_some(), "5F's stairs up to 6F are reached from the landing");
-        // West on them is the way back down, onto 4F's stairs, facing east.
+        // The west still held from the climb takes nothing (D-2336); let go and pressed again it is the way back down, onto 4F's
+        // stairs, facing east.
+        let mut held = landing.clone();
+        complete(&mut held, &w, WEST, false);
+        assert_eq!(&*held.map, "pokemon_tower_5f", "the arrow still held from the climb");
         let mut back = landing.clone();
+        back.tick(&w, Input::default());
         complete(&mut back, &w, WEST, false);
         assert_eq!((&*back.map, back.position, back.facing), ("pokemon_tower_4f", Cell(4, 10), EAST));
         // 5F's up-right stairs (18, 10): south onto them from the floor he stands on them; east from on them takes them up to 6F.
@@ -3180,7 +3199,13 @@ mod tests {
                 g.arrive(&w);
                 assert_eq!((&*g.map, g.position, g.facing), (warp.map.as_str(), warp.to, Cell(-back_way.0, -back_way.1)), "{here}: he lands on the stairs, facing away");
                 for d in [NORTH, SOUTH, WEST, EAST] {
+                    if d == back_way && back_way == way {
+                        let mut held = g.clone();
+                        complete(&mut held, &w, d, false);
+                        assert_eq!(held.map, g.map, "{here}: the arrow still held takes nothing");
+                    }
                     let mut next = g.clone();
+                    next.tick(&w, Input::default());
                     complete(&mut next, &w, d, false);
                     if d == back_way {
                         assert_ne!(next.map, g.map, "{here}: their own way from on them takes the stairs");
@@ -6055,6 +6080,43 @@ mod door_moving_tests {
         let before = route::step(&world, &start, NORTH).expect("a step up to the door");
         assert_eq!((before.map.as_str(), before.cell), ("pallet", step));
         assert_eq!(route::step(&world, &before, NORTH).expect("in through the door").map, inside);
+    }
+
+    /// BUG-5e1a7c6b (D-2310): before a door he would walk into he stands, both ways of walking; the leaf opens and the warp comes in the
+    /// same frame as if he had walked.
+    #[test]
+    fn before_a_house_door_he_stands_as_it_opens_and_is_warped_as_late() {
+        let (world, step, inside) = laid_pallet();
+        let tile = step.offset(NORTH);
+        let into = |stands: bool, free: bool| {
+            let mut g = Game::new(&world, "pallet");
+            (g.position, g.facing) = (step, NORTH);
+            if stands {
+                g.door_stands.push(step);
+            }
+            let mut c = crate::free::Controller::new(&g);
+            c.warp_ready = true;
+            let (mut frames, mut moved_off, mut opened) = (0, false, false);
+            while g.map == "pallet" && frames < 200 {
+                if free {
+                    c.tick(&mut g, &world, [0., -1.], false, false);
+                } else {
+                    g.tick(&world, Input { direction: Some(NORTH), run: false, interact: false });
+                }
+                frames += 1;
+                if g.map == "pallet" {
+                    moved_off |= g.position == tile || free && c.position[1] < step.1 as f32 - 0.05;
+                    opened |= g.door_moving(&|cell| cell == step) != door_anim::Door::Closed;
+                }
+            }
+            assert_eq!(g.map, inside, "stands {stands}, free {free}: he gets in");
+            (frames, moved_off, opened)
+        };
+        for free in [false, true] {
+            let (walked, stood) = (into(false, free), into(true, free));
+            assert_eq!((walked.0, walked.2), (stood.0, stood.2), "free {free}: the same black");
+            assert!(walked.1 && !stood.1, "free {free}: he stands before the leaf");
+        }
     }
 
     /// A laid zone has its door as an arrow warp on the cell before it: the same two sequences run there, the door tile north of him.

@@ -70,7 +70,17 @@ def _keys(g):
     """(the colour keys, the alpha keys) of a Unity gradient."""
     colour = [[_n(g['ctime%d' % i] / 65535)] + [_n(g['key%d' % i][c]) for c in 'rgb'] for i in range(g['m_NumColorKeys'])]
     alpha = [[_n(g['atime%d' % i] / 65535), _n(g['key%d' % i]['a'])] for i in range(g['m_NumAlphaKeys'])]
+    if g.get('m_Mode') == 1:                            # Fixed: each key's value is held back to the key before it
+        colour, alpha = _stepped(colour), _stepped(alpha)
     return colour, alpha
+
+
+def _stepped(keys):
+    """Keys [time, value...] read as steps: between two keys the later one's value stands."""
+    out = keys[:1]
+    for a, b in zip(keys, keys[1:]):
+        out += [[a[0]] + b[1:], b]
+    return out
 
 
 def _one(c):
@@ -120,8 +130,15 @@ def _at(keys, t):
 
 
 def _times(a, b):
-    """Two runs of keys multiplied, at every time either has one."""
-    return [[t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))] for t in sorted({k[0] for k in a} | {k[0] for k in b})]
+    """Two runs of keys multiplied, at every time either has one; where either steps (two keys at one moment), both sides."""
+    out = []
+    for t in sorted({k[0] for k in a} | {k[0] for k in b}):
+        out.append([t] + [_n(x * y) for x, y in zip(_at(a, t), _at(b, t))])
+        at = [[k for k in keys if k[0] == t] for keys in (a, b)]
+        if any(len(own) > 1 for own in at):
+            after = [own[-1][1:] if own else _at(keys, t) for own, keys in zip(at, (a, b))]
+            out.append([t] + [_n(x * y) for x, y in zip(*after)])
+    return out
 
 
 WHITE = ([[0.0, 1.0, 1.0, 1.0]], [[0.0, 1.0]], None, False)
@@ -592,7 +609,25 @@ def renderer_said(e, renderer):
         e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
 
 
+def falls(keys):
+    """Whether a sheet's cell keys run back: from a later cell to an earlier one."""
+    return bool(keys) and keys[0][1] > keys[-1][1]
+
+
+def _from_the_far_end(e, keys):
+    """A quarter-turned sheet counts its cells from the far end only where its curve falls (the reading was made for a falling curve: the
+    whole flame first). One that rises, or says none, plays as cut: HAMMER ARM's burst, fat flames first and specks last, ran backwards
+    (BUG-5e1a7bce)."""
+    if e.get('reversed') and not falls(keys):
+        del e['reversed']
+
+
 def sheet_said(e, sheet, picture):
+    _sheet_said(e, sheet, picture)
+    _from_the_far_end(e, e.get('frames_at'))
+
+
+def _sheet_said(e, sheet, picture):
     """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
     two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
     only where it gives square cells and the said grid does not; a stretched one square neither way is left to `settle`."""
@@ -932,6 +967,15 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     born_by = {}
 
     def sized(curve):
+        if curve['minMaxState'] == 2:                   # two curves: each particle's own between them, by when it is born
+            both = [curve.get(k, {}).get('m_Curve') or [] for k in ('maxCurve', 'minCurve')]
+            tops = [max((k['value'] for k in keys), default=0.0) for keys in both]
+            top = max(tops)
+            if all(both) and top > 0:
+                high = 0 if (tops[0], sum(k['value'] for k in both[0])) >= (tops[1], sum(k['value'] for k in both[1])) else 1
+                for name, keys in (('keys', both[high]), ('low', both[1 - high])):
+                    born_by.setdefault(name, [(at, _n(v / top)) for at, v in _curve({'scalar': 1.0, 'maxCurve': {'m_Curve': keys}})])
+                return curve['scalar'] * top, 0.0
         if curve['minMaxState'] not in (1, 2):
             return _ends(curve)
         keys = curve.get('maxCurve', {}).get('m_Curve') or []
@@ -945,12 +989,29 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
 
     size = sized(start['startSize'])
     sizes = [size] + [sized(start[k]) if start.get('size3D') else size for k in ('startSizeY', 'startSizeZ')]
+    # Unity multiplies a particle's size by the size-by-speed number too, at every speed where it is one number or two
+    # (BUG-5e1a7c4e: a hundred times on GIGA IMPACT's clouds, a hundredth on SOLAR BEAM's mesh).
+    faster, by_speed = t.get('SizeBySpeedModule') or {}, None
+    if faster.get('enabled'):
+        apart = faster.get('separateAxes')
+        axes = [faster['curve']] + [(apart and faster.get(k)) or faster['curve'] for k in ('y', 'z')]
+        if any(c['minMaxState'] in (1, 2) for c in axes):     # a curve by the particle's speed: the player has none yet
+            unread.add('size by speed')
+            speeds = faster.get('range') or {}
+            by_speed = {'range': [_n(speeds.get(k, d) * UNIT / RATE) for k, d in (('x', 0.0), ('y', 1.0))],
+                        'keys': [[at, v] for at, v in _curve(axes[0])]}
+        else:
+            sizes = [(size * by, _n(1 - (1 - short) * (1 - less))) for (size, short), (by, less) in zip(sizes, map(_ends, axes))]
     e = {'name': name, 'delay': round(_ends(t['startDelay'])[0] * RATE), 'duration': round(t['lengthInSec'] * RATE),
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
     if born_by:
         e['size_birth'] = born_by['keys']
+    if 'low' in born_by:
+        e['size_birth_low'] = born_by['low']
+    if by_speed:
+        e['size_by_speed'] = by_speed
     damp = damps(t.get('ClampVelocityModule') or {})
     if damp:
         e['drag'], e['damps_all'] = damp, True
@@ -986,6 +1047,11 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
         if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
             e['through'] = True
+        # Unity's cull word 1 cuts the faces toward the eye: a mesh shows its inside alone.
+        if material.get('_Cull') == 1 and (renderer or {}).get('m_RenderMode') == 4:
+            e['inside'] = True
+        if material.get('_Cull') == 2 and (renderer or {}).get('m_RenderMode') == 4:
+            e['near'] = True      # the faces turned from the eye are cut
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]
@@ -1673,7 +1739,9 @@ def settle(files, grids):
             name, across, down = of
             ways = grids.get((name, across * down))
             if (ways == {(down, across)} or not ways and across == 1) and 'picture' in e:
-                e['picture'] = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
+                turned = dict(e['picture'], across=down, down=across, quarter=True, reversed=True)
+                _from_the_far_end(turned, turned.get('frames_at'))
+                e['picture'] = turned
             e['unread'] = [u for u in e['unread'] if u != 'sheet grid']
             if not e['unread']:
                 del e['unread']

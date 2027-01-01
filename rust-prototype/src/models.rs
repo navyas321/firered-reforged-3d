@@ -222,6 +222,8 @@ pub(super) struct Model {
     /// Seconds into the physical and the special attack clip (the `Attack` and `Special` clips: the first of each kind the import holds)
     /// at which the attacker lets its move go (Let's Go's own mark: ButuriStart or EffectStart); 0 where the import has no mark.
     attack_release: [f32; 2],
+    /// Every attack clip of the import by its own name, with its own mark's seconds (0 without one).
+    attack_marks: Vec<(String, f32)>,
     /// RD-1: the importer found the kind rideable: its made model carries RideIdle and RideWalk and the player's made model its
     /// rider's motions (tools/letsgo/ride_rule.py). False for an import from before riding, and for everything that is not a kind.
     rideable: bool,
@@ -460,6 +462,10 @@ impl Catalog {
     /// Every kind's attack release (physical, special) in seconds, for the director: only the kinds that have a mark.
     pub(super) fn attack_releases(&self) -> HashMap<String, [f32; 2]> {
         self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2]).map(|(k, m)| (k.clone(), m.attack_release)).collect()
+    }
+    /// Every kind's mark for the clip it plays at each attack number from 30 (`numbered_marks`), for the director.
+    pub(super) fn attack_marks(&self) -> HashMap<String, [f32; 13]> {
+        self.0.iter().filter(|(_, m)| m.attack_release != [0.; 2] || m.attack_marks.iter().any(|(_, s)| *s > 0.)).map(|(k, m)| (k.clone(), numbered_marks(m))).collect()
     }
     /// Pokédex number (0 for people).
     pub(super) fn dex(&self, key: &str) -> u16 {
@@ -1349,7 +1355,7 @@ impl Scenery {
         *kept.entry((map.to_string(), id)).or_insert_with(|| {
             let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
             let floor = self.ground(true, map, x, z);
-            seat_top(&faces, x, z, floor).map(|top| Seat { top, front: seat_front(&faces, x, z, floor, top), middle: seat_middle(&faces, x, z, floor, top) })
+            seat_at(&faces, x, z, floor)
         })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2661,6 +2667,12 @@ fn seating(pokemon: bool, sits: bool) -> Seating {
         (false, false) => Seating::Beside,
     }
 }
+/// How far a sitter is shifted from where he is drawn onto the middle of his seat. One whose layer already draws him off his cell's middle
+/// (Let's Go's own sitter's place) is on it: shifted twice, the Fan Club's man sat so far forward that his shoes came through the sofa's
+/// front rail (BUG-5e1a7c80).
+fn onto_seat(off: [f32; 2], middle: Option<(f32, f32)>) -> (f32, f32) {
+    if off != [0.; 2] { (0., 0.) } else { middle.unwrap_or((0., 0.)) }
+}
 /// A person sits while he stands: lowered onto a built seat (`seat`), or where his layer says he sits (`laid`).
 fn is_seated(seat: Option<f32>, laid: bool, standing: bool) -> bool {
     seat.is_some() || laid && standing
@@ -2715,6 +2727,17 @@ fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> 
         return None;
     }
     Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
+}
+/// The seat of one who sits at (x, z): under him, else a quarter cell beside, south first, where his point lies on the seat's own back
+/// (the fan club's man stood inside a deep sofa and showed a fifth of himself); `middle` is from (x, z).
+fn seat_at(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<Seat> {
+    [(0., 0.), (0., 0.25), (0., -0.25), (0.25, 0.), (-0.25, 0.)].into_iter().find_map(|(east, south)| {
+        let (px, pz) = (x + east, z + south);
+        seat_top(faces, px, pz, floor).map(|top| {
+            let middle = seat_middle(faces, px, pz, floor, top).map_or((east, south), |m| (east + m.0, south + m.1));
+            Seat { top, front: seat_front(faces, px, pz, floor, top), middle: Some(middle) }
+        })
+    })
 }
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
@@ -3041,6 +3064,12 @@ pub(super) fn model_from_entry(entry: &serde_json::Value) -> Model {
         walk_low_m: entry["walk_low_m"].as_f64().map(|h| h.max(0.) as f32),
         throw_release: entry["throw_release"].as_f64().filter(|r| r.is_finite() && *r > 0.).map(|r| r as f32),
         attack_release: attack_release_of(entry),
+        attack_marks: entry["attacks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| (a["clip"].as_str().unwrap_or_default().to_owned(), a["hit_s"].as_f64().filter(|s| s.is_finite() && *s > 0.).unwrap_or(0.) as f32))
+            .collect(),
         extent: entry["extent"].as_f64().filter(|e| e.is_finite() && *e > 0.).unwrap_or(0.) as f32,
         size: match triple(&entry["size_m"]) { [x, y, z] if x > 0. && y > 0. && z > 0. => Vec3::new(x, y, z), _ => Vec3::ZERO },
         rideable: entry["rideable"].as_bool().unwrap_or(false),
@@ -3190,8 +3219,13 @@ fn scene_ready(
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden, by the standing clip of where the
         // model stands.
-        if extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role)) {
+        let hidden = extras.get(child).is_ok_and(|x| part_hidden(&x.value, root.role));
+        if hidden {
             c.entity(child).try_insert(Visibility::Hidden);
+        }
+        // A part a motion shows and hides (GOLEM's plates) is told so, to follow the motion that plays (BUG-5e1a7c91).
+        if let Some(shows) = extras.get(child).ok().zip(gltfs.get(&catalog.gltf(&root.key))).and_then(|(x, gltf)| part_shows::of(&x.value, event.entity, hidden, gltf)) {
+            c.entity(child).try_insert(shows);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -3702,8 +3736,14 @@ pub(super) fn update(
         let theirs = sizes(battle.battle.mons.iter().skip(1).step_by(2).chain(&battle.battle.foe_bench)
             .map(|m| tall(m.form_key().map_or_else(|| m.kind_key(), |form| drawn_key(&form, &m.kind_key())))).collect());
         let shots = battle_stage::shot_views(layout, [&mine, &theirs]);
-        let body = (battle_stage::PERSON_RADIUS / layout.frame.scale, battle_stage::trainer_height(None));
-        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body };
+        // Each by its own drawn box, never narrower than a person's (BUG-5e1a7c58); one not measured yet, a person's.
+        let measured = battle_onlookers::DRAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let body: Vec<(f32, f32)> = people.iter().map(|p| {
+            let (reach, height) = measured.get(p.1).copied().unwrap_or((battle_stage::PERSON_RADIUS, battle_stage::trainer_height(None)));
+            (reach.max(battle_stage::PERSON_RADIUS) / layout.frame.scale, height)
+        }).collect();
+        drop(measured);
+        let view = battle_onlookers::View { middle: Vec3::new(0., 0., -0.3), eye: stage_local.eye(), aim: stage_local.aim(), lens: stage_local.lens(), battlers: &battlers, shots: &shots, made: &[], body: &body };
         // And to the cameras of the made moves the Pokemon of this battle know (BUG-5e1a7c0a).
         let cast = |side: usize| battle.battle.party_order[side].iter().chain(battle.battle.mons.iter().skip(side).step_by(2))
             .chain(battle.battle.foe_bench.iter().filter(move |_| side == 1));
@@ -3837,7 +3877,8 @@ pub(super) fn update(
                                     // (his back to the chair's back; a seat without one: as FireRed has him)
                                     seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
                                     // (and over its seat, not beside it in the cell)
-                                    let (east, south) = seat.and_then(|s| s.middle).unwrap_or((0., 0.));
+                                    let off = s.world.laid.as_deref().map_or([0.; 2], |l| l.off(&s.game.map, id));
+                                    let (east, south) = onto_seat(off, seat.and_then(|s| s.middle));
                                     transform.translation.x += east;
                                     transform.translation.z += south;
                                 }
@@ -5002,6 +5043,58 @@ pub(super) fn is_head_joint(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with("head") && !n.contains("eff")
 }
+/// Measures each field person's model once, as it is posed after it has stood drawn a while (`battle_onlookers::DRAWN`): every point of
+/// its meshes through its bones, how far from the upright line through its feet and how high.
+pub(super) fn person_boxes(
+    roots: Query<(Entity, &Character, &GlobalTransform)>,
+    children: Query<&Children>,
+    drawn: Query<(&Mesh3d, &GlobalTransform, Option<&bevy::mesh::skinning::SkinnedMesh>)>,
+    joints: Query<&GlobalTransform>,
+    meshes: Res<Assets<Mesh>>,
+    binds: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
+    mut stood: Local<HashMap<Entity, u8>>,
+) {
+    let mut measured = battle_onlookers::DRAWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (entity, root, place) in &roots {
+        if !matches!(root.role, Role::Npc(_)) || !root.ready || measured.contains_key(&root.key) {
+            continue;
+        }
+        // (its first pictures may still be the pose it was rigged in, arms out)
+        let waited = stood.entry(entity).or_insert(0);
+        if *waited < 60 {
+            *waited += 1;
+            continue;
+        }
+        let feet = place.translation();
+        let (mut reach, mut top) = (0_f32, 0_f32);
+        for part in children.iter_descendants(entity) {
+            let Ok((mesh, at, skin)) = drawn.get(part) else { continue };
+            let Some(mesh) = meshes.get(&mesh.0) else { continue };
+            let Some(points) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()) else { continue };
+            let bones: Option<Vec<Mat4>> = skin.and_then(|skin| {
+                let bind = binds.get(&skin.inverse_bindposes)?;
+                skin.joints.iter().zip(bind.iter()).map(|(joint, inverse)| Some(joints.get(*joint).ok()?.to_matrix() * *inverse)).collect()
+            });
+            let weighed = match (mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX), mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)) {
+                (Some(bevy::mesh::VertexAttributeValues::Uint16x4(index)), Some(bevy::mesh::VertexAttributeValues::Float32x4(weight))) => Some((index, weight)),
+                _ => None,
+            };
+            for (n, &point) in points.iter().enumerate() {
+                let point = Vec3::from(point);
+                let at = match (&bones, weighed) {
+                    (Some(bones), Some((index, weight))) => (0..4).map(|k| bones.get(usize::from(index[n][k])).map_or(Vec3::ZERO, |m| m.transform_point3(point) * weight[n][k])).sum(),
+                    _ => at.transform_point(point),
+                };
+                reach = reach.max((at.x - feet.x).hypot(at.z - feet.z));
+                top = top.max(at.y - feet.y);
+            }
+        }
+        if top > 0. {
+            measured.insert(root.key.clone(), (reach, top.clamp(0.5, 4.)));
+        }
+    }
+}
+
 /// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
 /// where a pack has none), every frame (the stage's ball leaves from it).
 pub(super) fn hands(
@@ -5058,9 +5151,18 @@ pub(super) struct BattleCue {
 /// will hold the others by name (ML-16) and they are found here without a change anywhere else.
 const NAMED_CLIPS: [(&str, usize); 2] = [("Attack", 3), ("Special", 6)];
 
+/// For each attack motion number 30 to 42, the mark of the clip this kind plays for it (BUG-c6de142b): the clip its row names
+/// where the model holds it, else the class clip's (`asked_motion`, as the stage picks the clip).
+fn numbered_marks(m: &Model) -> [f32; 13] {
+    std::array::from_fn(|i| {
+        let (class_clip, name) = asked_motion(30 + i as u32, &m.motions);
+        name.and_then(|n| m.attack_marks.iter().find(|(clip, _)| clip == n)).map_or(m.attack_release[usize::from(class_clip == 6)], |(_, mark)| *mark)
+    })
+}
+
 /// ML-16: the clip a move's attacker plays: the move's own motion BY NAME (its row's `motion`, with the one chain of fall-backs
 /// of move-looks.json), and when the model has none of that chain's named motions, the clip of the move's class as today.
-fn attack_clip(move_id: &str, class_clip: usize) -> usize {
+pub(super) fn attack_clip(move_id: &str, class_clip: usize) -> usize {
     let looks = firered_native_prototype::move_looks::looks();
     let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
     named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
@@ -5104,6 +5206,10 @@ mod asked_clip_tests {
         let row = |slots: [usize; 13]| slots.map(|v| if v < 4 { format!("ba20_buturi{:02}", v + 1) } else { format!("ba21_tokusyu{:02}", v - 3) }).to_vec();
         let (pikachu, golem) = (row([1, 4, 1, 1, 0, 0, 1, 1, 4, 5, 4, 4, 4]), row([0, 4, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4]));
         assert_eq!(asked_motion(33, &pikachu), (3, Some("ba20_buturi02")));
+        // BUG-c6de142b: the mark is that clip's own, not the first physical one's.
+        let entry = serde_json::json!({"file": "a.glb", "motions": ["", "", "", "ba20_buturi02"], "attacks": [{"clip": "ba20_buturi01", "kind": "physical", "hit_s": 0.6}, {"clip": "ba20_buturi02", "kind": "physical", "hit_s": 0.9}]});
+        let marks = numbered_marks(&model_from_entry(&entry));
+        assert_eq!((marks[3], marks[0]), (0.9, 0.6));
         assert_eq!(asked_motion(39, &pikachu), (6, Some("ba21_tokusyu02")));
         assert_eq!(asked_motion(38, &golem), (6, Some("ba21_tokusyu01")), "EXPLOSION stays on its own ball");
         assert_eq!(asked_motion(33, &[]), (3, None), "no row: the split");
@@ -5212,6 +5318,8 @@ fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
 
 mod faces;
 mod iris;
+mod part_shows;
+pub(super) use part_shows::part_shows;
 pub(super) use iris::{iris_play, iris_scan};
 pub(super) use faces::{cry_listen, face_play, face_scan, film_faces, CryHeard, FaceClip};
 
@@ -5539,12 +5647,28 @@ mod seated_tests {
     #[test]
     fn a_sitter_s_hips_are_over_the_middle_of_his_seat() {
         // the made-up chair's seat runs from z 4.7 to 5.4: its middle is 0.05 north of the point
+        assert_eq!(onto_seat([0., 0.35], Some((0., 0.27))), (0., 0.), "one drawn on Let's Go's place is not shifted again");
+        assert_eq!(onto_seat([0.; 2], Some((0., 0.27))), (0., 0.27));
+        assert_eq!(onto_seat([0.; 2], None), (0., 0.));
         let (east, south) = seat_middle(&chair(), 3., 5., 0., 0.45).unwrap();
         assert!(east.abs() < 1e-5 && (south - 0.05).abs() < 1e-5, "{east} {south}");
         // a point at the cell's east side: he moves back over the seat
         let (east, _) = seat_middle(&chair(), 3.3, 5., 0., 0.45).unwrap();
         assert!((east + 0.3).abs() < 1e-5, "{east}");
         assert_eq!(seat_middle(&chair(), 8., 5., 0., 0.45), None);
+    }
+
+    /// The fan club's man: his point lies on his sofa's back, and he sits on the seat before it.
+    #[test]
+    fn a_sitter_whose_point_is_on_the_back_sits_on_the_seat_before_it() {
+        assert_eq!(seat_top(&chair(), 3., 4.65, 0.), None, "the back is over the point");
+        let seat = seat_at(&chair(), 3., 4.65, 0.).expect("the seat before it");
+        let (east, south) = seat.middle.expect("its middle");
+        assert!((seat.top - 0.45).abs() < 1e-5 && east.abs() < 1e-5 && (south - 0.4).abs() < 1e-4, "{} {east} {south}", seat.top);
+        assert_eq!(seat.front, Some((0, 1)), "his back to the back");
+        assert!(seat_at(&chair(), 8., 5., 0.).is_none(), "no seat near");
+        let on = seat_at(&chair(), 3., 5., 0.).expect("on his seat");
+        assert!((on.middle.expect("middle").1 - 0.05).abs() < 1e-5, "one already on it is where he was");
     }
 
     #[test]

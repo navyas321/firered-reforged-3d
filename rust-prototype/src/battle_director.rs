@@ -1431,6 +1431,9 @@ pub(super) struct BallView {
     pub clip: Option<(BallClip, f32)>,
 }
 
+/// Seconds of play a look waits at its first moment for models still coming.
+const PARTS_WAIT: f32 = 2.;
+
 /// The queue and the beat being played. Pure: `step` is driven by the Bevy system and by the tests.
 #[derive(Default)]
 pub(super) struct Player {
@@ -1490,6 +1493,15 @@ pub(super) struct Player {
     /// Where each kind's own attack clips let the move go, seconds into the clip (physical, special): the game fills it from the
     /// models. A move whose effect leaves the attacker starts that effect no sooner (`Look::delay`).
     pub attack_release: std::collections::HashMap<String, [f32; 2]>,
+    /// The look's own models are still on their way (`made_play::hold_for_parts`): its clock and its sounds wait at its first moment.
+    pub parts_coming: bool,
+    /// Seconds of play the look on now has waited for them, `PARTS_WAIT` at most (D-2343).
+    parts_waited: f32,
+    /// The same marks for the clip each kind plays at each attack motion number from 30 (`Catalog::attack_marks`).
+    pub attack_marks: std::collections::HashMap<String, [f32; 13]>,
+    /// A made-up made move that stands in for the installed one.
+    #[cfg(test)]
+    pub stand_in_made: Option<&'static firered_native_prototype::made_move::Made>,
     /// Counts up each time a side's trainer starts a send-out (its Throw clip plays once), and the seconds into that
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
     pub throw_serial: [u32; 3],
@@ -2300,6 +2312,36 @@ impl Player {
         self.answered.push(cue);
     }
 
+    /// The made move a look plays.
+    fn made_of(&self, move_id: &str, charging: bool) -> Option<&'static firered_native_prototype::made_move::Made> {
+        #[cfg(test)]
+        if let Some(made) = self.stand_in_made {
+            return Some(made);
+        }
+        firered_native_prototype::made_move::plays(move_id, charging)
+    }
+
+    /// The mark of the clip `side`'s Pokemon plays for this attack, seconds into it (0: none): the clip is picked as the stage
+    /// picks it (the file's clip by its slot, else by its attack number, else by the move).
+    fn clip_mark(&self, side: usize, made: &firered_native_prototype::made_move::Made, class: AttackClass, move_id: &str) -> f32 {
+        let Some(kind) = self.model_kind(side) else { return 0. };
+        let release = self.attack_release.get(&kind).copied().unwrap_or_default();
+        let of_clip = |clip: usize| match clip {
+            3 => release[0],
+            6 => release[1],
+            _ => 0.,
+        };
+        if let Some((_, clip)) = made.slot_clip(0, 0) {
+            return of_clip(clip);
+        }
+        if let Some(number) = made.attack_number() {
+            let numbered = self.attack_marks.get(&kind).and_then(|marks| marks.get((number as usize).checked_sub(30)?).copied());
+            return numbered.unwrap_or_else(|| of_clip(firered_native_prototype::made_move::attack_split(number)));
+        }
+        let class_clip = if matches!(class, AttackClass::Physical) { 3 } else { 6 };
+        of_clip(crate::models::attack_clip(move_id, class_clip))
+    }
+
     fn apply(&mut self, beat: Beat) {
         self.tell(&beat);
         match beat {
@@ -2325,11 +2367,17 @@ impl Player {
                     || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
                 // A made move says when its user's clip starts (made_move.rs); every other look starts it at once.
                 // (nor one its own move spins around or asks to idle with no clip named: the clip's step forward carried it off)
-                let idle = firered_native_prototype::made_move::plays(&move_id, charging).is_some_and(|m| m.keeps_its_user_idle(turn));
+                let idle = self.made_of(&move_id, charging).is_some_and(|m| m.keeps_its_user_idle(turn));
                 let attack = (!own && !idle).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
-                let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs(turn));
+                // The user's clip is laid so that its own mark falls on the file's attack step (BUG-c6de142b): it starts that much
+                // ahead of the step, and where the mark is longer than the step's time the look waits for the rest.
+                let step = self.made_of(&move_id, charging).and_then(|m| m.attack_step(turn).map(|at| (m, at)));
+                let mark = step.filter(|_| attack.is_some()).map_or(0., |(m, _)| self.clip_mark(side, m, class, &move_id));
+                let attack_secs = step.map_or(0., |(_, at)| at);
+                let clip_at = (attack_secs - mark).max(0.);
+                let wind_up = (mark - attack_secs).max(0.).min(MAX_LAUNCH_WAIT_SECS);
                 let late = match attack {
-                    Some(act) if attack_secs > 0. => Some(act),
+                    Some(act) if clip_at > 0. => Some(act),
                     Some(act) => {
                         self.apply(Beat::Act(act));
                         None
@@ -2347,10 +2395,11 @@ impl Player {
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
                 // A move played as its game made it (made_move.rs) has its own times from the first frame on.
                 // A stat change's look, though it is no attack, plays its game's own effect where it is made.
-                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own || firered_native_prototype::move_looks::is_stat_look(&move_id));
+                let made = self.made_of(&move_id, charging).filter(|_| !own || firered_native_prototype::move_looks::is_stat_look(&move_id));
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
+                    _ if made.is_some() => wind_up,
                     // No clip plays for a look of its own: nothing to wait for.
-                    _ if own || made.is_some() => 0.,
+                    _ if own => 0.,
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
@@ -2367,7 +2416,7 @@ impl Player {
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
                 // A move played as its game made it is as long as its game's and lands where it does.
                 let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
-                let (length, row_length, hit_secs) = weather_lengths(&move_id, firered_native_prototype::made_move::plays(&move_id, charging), turn, (length, row_length, hit_secs));
+                let (length, row_length, hit_secs) = weather_lengths(&move_id, self.made_of(&move_id, charging), turn, (length, row_length, hit_secs));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
                 if self.battle_scenes == Scenes::Full && !own && made.is_none() {
@@ -2380,7 +2429,7 @@ impl Player {
                     }
                 }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
-                self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
+                self.attack_later = late.map(|act| (self.look_serial, clip_at, act));
                 let other = if at_self { side } else { target };
                 // (the target's asked clip, or else the user's further one: one is held at a time)
                 self.clip_later = made.and_then(|m| m.slot_clip(turn, 1).map(|c| (c, other)).or_else(|| m.again_clip(turn).map(|c| (c, side))))
@@ -2606,7 +2655,19 @@ impl Player {
         }
         // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
         // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
+        // The wait has an end: after `PARTS_WAIT` the move begins with what is there.
+        if !self.look.as_ref().is_some_and(|l| l.t == 0.) {
+            self.parts_waited = 0.;
+        }
+        let held_for_parts = self.parts_coming && self.parts_waited < PARTS_WAIT && self.look.as_ref().is_some_and(|l| l.delay <= 0. && l.t == 0.);
+        if held_for_parts {
+            self.parts_waited += dt;
+        }
         for (left, ask) in std::mem::take(&mut self.later) {
+            if held_for_parts {
+                self.later.push((left, ask));
+                continue;
+            }
             // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
             // must not land a frame late (a move's cues are counted in frames, ML-6).
             if left - real <= 1e-3 {
@@ -2631,7 +2692,7 @@ impl Player {
         if let Some(l) = self.look.as_mut() {
             if l.delay > 0. {
                 l.delay -= dt;
-            } else {
+            } else if !held_for_parts {
                 l.t += dt;
             }
             if l.t >= l.length {
@@ -3653,6 +3714,7 @@ pub(super) fn run(
         d.player.release = release_times(&catalog, &screen, on, lesson.flatten().or(Some(super::models::player_key(session.state.girl, |k| catalog.has(k)))));
         if d.player.attack_release.is_empty() {
             d.player.attack_release = catalog.attack_releases();
+            d.player.attack_marks = catalog.attack_marks();
         }
         d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
@@ -4571,6 +4633,83 @@ fainted!".into(), id: None },
             let leaves = began + launch;
             assert!(leaves >= release - 0.03, "{id}: the effect left at {leaves} s, before the clip lets go at {release} s");
             assert!(leaves <= release.max(launch) + 0.05, "{id}: the effect left at {leaves} s, long after the release");
+        }
+    }
+
+    /// POUND's mark came before the user's blow (BUG-c6de142b): a made move's user clip is laid with its own mark on the attack
+    /// step. A mark shorter than the step's time starts the clip that much ahead of the step; a longer one starts it at once and
+    /// the look waits for the rest; a clip with no mark starts on the step. Played through the real beats.
+    #[test]
+    fn a_made_moves_user_clip_has_its_mark_on_the_attack_step() {
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":0,"do":"sound","cue":"a","waves":["a"]},{"at":48,"to":48,"do":"attack_motion","who":0,"motion":33}]},"files":{}}"#).expect("reads");
+        let made: &'static _ = Box::leak(Box::new(made));
+        for (mark, clip_at, wait) in [(0.5_f32, 0.3_f32, 0.), (1.0, 0., 0.2), (0., 0.8, 0.)] {
+            let mut p = player_with_boxes();
+            p.stand_in_made = Some(made);
+            p.attack_marks.insert("charmander".into(), [mark; 13]);
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_POUND".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+            let beats = turn_beats(&[event], false, "", true);
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            let acts = p.act_serial;
+            p.chosen(beats);
+            let (mut waited, mut asked_at) = (0_f32, None);
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+                if let Some(l) = &p.look {
+                    if l.delay > 0. {
+                        waited += 1. / 60.;
+                        // (the wait is the battle's own view: none of the move's cues yet; its parts, camera and gauges are drawn
+                        // only once no delay is left)
+                        assert!(!p.sounds.contains(&Ask::Wave("a".into())), "mark {mark}: the move's sound ahead of its wait");
+                    }
+                    if p.act_serial > acts && asked_at.is_none() {
+                        asked_at = Some(l.t);
+                    }
+                }
+            }
+            let asked_at = asked_at.expect("the user's clip is asked for");
+            assert!((asked_at - clip_at).abs() < 0.04, "mark {mark}: the clip was asked at {asked_at} s of the look, not {clip_at}");
+            assert!((waited - wait).abs() < 0.04, "mark {mark}: the look waited {waited} s, not {wait}");
+        }
+    }
+
+    /// A move is begun as soon as its models are in hand, and no later than two seconds on without them (D-2343): a model that
+    /// never comes must not stop the battle.
+    #[test]
+    fn the_wait_for_a_move_s_models_ends_with_them_or_after_two_seconds() {
+        for comes in [true, false] {
+            let mut p = player_with_boxes();
+            let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_POUND".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            p.chosen(turn_beats(&[event], false, "", true));
+            p.parts_coming = true;
+            let mut held = 0;
+            while p.look.as_ref().is_none_or(|l| l.t == 0.) {
+                p.step(1. / 60., false, false);
+                held += p.look.as_ref().is_some_and(|l| l.delay <= 0. && l.t == 0.) as u32;
+                assert!(held <= 130, "still held after {held} pictures");
+                if comes && held == 30 {
+                    p.parts_coming = false;
+                }
+            }
+            assert!(if comes { held == 30 } else { held >= 118 }, "comes {comes}: held {held} pictures");
+            for _ in 0..3000 {
+                if p.choosing() {
+                    break;
+                }
+                p.step(1. / 60., false, false);
+            }
+            assert!(p.choosing(), "comes {comes}: the turn ends");
         }
     }
 

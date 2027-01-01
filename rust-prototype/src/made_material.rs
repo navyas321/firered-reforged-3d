@@ -3,7 +3,7 @@
 //! name this mix (first times the picture plus second times one less the picture); for Let's Go's it is what their two-channel
 //! masks suggest, not read.
 use bevy::asset::uuid_handle;
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexFormat};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
@@ -14,10 +14,10 @@ const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b4
 
 pub(super) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::view_transformations::depth_ndc_to_view_z
+#import bevy_pbr::view_transformations::{depth_ndc_to_view_z, frag_coord_to_ndc, position_ndc_to_world}
 #import bevy_pbr::mesh_view_bindings::{view, lights}
 
-struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32> };
+struct Particle { first: vec4<f32>, second: vec4<f32>, cell: vec4<f32>, added: vec4<f32>, lie: vec4<f32>, over: vec4<f32>, wrap: vec4<f32>, join: vec4<f32>, soft: vec4<f32>, shift: vec4<f32>, places: vec4<f32>, third: vec4<f32>, turn: vec4<f32>, third_wrap: vec4<f32>, plus: vec4<f32>, kill: vec4<f32>, norml: vec4<f32>, dis: vec4<f32>, water_x: vec4<f32>, water_z: vec4<f32>, water_y: vec4<f32>, over_cell: vec4<f32>, lit_rim: vec4<f32>, bodies: array<vec4<f32>, 4>, floors: vec4<f32> };
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Particle;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
@@ -45,6 +45,10 @@ fn sphere_at(n: vec3<f32>, e: vec3<f32>) -> vec2<f32> {
 
 // How much of a fall's card is left in its water's box (made_material.rs `water_share`).
 fn water_share(at: vec3<f32>) -> f32 {
+    // A box that cuts (the S.S. ANNE's foam beside rocks): all inside it, nothing outside.
+    if (p.water_y.w > 0.5) {
+        return select(0.0, 1.0, at.x >= p.water_x.x && at.x < p.water_x.y && at.z >= p.water_z.x && at.z < p.water_z.z);
+    }
     let open = smoothstep(0.0, max(min(p.water_y.y / 2.0, (p.water_z.z - p.water_z.y) / 2.0), 0.0001), at.z - p.water_z.y);
     let west = mix(p.water_x.x, p.water_x.z, open);
     let east = mix(p.water_x.y, p.water_x.w, open);
@@ -359,8 +363,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             solid = max(solid, after);
         }
         let behind = depth_ndc_to_view_z(in.position.z) - depth_ndc_to_view_z(solid);
-        fade = fade * clamp(behind / p.soft.x, 0.0, 1.0);
-        alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);
+        var share = clamp(behind / p.soft.x, 0.0, 1.0);
+        // A Let's Go move's soft part thins by the scenery, not by a Pokemon (BUG-ad706e76): where the solid thing at this pixel
+        // is one of the bodies (its place, over its floor), nothing thins. No body is given to any other part.
+        if (share < 1.0) {
+            let point = position_ndc_to_world(frag_coord_to_ndc(vec4<f32>(in.position.xy, solid, 1.0)));
+            for (var i = 0u; i < 4u; i++) {
+                let b = p.bodies[i];
+                if (b.z > 0.0 && distance(point.xz, b.xy) < b.z && point.y > p.floors[i] && point.y < b.w) {
+                    share = 1.0;
+                }
+            }
+        }
+        fade = fade * share;
+        alpha = alpha * share;
     }
     // z, w: a mesh fades by how squarely its face is to the eye, a smooth step between the two (none where they are one).
     if (p.soft.z != p.soft.w) {
@@ -458,6 +474,68 @@ pub(super) struct Particle {
     pub over_cell: Vec4,
     /// `made_move::Emitter::lit_rim` (from, to, power, strength; all nothing: none).
     pub lit_rim: Vec4,
+    /// The bodies a soft part does not thin on: x, z, radius and top of each (a radius of nothing: none).
+    pub bodies: [Vec4; 4],
+    /// Each body's floor: what lies under it is ground and thins as ever.
+    pub floors: Vec4,
+}
+
+/// How far over its feet a body's own surface begins, and how far over its height it may reach, metres and times.
+const BODY_FLOOR: f32 = 0.03;
+const BODY_TOP: f32 = 1.1;
+
+/// The bodies of a soft part's uniform from those that stand: (feet, height, radius) of each, four at most.
+pub(super) fn bodies_of(stand: &[(Vec3, f32, f32)]) -> ([Vec4; 4], Vec4) {
+    let (mut bodies, mut floors) = ([Vec4::ZERO; 4], [0.; 4]);
+    for (i, (feet, height, radius)) in stand.iter().take(4).enumerate() {
+        bodies[i] = Vec4::new(feet.x, feet.z, *radius, feet.y + height * BODY_TOP);
+        floors[i] = feet.y + BODY_FLOOR;
+    }
+    (bodies, floors.into())
+}
+
+/// Gives the moves' soft parts the bodies they do not thin on; the made world's mist (`soft.y` 1) is not touched. A material is
+/// written only where what it holds differs.
+pub(super) fn keep_bodies_out(twos: &mut Assets<TwoColour>, (bodies, floors): ([Vec4; 4], Vec4)) {
+    let stale: Vec<_> = twos
+        .iter()
+        .filter(|(_, m)| m.particle.soft.x > 0. && m.particle.soft.y < 0.5 && (m.particle.bodies != bodies || m.particle.floors != floors))
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(material) = twos.get_mut(id) {
+            (material.particle.bodies, material.particle.floors) = (bodies, floors);
+        }
+    }
+}
+
+/// How much of a soft part is left `soft` cells thick with the solid thing at its pixel `behind` it, that thing at `point`.
+/// (The shader's twin.)
+#[cfg(test)]
+fn share_left(behind: f32, soft: f32, point: Vec3, (bodies, floors): ([Vec4; 4], Vec4)) -> f32 {
+    let on_body = (0..4).any(|i| {
+        let b = bodies[i];
+        b.z > 0. && bevy::math::Vec2::new(point.x, point.z).distance(bevy::math::Vec2::new(b.x, b.y)) < b.z && point.y > floors[i] && point.y < b.w
+    });
+    if on_body { 1. } else { (behind / soft).clamp(0., 1.) }
+}
+
+/// BUG-5e1a7c36's sister, BUG-ad706e76: CONFUSION's white ball two centimetres before METAPOD was thinned by METAPOD itself.
+#[test]
+fn a_lets_go_soft_card_does_not_thin_on_a_pokemon() {
+    let body = bodies_of(&[(Vec3::new(0., 0., -3.8), 0.8, 0.4)]);
+    let none = ([Vec4::ZERO; 4], Vec4::ZERO);
+    let skin = Vec3::new(0., 0.4, -3.5);
+    assert_eq!(share_left(0.02, 0.15, skin, body), 1., "Let's Go's: the skin just behind the card does not thin it");
+    assert!((share_left(0.02, 0.15, skin, none) - 0.13).abs() < 0.01, "Diamond's: it does");
+    let ground = Vec3::new(0., 0., -3.6);
+    assert!((share_left(0.05, 0.15, ground, body) - 0.33).abs() < 0.01, "the ground at its feet thins it as ever");
+    assert_eq!(share_left(3., 0.15, ground, body), 1.);
+}
+
+#[test]
+fn the_shader_leaves_the_bodies_out_of_the_thinning() {
+    assert!(WGSL.contains("let b = p.bodies[i];") && WGSL.contains("point.y > p.floors[i]"));
 }
 
 /// The colour of a laid-over card: a soft card of the made world (`world` 1) holds none over white, as Let's Go's picture
@@ -513,6 +591,9 @@ mod turn_tests {
 #[cfg(test)]
 pub(super) fn water_share(at: Vec3, water: Option<firered_native_prototype::made_move::Water>) -> f32 {
     let Some([x, z, y]) = water else { return 1. };
+    if y[3] > 0.5 {
+        return if at.x >= x[0] && at.x < x[1] && at.z >= z[0] && at.z < z[2] { 1. } else { 0. };
+    }
     let step = |v: f32, over: f32| {
         let t = (v / over.max(1e-4)).clamp(0., 1.);
         t * t * (3. - 2. * t)
@@ -532,11 +613,34 @@ pub(super) fn soft_fade(behind: f32, distance: f32) -> f32 {
     if distance > 0. { (behind / distance).clamp(0., 1.) } else { 1. }
 }
 
+/// The side of a mesh particle that is not drawn: none, or for one that shows its inside alone (`_Cull` 1) the faces toward the eye.
+fn culled(inside: bool) -> Option<bevy::render::render_resource::Face> {
+    inside.then_some(bevy::render::render_resource::Face::Front)
+}
+
+/// `culled`, and for a mesh that draws its near faces alone (`_Cull` 2) the faces turned from the eye.
+fn cull_of(inside: bool, near: bool) -> Option<bevy::render::render_resource::Face> {
+    culled(inside).or(near.then_some(bevy::render::render_resource::Face::Back))
+}
+
+#[test]
+fn a_mesh_that_cuts_its_far_faces_draws_the_near_ones() {
+    use bevy::render::render_resource::Face;
+    assert_eq!((cull_of(false, false), cull_of(true, false), cull_of(false, true)), (None, Some(Face::Front), Some(Face::Back)));
+}
+
+#[test]
+fn a_mesh_shown_from_inside_loses_its_near_faces_alone() {
+    assert_eq!((culled(false), culled(true)), (None, Some(bevy::render::render_resource::Face::Front)));
+}
+
 /// What a two-colour particle's pipeline depends on: whether it is laid over everything.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TwoKey {
     screen: bool,
     through: bool,
+    inside: bool,
+    near: bool,
     takes: bool,
     floors: bool,
     blend: Blend,
@@ -544,7 +648,7 @@ pub(super) struct TwoKey {
 
 impl From<&TwoColour> for TwoKey {
     fn from(m: &TwoColour) -> Self {
-        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
+        TwoKey { screen: m.particle.added.z > 1.5, through: m.through, inside: m.inside, near: m.near, takes: m.particle.added.x > 4.5 && m.particle.added.x < 5.5, floors: m.particle.added.x > 5.5, blend: m.blend }
     }
 }
 
@@ -569,6 +673,10 @@ pub(super) struct TwoColour {
     pub last: Option<Handle<Image>>,
     /// No depth test.
     pub through: bool,
+    /// A mesh that shows its inside alone.
+    pub inside: bool,
+    /// A mesh that draws its near faces alone.
+    pub near: bool,
     /// The part's blend: the pipeline's own where the file states one (`file_blend`).
     pub blend: Blend,
     /// The scene's depth (`scene_depth`), read by a soft particle alone.
@@ -604,8 +712,8 @@ impl Material for TwoColour {
     }
 
     fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
-        // A mesh particle is seen from both sides.
-        descriptor.primitive.cull_mode = None;
+        // A mesh particle is seen from both sides, but for one whose file cuts its near faces.
+        descriptor.primitive.cull_mode = cull_of(key.bind_group_data.inside, key.bind_group_data.near);
         if key.bind_group_data.through && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_compare = bevy::render::render_resource::CompareFunction::Always;
         }
@@ -1139,9 +1247,10 @@ pub(super) fn program_plugin() -> MaterialPlugin<ProgramPart> {
 }
 
 /// The material of a part drawn by `program`, its pictures loaded by `load` (the file and how it lies past its edge).
-pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2]) -> Handle<Image>) -> ProgramPart {
-    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0])));
+pub(super) fn program_part(program: &Program, shaders: &mut Assets<Shader>, mut load: impl FnMut(&str, [u8; 2], bool) -> Handle<Image>) -> ProgramPart {
+    let mut pictures = program.pictures.iter().enumerate().map(|(at, file)| load(file, program.wraps.get(at).copied().unwrap_or([0, 0]), program.screen.contains(&at)));
     ProgramPart {
+        third: program.inputs.values().any(|kind| kind == "uv2").then(|| third_shader(shaders)),
         shader: program_shader(shaders, &program.shader, &program.inputs),
         blend: program.blend.clone(),
         through: program.through,
@@ -1530,7 +1639,8 @@ mod tests {
     fn a_card_fades_as_the_scene_comes_up_behind_it() {
         assert_eq!((soft_fade(0., 2.), soft_fade(1., 2.), soft_fade(2., 2.), soft_fade(5., 2.)), (0., 0.5, 1., 1.));
         assert_eq!((soft_fade(-1., 2.), soft_fade(0., 0.)), (0., 1.), "behind the scene it is gone; with no distance it is whole");
-        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("alpha = alpha * clamp(behind / p.soft.x, 0.0, 1.0);"));
+        // the share that is left is the alpha's (the bodies a move's part does not thin on: `share_left`)
+        assert!(WGSL.contains("if (p.soft.x > 0.0)") && WGSL.contains("var share = clamp(behind / p.soft.x, 0.0, 1.0);") && WGSL.contains("alpha = alpha * share;"));
         // the layers it reads are scene_depth's, joined by its rule
         use crate::scene_depth::{AFTER, BEFORE, NOW};
         assert!(WGSL.contains(&format!("var solid = textureLoad(depth, at, {NOW}, 0);")));
@@ -1609,6 +1719,21 @@ mod tests {
         assert!(WGSL.contains("colour = p.first.rgb + p.second.rgb * p.lit_rim.w * pow(1.0 - smoothstep(p.lit_rim.x, p.lit_rim.y, facing), p.lit_rim.z);"));
     }
 
+    /// BUG-5e1a7bb5, D-2334: a box said to cut (the S.S. ANNE's foam beside rocks) keeps all inside it and nothing outside, with no
+    /// thinning: a length of the sheet ends where the next cell begins.
+    #[test]
+    fn a_box_that_cuts_keeps_all_inside_and_nothing_outside() {
+        let cut = Some([[6., 8., 0., 0.], [4., 0., 7., 0.], [0., 0., 1., 1.]]);
+        let at = |x: f32, y: f32, z: f32| water_share(Vec3::new(x, y, z), cut);
+        for (x, y, z) in [(6., 0.9, 4.), (6.01, -1., 5.), (7.99, 0., 6.99)] {
+            assert_eq!(at(x, y, z), 1., "{x} {y} {z}");
+        }
+        for (x, y, z) in [(5.99, 0., 5.), (8., 0., 5.), (7., 0., 3.99), (7., 0., 7.)] {
+            assert_eq!(at(x, y, z), 0., "{x} {y} {z}");
+        }
+        assert!(WGSL.contains("if (p.water_y.w > 0.5)"));
+    }
+
     /// BUG-5e1a7bcc: a pale strip with ruler-straight edges lay across the pool beside the fall's foot: the box took the fall's sides north
     /// of the foot line and the pool's south of it at once, and the mist's card was cut flat by the water.
     #[test]
@@ -1642,6 +1767,92 @@ struct Held { numbers: array<vec4<f32>, 16>, colours: array<vec4<f32>, 8>, feeds
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var sample5: sampler;
 "#;
 
+/// A model's third set of picture places, as the scene loader takes it from the file's `_UV2` (main.rs).
+pub(crate) const ATTRIBUTE_UV2: MeshVertexAttribute = MeshVertexAttribute::new("Vertex_Uv2", 0x5556_3200_0001, VertexFormat::Float32x2);
+
+/// What a part with a third set of places hands from its points to its program.
+const THIRD_OUT: &str = r#"struct Third {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
+};
+"#;
+
+/// The points' half of such a part: Bevy's own mesh vertex shader has no room for a third set.
+const THIRD_VERTEX: &str = r#"#import bevy_pbr::{mesh_functions, skinning, view_transformations::position_world_to_clip}
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+#ifdef VERTEX_NORMALS
+    @location(1) normal: vec3<f32>,
+#endif
+#ifdef VERTEX_UVS_A
+    @location(2) uv: vec2<f32>,
+#endif
+#ifdef VERTEX_UVS_B
+    @location(3) uv_b: vec2<f32>,
+#endif
+#ifdef VERTEX_COLORS
+    @location(5) color: vec4<f32>,
+#endif
+#ifdef SKINNED
+    @location(6) joint_indices: vec4<u32>,
+    @location(7) joint_weights: vec4<f32>,
+#endif
+#ifdef THIRD_SET
+    @location(8) uv2: vec2<f32>,
+#endif
+};
+
+@vertex
+fn vertex(vertex: Vertex) -> Third {
+    var out: Third;
+#ifdef SKINNED
+    let world_from_local = skinning::skin_model(vertex.joint_indices, vertex.joint_weights, vertex.instance_index);
+#else
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+#endif
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+#else
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+#endif
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef THIRD_SET
+    out.uv2 = vertex.uv2;
+#endif
+    return out;
+}
+"#;
+
+pub(super) fn third_source() -> String {
+    format!("{THIRD_OUT}{THIRD_VERTEX}")
+}
+
+pub(super) fn third_shader(shaders: &mut Assets<Shader>) -> Handle<Shader> {
+    let handle = Handle::Uuid(bevy::asset::uuid::Uuid::from_u64_pair(0x6d61_6465_7468_6972, 0x6400_0000_0000_0001), std::marker::PhantomData);
+    if shaders.get(&handle).is_none() {
+        let _ = shaders.insert(handle.id(), Shader::from_wgsl(third_source(), "made_program_third.wgsl"));
+    }
+    handle
+}
+
 /// The whole shader of a program whose text is `text` and whose inputs, by their places, are `inputs`.
 pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<String, String>) -> String {
     let mut places: Vec<(usize, &str)> = inputs.iter().filter_map(|(at, kind)| Some((at.parse().ok().filter(|at| *at < 8)?, kind.as_str()))).collect();
@@ -1653,6 +1864,7 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
         let (value, needs) = match kind {
             "uv0" => ("vec4<f32>(in.uv, in.uv)", "VERTEX_UVS_A"),
             "uv1" => ("vec4<f32>(in.uv_b, in.uv_b)", "VERTEX_UVS_B"),
+            "uv2" => ("vec4<f32>(in.uv2, in.uv2)", ""),
             "colour" => ("in.color", "VERTEX_COLORS"),
             "normal" => ("vec4<f32>(normalize(in.world_normal), 0.0)", ""),
             "place" => ("in.world_position", ""),
@@ -1665,7 +1877,15 @@ pub(super) fn program_source(text: &str, inputs: &std::collections::HashMap<Stri
             fill += &format!("#ifdef {needs}\n{line}#endif\n");
         }
     }
-    format!("{PROGRAM_HEAD}{body}\n@fragment\nfn fragment(in: VertexOutput) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}    return program(a);\n}}\n")
+    let (out, given) = if inputs.values().any(|kind| kind == "uv2") { (THIRD_OUT, "Third") } else { ("", "VertexOutput") };
+    // (a solid part is laid with no regard to what its program ends in: its alpha written whole, or the sky behind it comes through)
+    let solid = "#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n";
+    format!("{PROGRAM_HEAD}{out}{body}\n@fragment\nfn fragment(in: {given}) -> @location(0) vec4<f32> {{\n    var a: array<vec4<f32>, 8>;\n{fill}{solid}    return program(a);\n}}\n")
+}
+
+/// The shader defs a part's blend asks of its program's shader.
+pub(super) fn program_defs(blend: &str) -> &'static [&'static str] {
+    if blend == "solid" { &["SOLID"] } else { &[] }
 }
 
 /// The shader of one program text, one for each text: the same text gives the same handle.
@@ -1735,11 +1955,12 @@ pub(super) struct ProgramKey {
     pub blend: String,
     pub through: bool,
     pub depth: bool,
+    pub third: Option<Handle<Shader>>,
 }
 
 impl From<&ProgramPart> for ProgramKey {
     fn from(m: &ProgramPart) -> Self {
-        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth }
+        ProgramKey { shader: m.shader.clone(), blend: m.blend.clone(), through: m.through, depth: m.depth, third: m.third.clone() }
     }
 }
 
@@ -1751,6 +1972,8 @@ pub(super) struct ProgramPart {
     pub blend: String,
     pub through: bool,
     pub depth: bool,
+    /// The points' own shader, where the program reads a third set of places.
+    pub third: Option<Handle<Shader>>,
     #[uniform(0)]
     pub held: Held,
     #[texture(1)]
@@ -1783,15 +2006,27 @@ impl Material for ProgramPart {
         if program_writes_depth(&self.blend, self.depth) == Some(false) { 0.01 } else { 0. }
     }
 
-    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         let key = key.bind_group_data;
         // Both sides are drawn, as the models' flat parts want (made_light.rs).
         descriptor.primitive.cull_mode = None;
+        if let Some(shader) = key.third {
+            // (each attribute at the place the shader reads it; the joints at Bevy's own two)
+            let held = [(Mesh::ATTRIBUTE_POSITION, 0), (Mesh::ATTRIBUTE_NORMAL, 1), (Mesh::ATTRIBUTE_UV_0, 2), (Mesh::ATTRIBUTE_UV_1, 3),
+                (Mesh::ATTRIBUTE_COLOR, 5), (Mesh::ATTRIBUTE_JOINT_INDEX, 6), (Mesh::ATTRIBUTE_JOINT_WEIGHT, 7), (ATTRIBUTE_UV2, 8)];
+            let attributes: Vec<_> = held.into_iter().filter(|(a, _)| layout.0.contains(a.id)).map(|(a, at)| a.at_shader_location(at)).collect();
+            descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
+            descriptor.vertex.shader = shader;
+            if layout.0.contains(ATTRIBUTE_UV2.id) {
+                descriptor.vertex.shader_defs.push("THIRD_SET".into());
+            }
+        }
         if let Some(write) = program_writes_depth(&key.blend, key.depth) && let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = write;
         }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = key.shader;
+            fragment.shader_defs.extend(program_defs(&key.blend).iter().map(|d| (*d).into()));
             if let Some(Some(target)) = fragment.targets.first_mut() {
                 target.blend = program_blend(&key.blend);
             }
@@ -1845,6 +2080,23 @@ mod program_tests {
     }
 
     #[test]
+    fn a_third_set_of_places_is_handed_to_the_program_and_a_cut_is_kept() {
+        let inputs = [("5".to_string(), "uv2".to_string())].into_iter().collect();
+        let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    if (a[5].x != 0.0) { discard; }\n    return a[5];\n}\n", &inputs);
+        assert!(source.contains("a[5] = vec4<f32>(in.uv2, in.uv2);") && source.contains("fn fragment(in: Third)") && source.contains("discard;"), "{source}");
+        assert!(program_source(TEXT, &places()).contains("fn fragment(in: VertexOutput)"));
+    }
+
+    #[test]
+    fn a_solid_part_writes_alpha_one_whatever_its_program_ends_in() {
+        // CRABHAMMER's claw: its program ends in its picture's red (0.1 on the dark inside), and the day's sky showed through.
+        let source = program_source("fn program(a: array<vec4<f32>, 8>) -> vec4<f32> {\n    return vec4<f32>(0.5, 0.4, 0.3, 0.1);\n}\n", &places());
+        assert!(source.contains("#ifdef SOLID\n    if (true) { return vec4<f32>(program(a).rgb, 1.0); }\n#endif\n    return program(a);\n}\n"), "{source}");
+        assert_eq!(super::program_defs("solid"), ["SOLID"]);
+        assert!(super::program_defs("over").is_empty() && super::program_defs("premultiplied").is_empty());
+    }
+
+    #[test]
     fn a_program_part_is_blended_as_its_file_says() {
         assert_eq!(program_blend("over"), Some(BlendState::ALPHA_BLENDING));
         assert_eq!(program_blend("premultiplied"), Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
@@ -1866,7 +2118,7 @@ mod program_tests {
             ..Default::default()
         };
         let mut asked = Vec::new();
-        let part = super::program_part(&program, &mut Assets::default(), |file, wrap| {
+        let part = super::program_part(&program, &mut Assets::default(), |file, wrap, _| {
             asked.push((file.to_string(), wrap));
             Handle::default()
         });
@@ -1880,7 +2132,7 @@ mod program_tests {
         use bevy::pbr::Material;
         let part = |blend: &str, depth: bool| {
             let program = firered_native_prototype::made_move::Program { shader: TEXT.replace("held_tint()", "numbers[0]"), inputs: places(), blend: blend.into(), depth, ..Default::default() };
-            super::program_part(&program, &mut Assets::default(), |_, _| Handle::default())
+            super::program_part(&program, &mut Assets::default(), |_, _, _| Handle::default())
         };
         let (solid, writes, adds) = (part("solid", false), part("over", true), part("premultiplied", false));
         assert_eq!((super::program_writes_depth(&writes.blend, writes.depth), writes.depth_bias()), (Some(true), 0.));

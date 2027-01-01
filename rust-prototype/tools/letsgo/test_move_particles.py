@@ -102,6 +102,68 @@ def test_a_brilliant_diamond_system_gives_the_same_record_in_its_own_frames():
     assert e['size'] == [120.0, 100.0, 80.0] and e['speed'] == 2.0 and e['follows'] is True and 'loop' not in e
 
 
+def test_a_start_size_between_two_curves_is_read():
+    """BUG-5e1a7bea (RAPID SPIN's ribbons all 60): each particle's size is between the two curves, by when it is born; which
+    curve is the higher is read from its values, not its name."""
+    def curve(*keys):
+        return {'m_Curve': [{'time': t, 'value': v} for t, v in keys]}
+    high = curve((0.0, 0.001), (0.07, 0.002), (0.2, 0.006), (0.3, 0.01))
+    low = curve((0.0, 0.001), (0.07, 0.001), (0.2, 0.004), (0.3, 0.006))
+    for first, second in ((high, low), (low, high)):
+        t = system()
+        t['InitialModule'].update(startSize={'minMaxState': 2, 'scalar': 100.0, 'maxCurve': first, 'minCurve': second}, size3D=False)
+        e = bd_particles.emitter('made', t)
+        assert e['size'] == [100.0, 100.0, 100.0] and e['size_random'] == [0.0, 0.0, 0.0]
+        assert [list(k) for k in e['size_birth']] == [[0.0, 0.1], [0.07, 0.2], [0.2, 0.6], [0.3, 1.0]]
+        assert [list(k) for k in e['size_birth_low']] == [[0.0, 0.1], [0.07, 0.1], [0.2, 0.4], [0.3, 0.6]]
+        assert 'start size curve' not in e.get('unread', [])
+
+
+def test_a_mesh_that_cuts_the_faces_turned_from_the_eye_says_so():
+    """BUG-5e1a7bea: `_Cull` 2 draws the near faces alone (RAPID SPIN's far half was drawn twice)."""
+    def of(cull):
+        return bd_particles.emitter('made', system(), material={'_Cull': cull}, renderer={'m_RenderMode': 4})
+    assert of(2.0).get('near') is True and 'inside' not in of(2.0)
+    assert of(1.0).get('inside') is True and 'near' not in of(1.0)
+    assert 'near' not in of(0.0)
+    assert 'near' not in bd_particles.emitter('made', system(), material={'_Cull': 2.0}, renderer={'m_RenderMode': 0})
+
+
+def test_a_fixed_gradient_steps_and_does_not_glide():
+    """BUG-5e1a7c4e (GIGA IMPACT's clouds at half their cover): a gradient of mode 1 holds each key's value back to the key
+    before it, colour and alpha alike."""
+    white, red = {'r': 1.0, 'g': 1.0, 'b': 1.0, 'a': 0.0}, {'r': 1.0, 'g': 0.0, 'b': 0.0, 'a': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 2, 'm_NumAlphaKeys': 2, 'key0': white, 'key1': red,
+                'ctime0': int(0.2 * 65535), 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+
+    def at(keys, when):
+        if when <= keys[0][0]:
+            return keys[0][1:]
+        for a, b in zip(keys, keys[1:]):
+            if a[0] <= when <= b[0] and b[0] > a[0]:
+                k = (when - a[0]) / (b[0] - a[0])
+                return [x + (y - x) * k for x, y in zip(a[1:], b[1:])]
+        return keys[-1][1:]
+
+    colour, alpha = bd_particles._keys(gradient)
+    assert at(alpha, 0.1) == [0.0] and at(alpha, 0.6) == [1.0]
+    assert at(colour, 0.1) == [1.0, 1.0, 1.0] and at(colour, 0.6) == [1.0, 0.0, 0.0]
+    colour, alpha = bd_particles._keys(dict(gradient, m_Mode=0))
+    assert abs(at(alpha, 0.6)[0] - 0.5) < 0.01 and abs(at(colour, 0.6)[1] - 0.5) < 0.01
+
+
+def test_a_fixed_gradient_keeps_its_step_through_the_start_colour():
+    """BUG-5e1a7c4e (D-2348 rule 3): the product of the start colour and the colour over life kept one key a moment, so GIGA
+    IMPACT's balls still faded in from 0.2 to the end of their life."""
+    white = {'r': 1.0, 'g': 1.0, 'b': 1.0}
+    gradient = {'m_Mode': 1, 'm_NumColorKeys': 1, 'm_NumAlphaKeys': 2, 'key0': dict(white, a=0.0), 'key1': dict(white, a=1.0),
+                'ctime0': 0, 'ctime1': 65535, 'atime0': int(0.2 * 65535), 'atime1': 65535}
+    alpha = bd_particles._keys(gradient)[1]
+    for product in (bd_particles._times(bd_particles.WHITE[1], alpha), bd_particles._times(alpha, bd_particles.WHITE[1])):
+        assert [bd_particles._at(product, t) for t in (0.19, 0.21, 0.6)] == [[0.0], [1.0], [1.0]], product
+    assert bd_particles._times([[0.0, 0.5], [1.0, 1.0]], [[0.0, 1.0]]) == [[0.0, 0.5], [1.0, 1.0]], 'no step, one key a moment'
+
+
 def test_local_space_goes_with_its_system():
     assert bd_particles.emitter('made', system(moveWithTransform=0))['follows'] is True
     assert bd_particles.emitter('made', system(moveWithTransform=1))['follows'] is False
@@ -366,6 +428,14 @@ def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something(mo
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
 
 
+def test_a_lets_go_emitter_that_fires_as_it_travels_says_the_least_and_the_most_way_of_a_frame():
+    """BUG-5e1a7be6, D-2332: TAKE DOWN's hoops, one each 3 units with at most 5 units of way counted a frame."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0), (0x828, 1.0), (0x82c, 5.0)]))
+    assert e['way'] == [1.0, 5.0]
+    assert 'way' not in lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0)]))
+    assert 'way' not in lg_particles.emitter('made', block(floats=[(0x828, 1.0), (0x82c, 5.0)]))
+
+
 def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
     e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x800, 3.0), (0x824, 4.0)]))
     assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
@@ -381,6 +451,25 @@ def test_a_lets_go_trail_fired_by_the_way_not_marked_once_goes_on_along_the_whol
         return lg_particles.read(vfxb(trail, block()), goes_on=True)[0]
     assert of(0).get('loop') is True and of(0)['per_unit'] == round(1 / 30, 6) and 'count' not in of(0)
     assert 'loop' not in of(1) and of(1)['duration'] == 6
+
+
+def test_a_move_s_part_that_never_dies_is_read_so():
+    """BUG-5e1a7c38: WATERFALL's rock and water hold 1 at 0x8a8 and went at their life of 100 in a set that runs 135 frames."""
+    def of(endless, once=1):
+        part = block(bytes_=[(lg_particles.ENDLESS, endless), (lg_particles.ONCE, once)], floats=[(0x800, 1.0)], ints=[(0x8b8, 100)])
+        return lg_particles.read(vfxb(part, block()), goes_on=True)[0]
+    assert of(1)['endless'] is True and of(1)['life'] == 100 and 'endless' not in of(0)
+    # (born once: one that fires again and never dies would pile up)
+    assert of(1, once=0)['endless'] is True and 'loop' not in of(1, once=0) and of(0, once=0)['loop'] is True
+
+
+def test_waterfall_s_rock_and_water_never_die_in_let_s_go_s_file():
+    path = os.path.join(game_files.named('FIRERED_LG_ROMFS'), 'bin', 'battle', 'waza', 'particle', 'ew127', 'ew127_waterfall.ptcl')
+    if not os.path.isfile(path):
+        pytest.skip('no Let\'s Go files here')
+    with open(path, 'rb') as f:
+        got = {e['name']: e.get('endless') for e in lg_particles.read(f.read(), goes_on=True)}
+    assert got == {'wall': True, 'base_Color': True, 'shibuki': True, 'highlight': True, 'tubu': None}
 
 
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
@@ -494,6 +583,17 @@ END
     assert lg_program.second_slots(vertex.replace('.zwzw', ''), pixel) == []
 
 
+def test_a_value_written_over_inside_an_if_that_holds_the_whole_program_is_let_go():
+    """BUG-5e1a7c59 (WRAP's swirls, thin lines for broad sickles): a register that carried the second places is written again with
+    the first inside two IFs that close at the program's end. Such an IF is no branch; one with work after it still is."""
+    body = 'MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F R1.xy, R4;\nMOV.F R4.xy, vertex.attrib[1];\nMOV.F result.attrib[2].xy, R4;\n'
+    pixel = 'LDC.U64 D1.x, buf14[8];\nTEX.F R1.xyz, fragment.attrib[2], handle(D1.x), 2D;\nEND\n'
+    whole = '!!NVvp5.0\nIF NE.x;\nIF NE.y;\n' + body + 'ENDIF;\nENDIF;\nEND\n'
+    assert lg_program.second_slots(whole, pixel) == []
+    partly = '!!NVvp5.0\nMOV.F R4.xy, vertex.attrib[1].zwzw;\nIF NE.x;\nMOV.F R4.xy, vertex.attrib[1];\nENDIF;\nMOV.F result.attrib[2].xy, R4;\nEND\n'
+    assert lg_program.second_slots(partly, pixel) == [1]
+
+
 def test_a_mesh_keeps_its_second_places_only_where_the_emitters_program_reads_them():
     mesh = {'pos': [], 'uv': [], 'uv2': [[0.5, 0.5]], 'tris': []}
     pair = ('MOV.F R4.xy, vertex.attrib[1].zwzw;\nMOV.F result.attrib[2].xy, R4;',
@@ -586,7 +686,7 @@ def test_the_renderer_says_how_a_particle_is_drawn():
 def test_a_stretched_particles_sheet_is_counted_along_its_length():
     t = system(UVModule={'enabled': True, 'tilesX': 1, 'tilesY': 8})
     e = bd_particles.emitter('made', t, renderer={'m_RenderMode': 1})
-    assert e['sheet'] == [8, 1] and e['quarter'] is True and e['reversed'] is True      # its cells count from the far end (a reading)
+    assert e['sheet'] == [8, 1] and e['quarter'] is True and 'reversed' not in e      # no curve: it plays as cut (BUG-5e1a7bce, test_bd_hammer.py)
     e = bd_particles.emitter('made', t)
     assert e['sheet'] == [1, 8] and 'quarter' not in e
     assert bd_particles.emitter('made', t, renderer={'m_RenderMode': 1}, picture=(1024, 128))['sheet'] == [8, 1]
@@ -753,13 +853,13 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         bd_particles.settle({'a.ptcl': [e]}, grids)
         assert 'grid_of' not in e
         return e['picture'], 'unread' in e
-    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+    assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
     for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, False), grids      # nothing settles it: its own counts
     # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
     # side), so it is turned as any other stretched one is.
-    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True}, False)
 
 def test_a_stretched_sheet_nothing_else_settles_is_cut_by_its_own_columns_and_rows():
     """AURA SPHERE's lightning (12 by 1: twelve bolts side by side), GIGA IMPACT's shards (4 by 1: four side by side) and ICICLE
@@ -1276,12 +1376,38 @@ def test_a_lets_go_mesh_turns_at_birth_about_its_own_axes():
 
 
 def test_a_circle_cut_in_equal_parts_throws_one_particle_to_each():
-    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one)."""
+    """Shape 2 is the circle in equal parts, its number at 0x880: a burst is that many particles (Crunch's ring of spikes was one),
+    where the mode at 0x874 is 0."""
     of = lambda shape, parts: lg_particles.emitter('made', block(bytes_=[(0x838, shape)], floats=[(0x800, 2.0)], ints=[(0x880, parts)]))['count']
     assert of(2, 8) == 16.0
     assert of(2, 0) == of(2, 1) == 2.0
     assert of(1, 8) == of(0, 8) == 2.0, 'the plain circle and the point have no parts'
 
+
+
+def test_a_circle_whose_parts_are_taken_by_chance_or_in_turn_bears_its_count():
+    """BUG-5e1a7bf6 (SUPERPOWER's bolts read as broad blades): the word at 0x874 says how a burst is dealt to the parts."""
+    of = lambda mode: block(bytes_=[(0x838, 2)], floats=[(0x800, 2.0)], ints=[(0x880, 8), (0x874, mode)])
+    reads = [lg_particles.emitter('made', of(m)) for m in (0, 1, 2)]
+    assert [(e['count'], e['parts'], e.get('parts_pick')) for e in reads] == [(16.0, 8, None), (2.0, 8, 'chance'), (2.0, 8, 'next')]
+    keys = bytes([1, 0, 0, 0]) + struct.pack('<II', 1, 0) + struct.pack('<4f', 3.0, 0.0, 0.0, 0.0)
+    for mode, born in ((0, 24.0), (1, 3.0)):
+        e = {}
+        lg_particles.keyed(e, 'EATR', keys, of(mode))
+        assert e['count_over'][0][1] == born, mode
+
+
+def test_a_circles_start_by_chance_and_its_scatter_are_read():
+    of = lambda arc, start, scatter: lg_particles.emitter('made', block(bytes_=[(0x838, 2), (0x839, start)], floats=[(0x800, 1.0), (0x840, arc), (0x84c, scatter)], ints=[(0x880, 3)]))
+    assert of(6.2832, 1, 0.7854)['parts_start'] == 'chance' and of(6.2832, 1, 0.7854)['parts_scatter'] == 0.7854
+    assert 'parts_start' not in of(1.57, 1, 0.0) and 'parts_start' not in of(6.2832, 0, 0.0) and 'parts_scatter' not in of(6.2832, 0, 0.0)
+
+
+def test_superpowers_bolts_are_dealt_as_their_file_says():
+    e = real_emitters('ew276', 'ew276_muzzle_under.ptcl')['Electric_Cylinder']
+    assert (e['count'], e['parts'], e['parts_pick'], e['parts_start'], e['parts_scatter']) == (3.0, 3, 'chance', 'chance', 0.7854)
+    plus = real_emitters('ew007', 'ew007_hit.ptcl')['srash_plus03']
+    assert plus['count'] == 40.0 and 'parts_pick' not in plus
 
 
 def test_thunderbolts_kinds_of_word_are_read():
@@ -2047,6 +2173,19 @@ def test_a_lines_length_centre_and_parts_are_read_from_their_own_words():
     assert e['line_parts'] == 15
 
 
+def test_a_line_bears_one_at_every_part_at_once_where_its_word_says_none_of_the_others():
+    """SOLAR BEAM's sparks (BUG-5e1a7bf7, D-2342): 100 parts, the count 10, the word at 0x874 zero; ten were born in the first
+    ten parts, out of the picture. One at each part; a count above 1 bears no more (not settled). The share at 0x88c is born less."""
+    words = lambda word, less=0: block(floats=[(0x800, 10.0), (0x854, 0.0), (0x858, 800.0)], ints=[(0x888, 100), (0x874, word), (0x88c, less)], bytes_=[(0x838, 13)])
+    every = lg_particles.emitter('made', words(0))
+    assert (every['count'], every['line_parts'], every.get('parts_pick'), every.get('line_less')) == (100.0, 100, None, None)
+    assert lg_particles.emitter('made', words(0, 50))['line_less'] == 0.5
+    chance, turn = lg_particles.emitter('made', words(1, 50)), lg_particles.emitter('made', words(2))
+    assert (chance['count'], chance['parts_pick']) == (10.0, 'chance') and 'line_less' not in chance
+    assert (turn['count'], turn.get('parts_pick')) == (10.0, None)
+    assert lg_particles.emitter('made', words(0), every=False)['count'] == 10.0, 'GUILLOTINE is left as it was'
+
+
 def test_a_line_by_chance_says_no_parts():
     words = dict(floats=[(0x854, 0.0), (0x858, 50.0)], ints=[(0x888, 15)])
     chance = lg_particles.emitter('made', block(bytes_=[(0x838, 12)], **words))
@@ -2702,3 +2841,19 @@ def test_the_ring_of_fire_spin_says_its_rim():
     held = real_emitters('ew083', 'ew083_fire_storm_p.ptcl')
     assert held['ring_wind']['lit_rim'] == [0.0, 1.0, 1.0, 2.5] and held['ring_wind']['combine'] == 'colour'
     assert 'lit_rim' not in held['Emitter1']
+
+
+def test_a_flat_ring_mesh_that_stands_byte_0_faces_the_view():
+    """BUG-5e1a7c8c: LEECH LIFE's broad ring stood on edge. The game's vertex program turns a byte-0 mesh's points by the view's
+    billboard matrix (buf5[192..224]), as it turns a card's corners."""
+    ring = lambda pos: {'mesh': {'pos': pos}, 'turn3': [[1.0, 0.5], [0.0, 0.0], [3.1416, 3.1416]]}
+    standing = [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]
+    got = lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 0)]))
+    assert got['stands'] == 'view' and got['turn3'] == [[0.0, 0.0], [0.0, 0.0], [3.1416, 3.1416]], got
+    for pos in ([[-1, 0, -1], [1, 0, -1], [0, 0, 1]], [[-1, -1, 0], [1, -1, 0.5], [0, 1, 0]]):
+        assert 'stands' not in lg_particles.faces_eye(ring(pos), block(bytes_=[(0x8aa, 0)])), 'a mesh on the ground, or one with depth'
+    assert 'stands' not in lg_particles.faces_eye(ring(standing), block(bytes_=[(0x8aa, 2)]))
+
+
+def test_leech_lifes_broad_ring_faces_the_view():
+    assert real_emitters('ew141', 'ew141_at_end_center.ptcl')['roll']['stands'] == 'view'

@@ -1421,11 +1421,16 @@ pub(super) fn swap(
         if turn { flags |= F_V_TURNED; }
         std.uv_transform = turned_uv_transform(turn, std.uv_transform);
         std.depth_bias += priority_bias(lg) + band_bias(kind) + sea_bias(kind, flags);
-        if eye {
+        if eye || material_name.is_some_and(|n| answers_no_light(&n.0)) {
             std.reflectance = 0.;
         }
+        std.fog_enabled &= takes_haze(kind);
         let (mode, colour_added_whole, unknown) = built_blend(lg, kind, blend5, std.alpha_mode);
         std.alpha_mode = mode;
+        if fog_sheet(kind, material_name.map_or("", |n| n.0.as_str())) {
+            std.alpha_mode = AlphaMode::Blend;
+            flags |= F_FOG_SHEET;
+        }
         std.depth_bias += soil_bias(kind, std.alpha_mode);
         std.depth_bias += object_bias(kind, lg["blend5"].as_bool().unwrap_or(false), std.alpha_mode);
         if colour_added_whole {
@@ -1756,6 +1761,7 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     stood: Query<&super::zone_scene::Stood>,
+    open: Query<(), With<super::zone_scene::OpenWater>>,
     shapes: Query<&Mesh3d>,
     places: Query<&GlobalTransform>,
     mut made: ResMut<MadeWater>,
@@ -1787,7 +1793,9 @@ pub(super) fn record_made_water(
         if let Some((zone, h, m)) = field.and_then(|h| Some((zone.as_ref()?, &h.0, materials.as_ref()?.get(&h.0)?))) {
             // (only a sheet placed by the world runs on past its zone's edge with no line)
             let placed_sea = m.extension.p.glass_edge.w > 0.5;
-            if placed_sea {
+            // (a harbour is lit as a room, so its sheet is not placed by the world, and it is still the sea the crossing wears:
+            // BUG-5e1a7c7d)
+            if placed_sea || open.contains(at) && m.extension.p.flags & F_OWN_WATER != 0 {
                 note_zone_water(&mut made, zone, h, m.extension.p.kind);
             }
             // the sheet's heights and the cells it covers, for the sea laid past the zone's edge and the bed under it (which also
@@ -2231,6 +2239,22 @@ pub(super) fn band_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [
 pub(crate) fn band_blend(kind: u32, mode: AlphaMode) -> AlphaMode {
     if kind == KIND_WAVE && matches!(mode, AlphaMode::Blend | AlphaMode::Mask(_)) { AlphaMode::Premultiplied } else { mode }
 }
+
+/// An arena's fog sheet (`fog01_*`, Let's Go's FieldWaterShader02 as its surf's white band is, BUG-5e1a7c7a): mixed over what lies
+/// behind, never added: summed as the band it washed the Mansion's arena out to white, where Let's Go's own is dim.
+pub(crate) fn fog_sheet(kind: u32, name: &str) -> bool {
+    kind == KIND_WAVE && name.starts_with("fog")
+}
+
+/// The fog sheet's colour and cover: its two layers' means, times the vertex's (the shader's `foam_surface`, the sheet's arm).
+#[allow(dead_code)]
+pub(super) fn fog_light(c1: [f32; 3], a1: f32, c2: [f32; 3], a2: f32, vertex: [f32; 4]) -> [f32; 4] {
+    let colour: [f32; 3] = std::array::from_fn(|i| (c1[i] + c2[i]) * 0.5 * vertex[i]);
+    [colour[0], colour[1], colour[2], (a1 + a2) * 0.5 * vertex[3]]
+}
+
+/// A fog sheet's own bit: a band has no water of its own, so the water's is free on it.
+const F_FOG_SHEET: u32 = F_OWN_WATER;
 
 /// Picture widths a second the white band slides along its strip: Let's Go's own clips of it move Tex01 and Tex02_Translate_U by 0.25.
 const BAND_RATE: f32 = 0.25;
@@ -3877,6 +3901,25 @@ mod tests {
         for kind in [KIND_WATER, KIND_FIRE] {
             assert_eq!(built_blend(&lg, kind, true, AlphaMode::Blend).0, AlphaMode::Blend, "kind {kind}");
         }
+    }
+
+    /// BUG-5e1a7c7a: the Mansion's battle arena was washed out nearly white: its fog sheets were summed and added as the surf's white
+    /// band is. A fog sheet is mixed over, its colour never above its picture's; the band itself stays added.
+    #[test]
+    fn an_arena_s_fog_sheet_is_mixed_over_and_not_added() {
+        use super::{band_light, fog_light, fog_sheet, KIND_WAVE, KIND_WATER};
+        assert!(fog_sheet(KIND_WAVE, "fog01_btl_house|fog01_btl_house") && fog_sheet(KIND_WAVE, "fog01_btl_grave|fog01_btl_cave"));
+        assert!(!fog_sheet(KIND_WAVE, "wave01_btl_sea|wave01_btl_sea") && !fog_sheet(KIND_WATER, "fog01"));
+        // the house's own figures: its picture and its outer ring's vertices
+        let (c, a, vertex) = ([0.85, 0.80, 0.68], 0.29, [1., 0.95, 0.95, 0.24]);
+        let [r, g, b, cover] = fog_light(c, a, c, a, vertex);
+        assert!(r <= c[0] && g <= c[1] && b <= c[2], "no brighter than its picture: {r} {g} {b}");
+        assert!(cover > 0.03 && cover < 0.12, "a faint haze: {cover}");
+        assert!(band_light(c, a, c, a, vertex)[0] > 3. * r * cover, "as a band it added three times as much and more");
+        let code = include_str!("letsgo_material.rs").replace("\r\n", "\n");
+        assert!(code.contains("flags |= F_FOG_SHEET;"), "where the material is built");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("(one.rgb + two.rgb) * 0.5 * vc.rgb, (one.a + two.a) * 0.5 * vc.a"), "the shader mixes as fog_light does");
     }
 
     /// BUG-5e1a7bd0: a made rock ring's material: added, its four offsets carried, its pictures not turned by the family's flip (the flip
@@ -6160,6 +6203,60 @@ mod flame_mask_tests {
     }
 }
 
+/// The black skin of a cave's way out (the maker's `made_gates.dark_skin`).
+fn answers_no_light(material: &str) -> bool {
+    material == "shadow_way"
+}
+
+#[cfg(test)]
+mod way_skin_tests {
+    /// BUG-5e1a7c82, LOST CAVE: the skin is black paint and was drawn as any surface, so the light's sheen lay on it: from one side the
+    /// floor under it stayed lit to the gap's back foot and stopped at a hard line; from the other it faded into the dark.
+    #[test]
+    fn the_black_skin_of_a_way_out_answers_no_light() {
+        assert!(super::answers_no_light("shadow_way"));
+        assert!(!super::answers_no_light("M_D_004_Floor_01_1F_01") && !super::answers_no_light("edge_cliff001_01_r010d01_grd004_02"));
+        let code = include_str!("letsgo_material.rs");
+        assert!(code.lines().any(|l| l.trim() == "if eye || material_name.is_some_and(|n| answers_no_light(&n.0)) {"), "and the built material takes the rule");
+    }
+}
+
+/// Whether the distance haze is laid over a material of this kind: over everything but the sky's dome, which is the far end of
+/// it and shows its picture's own colours (BUG-5e1a7c84: battle skies stood 91,127,228 for the file's 10,61,209).
+fn takes_haze(kind: u32) -> bool {
+    kind != KIND_SKY
+}
+
+#[cfg(test)]
+mod sky_haze_tests {
+    use super::{takes_haze, KIND_SKY, KIND_TREE, KIND_WATER};
+
+    #[test]
+    fn the_sky_alone_takes_no_haze() {
+        assert!(!takes_haze(KIND_SKY));
+        assert!([0, KIND_TREE, KIND_WATER].into_iter().all(takes_haze));
+        let code = include_str!("letsgo_material.rs");
+        assert!(code.lines().any(|l| l.trim() == "std.fog_enabled &= takes_haze(kind);"), "the built material takes the rule");
+    }
+}
+
+#[cfg(test)]
+mod cliff_rim_tests {
+    /// BUG-5e1a7c85: a yellow band on every rock's feet and sides. The programs' line between the file's edges, the three files' edges.
+    #[test]
+    fn a_rocks_rim_lies_between_the_files_edges_inside_the_shade() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("edge_of = saturate((1.0 - ndv - lg.rim.x) / max(max(lg.rim.x, lg.rim.y) - lg.rim.x, 1e-4));"));
+        assert!(shader.contains("edge = rim * mix(lg.shadow.rgb, vec3<f32>(1.0), char_light(pbr_input).open);"));
+        assert!(shader.contains("edge = edge * in.color.rgb;"));
+        let share = |turned: f32, min: f32, max: f32| ((turned - min) / (max.max(min) - min).max(1e-4)).clamp(0.0, 1.0);
+        // (1 - V.N 0.6, a face well turned: the cliff file's 0.63 adds nothing, where pow 3 added 0.216)
+        assert_eq!(share(0.6, 0.63, 1.0), 0.0);
+        assert!((share(0.6, 0.33, 1.0) - 0.403).abs() < 0.001 && (share(0.6, 0.5, 1.0) - 0.2).abs() < 1e-6);
+        assert_eq!(share(1.0, 0.63, 1.0), 1.0);
+    }
+}
+
 #[cfg(test)]
 mod made_rock_tests {
     use super::*;
@@ -6616,6 +6713,29 @@ mod made_water_look_tests {
         m
     }
 
+    /// BUG-5e1a7c7d: a harbour room's sheet reads its picture by its own coordinates (a room's water is not placed by the world), and it
+    /// is still the zone's sea where the zone's file says sky.
+    #[test]
+    fn a_room_s_water_under_the_sky_is_noted_as_its_zone_s_sea() {
+        for open in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default(), bevy::scene::ScenePlugin)).init_asset::<FieldMaterial>().init_resource::<MadeWater>().add_systems(Update, record_made_water);
+            let mut m = look(None);
+            (m.extension.p.kind, m.extension.p.flags) = (KIND_WATER, F_OWN_WATER);
+            let sheet = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(m);
+            let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("pieces/aa.glb#Scene0");
+            let piece = firered_native_prototype::world_zone::Placed { file: "pieces/aa.glb".into(), at: firered_native_prototype::world_zone::placed([0.; 3]), turn: 0., scale: [1.; 3], shown_when: Vec::new() };
+            let key = super::super::zone_scene::stood_key("two_island_harbor", &piece, firered_native_prototype::Cell::default());
+            let root = app.world_mut().spawn((SceneRoot(scene), super::super::zone_scene::Stood(key))).id();
+            if open {
+                app.world_mut().entity_mut(root).insert(super::super::zone_scene::OpenWater);
+            }
+            app.world_mut().spawn((ChildOf(root), MeshMaterial3d(sheet.clone()), LgSeen));
+            app.update();
+            assert_eq!(app.world().resource::<MadeWater>().sea_of("two_island_harbor"), open.then_some(&sheet), "open {open}");
+        }
+    }
+
     /// berry-pond-again: a made bed has no Let's Go extras, so it keeps its standard material and is noted by it; a sheet by its field material.
     #[test]
     fn a_made_bed_is_noted_by_its_standard_material_and_a_sheet_by_its_field_one() {
@@ -6691,6 +6811,18 @@ mod made_water_look_tests {
             assert_eq!(made.sea_of("memorial_pillar"), Some(&sheet), "{key}");
         }
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// BUG-5e1a7c7d: the crossing wears the water of the harbour it leaves, which is that room's own sheet: a made sea under the sky, at
+    /// the zone's zero.
+    #[test]
+    fn a_harbour_room_s_sea_is_recorded_under_the_room_s_name() {
+        assert!(sea_placed(KIND_WATER, &serde_json::json!({"water_own": 1}), true));
+        let piece = firered_native_prototype::world_zone::Placed { file: "pieces/aa.glb".into(), at: firered_native_prototype::world_zone::placed([0.; 3]), turn: 0., scale: [1.; 3], shown_when: Vec::new() };
+        let sheet = Assets::<FieldMaterial>::default().add(look(None));
+        let mut made = MadeWater::default();
+        note_zone_water(&mut made, &super::super::zone_scene::stood_key("two_island_harbor", &piece, firered_native_prototype::Cell::default()), &sheet, KIND_WATER);
+        assert_eq!(made.sea_of("two_island_harbor"), Some(&sheet));
     }
 
     /// Six Island and Birth Island: the sea changed colour along the zone's edge. Inside it the sheet lies over the made bed, past it over

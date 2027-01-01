@@ -1,4 +1,4 @@
-//! D-570(1): the truck of the S.S. ANNE's empty dock and the small statue under it (own-scenes.json MEW_TRUCK, MEW_SWITCH). They are things the
+//! D-570(1): the truck of the S.S. ANNE's empty dock and the switch plate in the road under it (own-scenes.json MEW_TRUCK, MEW_SWITCH). They are things the
 //! people's update draws nothing for (people-models.json: drawn "with their area"), so they are drawn here from solid shapes, each standing on
 //! its object's own cell as the people's movement has it now: a pushed truck slides across the tile with STRENGTH's own 32 frames.
 //! In the made world Let's Go's harbour holds a truck of its own in the zone's model (at an end no walk reaches): that one stands where the
@@ -13,7 +13,7 @@ pub(super) struct DockPart {
     id: u16,
 }
 
-/// The switch on the statue's plinth.
+/// The switch's cap, and whether it is drawn pressed.
 #[derive(Component)]
 pub(super) struct Switch(bool);
 
@@ -44,12 +44,8 @@ const GATE: [Part; 3] = [
 /// (`mew_truck::gate_span`).
 type Drawn<'w, 's> = Query<'w, 's, (&'static Mesh3d, &'static MeshMaterial3d<FieldMaterial>), Without<DockPart>>;
 
-/// The statue where there is no made world: a stone step with a small figure and a red switch on its front.
-const STATUE: [Part; 3] = [
-    (Vec3::new(0., 0.12, 0.), Vec3::new(0.56, 0.24, 0.56), [0.55, 0.56, 0.58]),
-    (Vec3::new(0., 0.42, 0.), Vec3::new(0.28, 0.36, 0.28), [0.62, 0.63, 0.66]),
-    (Vec3::new(0., 0.18, 0.305), Vec3::new(0.12, 0.12, 0.05), [0.85, 0.15, 0.12]),
-];
+/// The switch in the road: its two parts are `mew_truck::switch`'s, the plate a box and the cap a round one.
+const SWITCH: [Part; 0] = [];      // (no boxes of its own: the one empty list)
 
 pub(super) fn update(
     mut c: Commands,
@@ -62,18 +58,18 @@ pub(super) fn update(
     mut nodes: Query<(&Name, &ChildOf, &Children, &mut Transform), Without<DockPart>>,
     stands: Query<&GlobalTransform>,
     boxes: Query<&Aabb>,
-    (zones, server): (Option<Res<crate::zone_scene::ZoneScenes>>, Res<AssetServer>),
+    zones: Option<Res<crate::zone_scene::ZoneScenes>>,
     drawn: Drawn,
     mut switches: Query<(&mut Switch, &mut Transform, &MeshMaterial3d<StandardMaterial>), (Without<DockPart>, Without<Name>)>,
 ) {
     let table = firered_native_prototype::people_models::table();
-    // What is to be drawn now: the truck's and the statue's objects of the map the player is on, where they are.
+    // What is to be drawn now: the truck's and the switch's objects of the map the player is on, where they are.
     let mut wanted: Vec<(u16, &'static [Part], Vec3, f32)> = Vec::new();
     if field.actors.map == s.game.map && s.game.map == firered_native_prototype::mew_truck::DOCK {
         for (id, kind, at, facing) in firered_native_prototype::mew_truck::drawn(&field.actors) {
             let shapes: &'static [Part] = match kind {
                 "MEW_TRUCK" => &TRUCK,
-                "MEW_SWITCH" => &STATUE,
+                "MEW_SWITCH" => &SWITCH,
                 _ => &GATE,
             };
             wanted.push((id, shapes, Vec3::new(at[0], 0.0, at[1]), (facing.0 as f32).atan2(facing.1 as f32)));
@@ -84,7 +80,7 @@ pub(super) fn update(
         for p in firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.map == s.game.map) {
             let shapes: &'static [Part] = match table.kind(&p.kind) {
                 "MEW_TRUCK" => &TRUCK,
-                "MEW_SWITCH" => &STATUE,
+                "MEW_SWITCH" => &SWITCH,
                 "MEW_GATE" => &GATE,
                 _ => continue,
             };
@@ -94,10 +90,6 @@ pub(super) fn update(
             let facing = match p.facing.as_str() { "south" => 0.0, "north" => std::f32::consts::PI, "east" => std::f32::consts::FRAC_PI_2, _ => -std::f32::consts::FRAC_PI_2 };
             wanted.push((p.local_id, shapes, Vec3::new(p.at.0 as f32, 0.0, p.at.1 as f32), facing));
         }
-    }
-    // The statue's front and its switch look at the player, who stands behind the way its object faces.
-    for w in wanted.iter_mut().filter(|w| w.1 == STATUE.as_slice()) {
-        w.3 = firered_native_prototype::mew_truck::statue_turn((w.3.sin().round() as i32, w.3.cos().round() as i32));
     }
     // The harbour's own truck: its box is that of its two nodes' meshes, in the zone's cells.
     let theirs = |name: &Name| matches!(name.as_str(), "truck_main" | "truck_glass");
@@ -127,26 +119,22 @@ pub(super) fn update(
             *transform = stood;
         }
     }
-    let shows = firered_native_prototype::mew_truck::statue_shows(&field.actors);
-    let seen = |statue: bool| if statue && !shows { Visibility::Hidden } else { Visibility::Inherited };
     for (entity, part, mut transform) in &mut parts {
-        if let Some(w) = wanted.iter().find(|w| w.0 == part.id) {
-            c.entity(entity).try_insert(seen(w.1 == STATUE.as_slice()));
-        }
         match wanted.iter().find(|w| w.0 == part.id) {
             Some(w) => *transform = Transform { translation: w.2, rotation: Quat::from_rotation_y(w.3), scale: transform.scale },
             None => c.entity(entity).despawn(),
         }
     }
     let pressed = firered_native_prototype::own_scenes::term("FLAG_GAME_MEW_SWITCH").is_ok_and(|t| session.state.events.flag_get(t.0 as u16));
-    let (knob, knob_size, knob_colour) = firered_native_prototype::mew_truck::switch(pressed);
-    let painted = |colour: [f32; 3]| StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.7, ..default() };
+    let [plate, (knob, knob_size, knob_colour)] = firered_native_prototype::mew_truck::switch(pressed);
+    // (pressed, the cap lies level with the plate: it is drawn over it)
+    let painted = |colour: [f32; 3], over: f32| StandardMaterial { base_color: Color::srgb(colour[0], colour[1], colour[2]), perceptual_roughness: 0.7, depth_bias: over, ..default() };
     for (mut switch, mut transform, material) in &mut switches {
         if switch.0 != pressed {
             switch.0 = pressed;
             *transform = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
             if let Some(material) = materials.get_mut(&material.0) {
-                *material = painted(knob_colour);
+                *material = painted(knob_colour, 1.0);
             }
         }
     }
@@ -195,17 +183,12 @@ pub(super) fn update(
             continue;
         }
         let cube = cube.get_or_insert_with(|| meshes.add(Cuboid::new(1., 1., 1.))).clone();
-        // In the made world the statue is Let's Go's own of the Mansion, where the same question is asked, small enough to lie under the truck.
-        let statue = (shapes == STATUE.as_slice()).then(|| zones.as_deref().and_then(|z| z.0.as_ref())).flatten()
-            .and_then(|(folder, name)| firered_native_prototype::world_zone::statue(folder).map(|(file, high)| (format!("{name}/{file}"), high)));
-        if let Some((file, high)) = statue {
-            let size = firered_native_prototype::mew_truck::STATUE_HIGH / high;
-            let scene: Handle<Scene> = server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(file));
-            let at = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(size));
-            // (no map piece: the truck's coming to rest makes the map anew, and the statue was gone for a picture until it was made again)
-            c.spawn((DockPart { id }, SceneRoot(scene), at, seen(true))).with_children(|p| {
-                let place = Transform::from_translation(Vec3::from(knob)).with_scale(Vec3::from(knob_size));
-                p.spawn((Switch(pressed), Mesh3d(cube.clone()), MeshMaterial3d(materials.add(painted(knob_colour))), place));
+        if shapes.is_empty() {
+            c.spawn((DockPart { id }, Transform::from_translation(at), Visibility::default())).with_children(|p| {
+                let place = |middle: [f32; 3], size: [f32; 3]| Transform::from_translation(Vec3::from(middle)).with_scale(Vec3::from(size));
+                p.spawn((NotShadowCaster, Mesh3d(cube.clone()), MeshMaterial3d(materials.add(painted(plate.2, 0.0))), place(plate.0, plate.1)));
+                let round = meshes.add(Cylinder::new(0.5, 1.));
+                p.spawn((Switch(pressed), NotShadowCaster, Mesh3d(round), MeshMaterial3d(materials.add(painted(knob_colour, 1.0))), place(knob, knob_size)));
             });
             continue;
         }

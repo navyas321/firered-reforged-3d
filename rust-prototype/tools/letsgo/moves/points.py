@@ -108,6 +108,54 @@ def _between(keys, t):
     return keys[-1][1]
 
 
+def turns(move, models, states):
+    """Each follow step that takes the turn of a named point of its model gets `point_turn`: the point's turn inside the model
+    as a quaternion, a frame a place from the step's start, under the motion asked for by then (`states`, the .glb's animations
+    by name). None where the point never turns. `models` is {a model step's file: its .glb's bytes}."""
+    for step in move['steps']:
+        name = step.get('point_of', '')
+        if step['do'] != 'particle_follow_model' or not step.get('on_turn') or not name or name.startswith('#'):
+            continue
+        held = [m for m in move['steps'] if m['do'] == 'model' and m.get('handle') == step['model'] and m['at'] <= step['at']]
+        if not held or held[-1]['file'] not in models:
+            continue
+        model = held[-1]
+        j, chunk = br.parse_glb(models[model['file']])
+        node = next((i for i, n in enumerate(j['nodes']) if n.get('name') == name), None)
+        if node is None:
+            continue
+        parent = {kid: i for i, n in enumerate(j['nodes']) for kid in n.get('children', ())}
+        moving = [{c['target']['node']: list(zip([t for (t,) in _values(j, chunk, a['samplers'][c['sampler']]['input'])],
+                                                 _values(j, chunk, a['samplers'][c['sampler']]['output'])))
+                   for c in a['channels'] if c['target']['path'] == 'rotation'} for a in j.get('animations', ())]
+        named = states.get(model['file']) or []
+        asked = [p for p in move['steps'] if p['do'] == 'model_state' and p.get('handle') == model.get('handle') and p.get('state') in named]
+
+        def turned(f):
+            now = [p for p in asked if p['at'] <= f]
+            clip, began = (named.index(now[-1]['state']), now[-1]['at']) if now else (0, model['at'])
+            keys = moving[clip] if clip < len(moving) else {}
+            i, q = node, (0.0, 0.0, 0.0, 1.0)
+            while i is not None:
+                own = _between(keys[i], (f - began) / move['rate']) if i in keys else j['nodes'][i].get('rotation', (0, 0, 0, 1))
+                length = math.sqrt(sum(v * v for v in own)) or 1.0
+                q = _times(tuple(v / length for v in own), q)
+                i = parent.get(i)
+            return [round(v, 4) + 0.0 for v in q]
+
+        out = [turned(f) for f in range(step['at'], max(model['to'], step['at']) + 1)]
+        if any(abs(q[3]) < 0.9999 for q in out):
+            step['point_turn'] = out
+
+
+def _times(a, b):
+    """The turn `b` and then `a` (quaternions, x y z w)."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
 def bake_glb(move, models):
     """`bake` for Brilliant Diamond: its follow steps name a node of the made model by its number ('#N': its place in the model's
     own order, the order of the .glb's first nodes). `models` is {a model step's file: its .glb's bytes}. The point is where the

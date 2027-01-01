@@ -43,6 +43,9 @@ pub(super) struct Fade {
     waited: [f32; WAITS.len()],
     /// The wait that held latest, with what it named in that frame.
     last: Option<(usize, String)>,
+    /// The room's own lines the darkness last saw (`SceneryLoaded::own_lines`), and its age then (s). The upload counters that
+    /// every lift ends on (two extracts after the last line clears) say nothing of what the room waited for.
+    named: Option<(f32, String)>,
 }
 
 /// What the darkness can wait for, as the `[fade]` line names them.
@@ -50,13 +53,14 @@ const WAITS: [&str; 5] = ["people", "scene_files", "meshes", "placing", "zone"];
 
 /// One `[fade]` line when the darkness starts to lift: how long the screen was dark and the age at which each wait last held it
 /// (0 = it never did), then the wait that held latest and what it waited for.
-fn dark_line(dark: f32, waited: [f32; WAITS.len()], last: Option<(usize, &str)>) -> String {
+fn dark_line(dark: f32, waited: [f32; WAITS.len()], last: Option<(usize, &str)>, named: Option<(f32, &str)>) -> String {
     let all: String = WAITS.iter().zip(waited).map(|(name, at)| format!(" {name}={at:.2}")).collect();
     let last = last.map_or(String::new(), |(i, what)| {
         let what = if what.is_empty() { String::new() } else { format!(" ({what})") };
         format!("; last: {}{what} to {:.2} s", WAITS[i], waited[i])
     });
-    format!("[fade] dark={dark:.2} s, held until:{all}{last}")
+    let named = named.map_or(String::new(), |(at, what)| format!("; waits for: {what} to {at:.2} s"));
+    format!("[fade] dark={dark:.2} s, held until:{all}{last}{named}")
 }
 
 #[cfg(test)]
@@ -94,6 +98,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
         fade.placed_at = None;
         fade.waited = [0.; WAITS.len()];
         fade.last = None;
+        fade.named = None;
         super::crossing_log::arm(&s.game.map);
         fade.white = field.fade.take_white();
         fade.fresh = true;
@@ -147,6 +152,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
                 }
                 fade.waited[i] = fade.dark;
                 let lines = drawn.as_ref().map(|d| d.own_lines(&s.game.map).join(", ")).unwrap_or_default();
+                if WAITS[i] == "zone" && !lines.is_empty() {
+                    fade.named = Some((fade.dark, lines.clone()));
+                }
                 let what = match WAITS[i] {
                     "people" => format!("{left} people"),
                     "placing" if not_placed > 0 => format!("{not_placed} pieces not placed"),
@@ -160,7 +168,7 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             }
             // A made zone is drawn when it says so (`room_up`): no frames of a normal pace are asked of it besides.
             if !hold && lifts(if zone { CALM_FRAMES } else { fade.calm }, fade.dark, waiting) {
-                eprintln!("{}", dark_line(fade.dark, fade.waited, fade.last.as_ref().map(|(i, what)| (*i, what.as_str()))));
+                eprintln!("{}", dark_line(fade.dark, fade.waited, fade.last.as_ref().map(|(i, what)| (*i, what.as_str())), fade.named.as_ref().map(|(at, what)| (*at, what.as_str()))));
                 if let Some(word) = fade.word.take() {
                     c.entity(word).try_despawn();
                 }
@@ -289,14 +297,21 @@ mod tests {
 
     #[test]
     fn the_dark_line_names_each_wait_and_when_it_last_held() {
-        assert_eq!(dark_line(0.9, [0.0, 0.0, 0.25, 0.8, 0.0], None), "[fade] dark=0.90 s, held until: people=0.00 scene_files=0.00 meshes=0.25 placing=0.80 zone=0.00");
+        assert_eq!(dark_line(0.9, [0.0, 0.0, 0.25, 0.8, 0.0], None, None), "[fade] dark=0.90 s, held until: people=0.00 scene_files=0.00 meshes=0.25 placing=0.80 zone=0.00");
+    }
+
+    /// The gate house's black (BUG-5e1a7c74): the line ended on "upload: unmade 0, held_back 0", which names nothing.
+    #[test]
+    fn the_dark_line_keeps_what_the_room_waited_for_past_the_upload_counters() {
+        assert_eq!(dark_line(1.30, [0.0, 0.0, 0.0, 0.2, 1.27], Some((4, "upload: unmade 0, held_back 0")), Some((1.21, "the render pipelines are still compiling"))),
+            "[fade] dark=1.30 s, held until: people=0.00 scene_files=0.00 meshes=0.00 placing=0.20 zone=1.27; last: zone (upload: unmade 0, held_back 0) to 1.27 s; waits for: the render pipelines are still compiling to 1.21 s");
     }
 
     #[test]
     fn the_dark_line_names_the_last_wait() {
-        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.0, 0.31, 0.38], Some((4, "forest001: 2 pieces not instanced"))),
+        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.0, 0.31, 0.38], Some((4, "forest001: 2 pieces not instanced")), None),
             "[fade] dark=0.42 s, held until: people=0.00 scene_files=0.00 meshes=0.00 placing=0.31 zone=0.38; last: zone (forest001: 2 pieces not instanced) to 0.38 s");
-        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.38, 0.0, 0.0], Some((2, ""))),
+        assert_eq!(dark_line(0.42, [0.0, 0.0, 0.38, 0.0, 0.0], Some((2, "")), None),
             "[fade] dark=0.42 s, held until: people=0.00 scene_files=0.00 meshes=0.38 placing=0.00 zone=0.00; last: meshes to 0.38 s");
     }
 

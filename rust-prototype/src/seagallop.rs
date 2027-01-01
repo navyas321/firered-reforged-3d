@@ -69,28 +69,47 @@ pub fn wakes(east: bool, frame: u32) -> Vec<(i32, u32)> {
     (1..=FERRY_LAST_FRAME).step_by(WAKE_EVERY as usize).filter(|made| *made <= frame && frame - made < WAKE_LIFE).filter_map(|made| ferry_x(east, made).map(|x| (x, frame - made))).collect()
 }
 
-/// The crossing's sea: its size in tiles, and one ripple picture's side on it (the ponds' material draws 0.4 of a picture a unit).
-pub const SEA_SIZE: [f32; 2] = [120., 60.];
-pub const SEA_REPEAT: f32 = 2.5;
+/// The ship model's length is eight tiles and the ferry's four: the size the ferry is drawn at.
+pub const SHIP_SCALE: f32 = 0.5;
 
-/// The sea's sheet about its middle: its four corners and where each lies on the ripple picture.
-pub fn sea_sheet() -> ([[f32; 3]; 4], [[f32; 2]; 4]) {
-    let [w, d] = [SEA_SIZE[0] / 2., SEA_SIZE[1] / 2.];
-    ([[-w, 0., -d], [-w, 0., d], [w, 0., d], [w, 0., -d]], [[-w, -d], [-w, d], [w, d], [w, -d]])
+/// The crossing's sea: its half size in cells about the middle. It is as wide as the screen and the whole of the way the sea passes.
+pub const SEA_HALF: [i32; 2] = [90, 30];
+
+/// The cells of the crossing's sea, for the harbours' own made water.
+pub fn sea_cells() -> Vec<(i32, i32)> {
+    let [w, d] = SEA_HALF;
+    (-d..d).flat_map(|z| (-w..w).map(move |x| (x, z))).collect()
 }
 
-/// Where the sheet lies along the course at frame `frame`: the sea passes the other way to the boat.
-pub fn sea_offset(east: bool, frame: u32) -> f32 {
+/// Where the sea lies along the course at frame `frame`: it passes the other way to the boat, never jumping back.
+pub fn sea_slide(east: bool, frame: u32) -> f32 {
     let course = if east { 1. } else { -1. };
-    -course * (WATER_PX as f32 * frame as f32 / 16.).rem_euclid(SEA_REPEAT)
+    -course * WATER_PX as f32 * frame as f32 / 16.
 }
 
-/// The foam of one wake at age `age`: each puff's place from where the ferry's middle was (along the sea, across it), its half size and
-/// its strength.
-pub fn wake_puffs(east: bool, age: u32) -> Vec<([f32; 2], f32, f32)> {
-    let course = if east { 1. } else { -1. };
-    let life = age as f32 / WAKE_LIFE as f32;
-    [-1., 1.].map(|side| ([-course * (1.7 + life * 0.6), side * (0.25 + life * 1.1)], 0.22 + life * 0.25, 0.5 * (1. - life))).to_vec()
+/// Where the eye is along the course at frame `frame`: the sea lies still and the eye and the boat go, the sea passing as
+/// [`sea_slide`] says (its water reads its picture by its place in the world: a sheet that slid kept its picture still, BUG-5e1a7c7d).
+pub fn eye_along(east: bool, frame: u32) -> f32 {
+    -sea_slide(east, frame)
+}
+
+/// Where the boat is along the course: the eye's place and the ferry's own on the screen.
+pub fn boat_along(east: bool, frame: u32) -> Option<f32> {
+    ferry_x(east, frame).map(|x| (x - SCREEN_PX / 2) as f32 / 16. + eye_along(east, frame))
+}
+
+/// The water the ferry throws: Let's Go's own of the S.S. ANNE, its churned water and soft rings, at the ferry's size, turned as she is
+/// (`turn`, a turn about the upright; 0 is bow west), on the sea at height `sea`. Her two standing sheets are not thrown: cards made to
+/// be seen low from the quay, a white rectangle and a white line from this eye (BUG-5e1a7c7d).
+pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Placed; 1] {
+    [crate::ss_anne_scene::wake_effect(ship, turn, sea)].map(|mut p| {
+        p.at = [ship[0] + (p.at[0] - ship[0]) * SHIP_SCALE, sea + (p.at[1] - sea) * SHIP_SCALE, ship[2] + (p.at[2] - ship[2]) * SHIP_SCALE];
+        p.scale = [SHIP_SCALE; 3];
+        // (her own speed over the still sea, the way her bow points: what she throws stays there)
+        let speed = (boat_along(false, 1).unwrap_or_default() - boat_along(false, 2).unwrap_or_default()) * 60.;
+        p.going = [-turn.cos() * speed, 0., turn.sin() * speed];
+        p
+    })
 }
 
 /// How black the screen is at frame `frame` of the scene: from black as it opens, to black over the last frames.
@@ -272,41 +291,74 @@ mod tests {
         assert_eq!(destination_rows(FIVE_ISLAND, 1).0[..3], ["FOUR ISLAND", "SIX ISLAND", "SEVEN ISLAND"]);
     }
 
-    /// The Shorts' crossing (12-31): the sea was one ripple picture stretched over 120 tiles (a flat slab). It repeats every 2.5 tiles,
-    /// as the ponds' does, and passes under the boat at FireRed's 6 pixels a frame.
+    /// BUG-5e1a7c7d: the crossing's sea was a flat pale sheet and its wake a chain of white discs. The sea is the harbours' own made water
+    /// (no sheet of ours to repeat), laid wide enough to pass under the boat for the whole scene at FireRed's 6 pixels a frame.
     #[test]
-    fn the_seas_ripples_repeat_and_pass_the_other_way_to_the_boat() {
-        let (at, uv) = sea_sheet();
-        for (i, j) in [(0, 3), (0, 1)] {
-            let tiles = (at[j][0] - at[i][0]).abs() + (at[j][2] - at[i][2]).abs();
-            let pictures = ((uv[j][0] - uv[i][0]).abs() + (uv[j][1] - uv[i][1]).abs()) * 0.4;
-            assert!((tiles / pictures - SEA_REPEAT).abs() < 1e-4, "one picture every {} tiles", tiles / pictures);
-        }
+    fn the_sea_passes_the_other_way_to_the_boat_and_never_runs_out() {
+        let cells = sea_cells();
+        let half = SEA_HALF[0] as f32;
+        assert_eq!(cells.len(), (4 * SEA_HALF[0] * SEA_HALF[1]) as usize);
         for east in [true, false] {
             let course = if east { 1. } else { -1. };
             for frame in 1..TOTAL_FRAMES {
-                let step = (sea_offset(east, frame + 1) - sea_offset(east, frame)) * course;
-                let back = -(WATER_PX as f32) / 16.;
-                assert!((step - back).abs() < 1e-3 || (step - back - SEA_REPEAT).abs() < 1e-3, "frame {frame}: {step}");
-                assert!(sea_offset(east, frame).abs() <= SEA_REPEAT, "the sheet stays over the screen");
+                let step = (sea_slide(east, frame + 1) - sea_slide(east, frame)) * course;
+                assert!((step + WATER_PX as f32 / 16.).abs() < 1e-4, "frame {frame}: {step}");
+                // the screen is at most ten tiles to each side of the middle
+                assert!(half - sea_slide(east, frame).abs() > 10., "the sheet stays over the screen at {frame}");
             }
         }
     }
 
-    /// The wake was one white rectangle behind the stern: it is two arms of round foam that spread and thin with age.
+    /// BUG-5e1a7c7d: the harbour's water reads its picture by its place in the world, so the sheet lies still and the eye and the boat go:
+    /// on the screen nothing changes place, and the eye never reaches the sheet's end.
     #[test]
-    fn the_wake_spreads_in_two_arms_and_thins() {
+    fn the_sea_lies_still_and_the_picture_is_the_same() {
         for east in [true, false] {
-            let course = if east { 1. } else { -1. };
-            let (young, old) = (wake_puffs(east, 0), wake_puffs(east, WAKE_LIFE - 1));
-            assert_eq!((young.len(), old.len()), (2, 2));
-            for puffs in [&young, &old] {
-                assert!(puffs[0].0[1] * puffs[1].0[1] < 0., "one each side of the course");
-                assert!(puffs.iter().all(|p| p.0[0] * course < -1.5), "behind the stern");
+            for frame in 1..TOTAL_FRAMES {
+                let eye = eye_along(east, frame);
+                assert!((eye + sea_slide(east, frame)).abs() < 1e-4, "frame {frame}: {eye}");
+                assert_eq!(boat_along(east, frame).is_some(), ferry_x(east, frame).is_some());
+                if let (Some(boat), Some(x)) = (boat_along(east, frame), ferry_x(east, frame)) {
+                    assert!((boat - eye - (x - SCREEN_PX / 2) as f32 / 16.).abs() < 1e-4, "frame {frame}: {boat} {eye}");
+                }
+                assert!(eye.abs() + 7.5 < SEA_HALF[0] as f32, "frame {frame}: the sheet runs out");
             }
-            assert!(old[0].0[1].abs() > young[0].0[1].abs() + 0.6, "the arms spread");
-            assert!(young[0].2 > old[0].2 && old[0].2 >= 0., "and thin out");
+        }
+    }
+
+    /// BUG-5e1a7c7d: her standing sheets, made to be seen low from the quay, were a white rectangle and a white line from the
+    /// crossing's high eye.
+    #[test]
+    fn the_crossings_wake_holds_nothing_that_stands() {
+        for turn in [0., std::f32::consts::PI] {
+            let placed = wake([-4000., 0., 4000.], turn, 0.);
+            assert!(!placed.is_empty() && placed.iter().all(|p| p.part == crate::world_effects::Part::Flowing), "{placed:?}");
+        }
+    }
+
+    /// The wake is Let's Go's water of the S.S. ANNE at the ferry's size: the flowing effect of hers, its places and size halved, turned
+    /// as the ferry is. (Not her standing one: it was the thing seen wrong on the crossing, BUG-5e1a7c7d.)
+    #[test]
+    fn the_wake_is_the_ships_own_water_at_the_ferrys_size() {
+        let ship = [-4000., 0., 4000.];
+        for turn in [0., std::f32::consts::PI] {
+            let full = [crate::ss_anne_scene::wake_effect(ship, turn, 0.)];
+            for (half, full) in wake(ship, turn, 0.).iter().zip(&full) {
+                assert_eq!((&half.name, half.turn, half.part, half.scale), (&full.name, turn, full.part, [SHIP_SCALE; 3]));
+                for a in 0..3 {
+                    assert!((half.at[a] - ship[a] - (full.at[a] - ship[a]) * SHIP_SCALE).abs() < 1e-3, "{a}: {:?} {:?}", half.at, full.at);
+                }
+            }
+        }
+    }
+
+    /// BUG-5e1a7c7d: her wake is left on the sea: its placement says her own speed over it, the way her bow points.
+    #[test]
+    fn the_wake_goes_at_the_boat_s_own_speed() {
+        for (east, turn) in [(false, 0f32), (true, std::f32::consts::PI)] {
+            let speed = (boat_along(east, 41).unwrap() - boat_along(east, 40).unwrap()) * 60.;
+            let going = wake([3., 0., 0.], turn, 0.)[0].going;
+            assert!((going[0] - speed).abs() < 0.01 && going[1] == 0. && going[2].abs() < 0.01, "east {east}: {going:?} against {speed}");
         }
     }
 }
-

@@ -33,8 +33,8 @@ const POINTS: [(usize, &str, &str); 14] = [
 /// The one switch of the table's names: off, each number takes only the bone it took before.
 const GAMES_NAMES: bool = true;
 
-/// BUG-c6de142b: within one Diamond set an added part is drawn over its laid-over parts of the same order (a reading: in the game's own
-/// frames the glow's light lies on FLAME WHEEL's wings). Off: their turn falls to the depth sort.
+/// BUG-c6de142b, D-2331: within one Diamond set an added part is drawn after all its laid-over parts of the same order, wherever they
+/// stand (`under_added`; FLAME WHEEL's glow lies over its flames in the game's own frames). Off: their turn falls to the depth sort.
 const ADDED_LAST: bool = true;
 
 /// A model's node, `value` of it kept at each number it stands for: the game's name for the number goes ahead of the bone it took
@@ -82,10 +82,10 @@ pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32, own: Op
     Anchor { pos: at.to_array(), yaw }
 }
 
-/// What a move's set or model sized by a body is times: the Pokemon's battle size where its file says one, else the height it is
-/// drawn at, and no more than 1.
+/// A body's size for a move's set or model sized by it: the Pokemon's battle size where its file says one, else the height it is
+/// drawn at. Whole: made_move.rs holds it to 1 but for DIG's earth (`effect_size`).
 fn effect_measure(height: f32, battle: Option<f32>) -> f32 {
-    battle.unwrap_or(height).min(1.)
+    battle.unwrap_or(height)
 }
 
 /// How many times larger we draw a body than Let's Go's battle does (`battle_drawn`, none without it).
@@ -190,6 +190,25 @@ pub(super) fn camera_views(layout: battle_stage::Layout, made: &made_move::Made,
         turned.extend(own.into_iter().zip(WAY).flat_map(|(v, k)| give_way(v, about, k).into_iter().skip(1)));
         views.extend(other.map(&way).into_iter().flatten());
     }
+    // What the camera draws on the way of each step, as `reckoned` draws it: a place beside the shot before, a pan, an orbit and a
+    // look are views of their own, and those who watch yield to them as to a shot (BUG-5e1a7c0a).
+    let pose = |shot| shot_pose_beside(shot, anchor, home, if made.lets_go() { grown } else { [1.; 2] });
+    for (at, along) in made.camera_ways() {
+        let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+        let mut kept = CameraKept { look: Some(1), last: Some(from), ..CameraKept::default() };
+        let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+        let view = (eye, look, lens.to_degrees());
+        // (a step onto a shot walks the shot's own quarters: those are asked already, with their turns)
+        if views.iter().any(|v: &(Vec3, Vec3, f32)| v.0.distance(view.0) < 0.02 && v.1.distance(view.1) < 0.02) {
+            continue;
+        }
+        views.push(view);
+        if let Some(shot) = at.to.filter(|s| !s.own) {
+            let named = if shot.who < 2 { [shot.who; 2] } else { [0, 1] };
+            let feet = (layout.battler(sides[named[0]]) + layout.battler(sides[named[1]])) / 2.;
+            turned.extend(give_way(view, feet + Vec3::Y * heights[named[0]].max(heights[named[1]]) / 2., along).into_iter().skip(1));
+        }
+    }
     views.extend(turned);
     views
 }
@@ -264,6 +283,27 @@ fn shot_pose_beside(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, o
     })
 }
 
+/// How far from an arena's middle a move's eye may stand, metres over the ground plan: the outdoor and cave arenas' rocks and walls
+/// stand from 12.8 m out (read in their models).
+const ARENA_ROOM: f32 = 12.;
+
+/// A move's eye out among the arena's rim comes in along its own line of sight to `ARENA_ROOM`, and the lens (radians) widens so
+/// that what it looks at keeps its size in the picture. EXPLOSION's eye, 14.6 m out, stood 2 cm from a rock that filled the
+/// picture (BUG-5e1a7c36).
+fn within_arena(eye: Vec3, look: Vec3, lens: f32) -> (Vec3, f32) {
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let (out, way) = (flat(eye - battle_strip::STAGE), flat(look - eye));
+    let (a, b, c) = (way.length_squared(), out.dot(way), out.length_squared() - ARENA_ROOM * ARENA_ROOM);
+    if c <= 0. || a < 1e-6 || b * b < a * c {
+        return (eye, lens);
+    }
+    let t = (-b - (b * b - a * c).sqrt()) / a;
+    if !(0. ..0.9).contains(&t) {
+        return (eye, lens);
+    }
+    (eye.lerp(look, t), 2. * ((lens / 2.).tan() / (1. - t)).atan())
+}
+
 /// A view of a move's camera: the eye, what it looks at, the lens in radians.
 pub(super) type CameraView = (Vec3, Vec3, f32);
 
@@ -305,11 +345,13 @@ fn reckoned(kept: &mut CameraKept, serial: u32, turn: u32, at: &made_move::Camer
         if kept.step != Some((turn, at.since)) {
             (kept.step, kept.from) = (Some((turn, at.since)), Some(kept.last.unwrap_or(home)));
         }
-        let from = kept.from.unwrap_or(home);
-        let to = give.map_or(to, |(degrees, about)| {
-            let v = battle_sight::turned(&[View { eye: to.0, look: to.1, lens: 0. }], about, degrees)[0];
-            (v.eye, v.look, to.2)
+        let aside = |view: CameraView| give.map_or(view, |(degrees, about)| {
+            let v = battle_sight::turned(&[View { eye: view.0, look: view.1, lens: 0. }], about, degrees)[0];
+            (v.eye, v.look, view.2)
         });
+        // (a cut on the step's own first frame was never drawn: the glide starts from its view, turned aside as the end is)
+        let from = if at.cut { aside(from) } else { kept.from.unwrap_or(home) };
+        let to = aside(to);
         let view = (from.0.lerp(to.0, k), from.1.lerp(to.1, k), from.2 + (to.2 - from.2) * k);
         kept.last = Some(view);
         return view;
@@ -371,6 +413,29 @@ fn played(m: &made_move::Made, to: f32, home: CameraView, give: impl Fn(&made_mo
     }).collect()
 }
 
+/// BUG-5e1a7c0a: the ring of those who watch was laid under the shots a move names, not under what a place beside, a pan, an orbit
+/// or a look makes of them.
+#[cfg(test)]
+#[test]
+fn every_camera_step_s_view_is_among_those_the_watchers_yield_to() {
+    let layout = battle_stage::Layout::SINGLE;
+    let views = |step: &str| {
+        let text = format!(r#"{{"format":1,"move":{{"rate":60,"end":120,"steps":[
+            {{"at":0,"to":0,"do":"camera_to","who":1,"node":5,"pos":[150,30,440],"look":[0,20,50],"fov":38}}{step}]}},"files":{{}}}}"#);
+        camera_views(layout, &made_move::Made::parse(&text).expect("reads"), 0, [1., 1.], [1.; 2], [1.; 2])
+    };
+    let base = views("");
+    for step in [
+        r#",{"at":20,"to":40,"do":"camera_pos","pos":[600,0,0],"look":[0,0,0],"relative":1}"#,
+        r#",{"at":20,"to":40,"do":"camera_pan","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_orbit","angle":90}"#,
+        r#",{"at":20,"to":40,"do":"camera_look_at","who":0}"#,
+    ] {
+        let new = views(step).iter().filter(|v| base.iter().all(|b| v.0.distance(b.0) > 0.5 || v.1.distance(b.1) > 0.5)).count();
+        assert!(new > 0, "{step}: no view of its own is laid");
+    }
+}
+
 #[cfg(test)]
 fn view_at(views: &[(f32, CameraView)], frame: f32) -> CameraView {
     views.iter().find(|(f, _)| *f == frame).expect("played").1
@@ -400,6 +465,51 @@ fn the_shell_stays_in_the_middle_to_the_cut() {
         let half = (lens * 0.5).tan() * to.dot(ahead);
         let (x, y) = (to.dot(right) / (half * 16. / 9.), to.dot(up) / half);
         assert!(x.abs() < 1. / 3. && y.abs() < 1. / 3., "frame {frame}: the shell at {x} {y}");
+    }
+}
+
+/// BUG-5e1a7c58, HYPER BEAM: the file cuts to the user's front at frame 0 and glides from there on the same frame; the glide started
+/// from the view last drawn, and the cut had never been drawn: it swung round from the battle's view.
+#[test]
+fn a_glide_that_begins_with_a_cut_starts_from_the_cuts_view() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let m = steps(r#"{"at":10,"to":10,"do":"camera_to","who":0,"node":0,"pos":[0,100,-400],"look":[0,50,0]},
+        {"at":10,"to":50,"do":"camera_to","who":0,"node":0,"pos":[300,100,400],"look":[0,50,0]}"#);
+    let anchor = |_: usize, node: u32| Anchor { pos: if node & made_move::SIZE != 0 { [0., 1., 0.] } else { [0.; 3] }, yaw: std::f32::consts::PI };
+    let cut = shot_pose(m.camera(10.).from, anchor, home);
+    let views = played(&m, 30., home, |_| None);
+    assert!(view_at(&views, 10.).0.distance(cut.0) < 0.001, "{:?} not the cut's {:?}", view_at(&views, 10.).0, cut.0);
+    // A give-way turns the cut's view aside as it does the end's.
+    let turned = played(&m, 30., home, |at| at.to.is_some().then(|| (16., Vec3::Y)));
+    let (first, plain) = (view_at(&turned, 10.), view_at(&views, 10.));
+    let aside = Quat::from_rotation_y(16f32.to_radians());
+    assert!(first.0.distance(Vec3::Y + aside * (plain.0 - Vec3::Y)) < 0.001 || first.0.distance(Vec3::Y + aside.inverse() * (plain.0 - Vec3::Y)) < 0.001, "{:?} {:?}", first.0, plain.0);
+}
+
+/// The same at a move's own frames: SOLAR BEAM (76) cuts at 190 from the sky to the foe from above and glides on from there, and a
+/// Diamond move places its view at once and moves it beside from the same frame. Neither cut is ever drawn on its own.
+#[test]
+fn solar_beam_s_and_a_diamond_move_s_cut_and_glide_start_at_the_cut() {
+    let home = (Vec3::new(1., 1.6, 5.), Vec3::new(0., 0.8, -2.), 0.6);
+    let anchor = |who: usize, node: u32| {
+        let z = if who == 0 { 0. } else { -4. };
+        let pos = if node & made_move::SIZE != 0 { [0., 1., 0.] } else if node & 0xff == 5 { [0., 0.5, z] } else { [0., 0., z] };
+        Anchor { pos, yaw: if who == 0 { std::f32::consts::PI } else { 0. } }
+    };
+    for (rate, at, to, rows) in [
+        (60, 190., 277., r#"{"at":100,"to":100,"do":"camera_to","who":0,"node":0,"pos":[0,100,400],"look":[0,600,0]},
+            {"at":190,"to":190,"do":"camera_to","who":1,"node":15,"pos":[200,200,350],"look":[0,0,0]},
+            {"at":190,"to":277,"do":"camera_to","who":1,"node":15,"pos":[100,100,500],"look":[0,0,0]}"#),
+        (30, 40., 60., r#"{"at":10,"to":10,"do":"camera_spot","spot":0,"node":0,"pos":[0,100,400],"look":[0,50,0]},
+            {"at":40,"to":40,"do":"camera_spot","spot":1,"node":0,"pos":[200,200,300],"look":[0,0,0]},
+            {"at":40,"to":60,"do":"camera_pos","relative":1,"pos":[150,0,0],"look":[0,0,0]}"#),
+    ] {
+        let m = made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":{rate},"end":400,"steps":[{rows}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let cut = shot_pose(m.camera(at).from, anchor, home);
+        let views = played(&m, to, home, |_| None);
+        let first = view_at(&views, at);
+        assert!(first.0.distance(cut.0) < 0.001 && first.1.distance(cut.1) < 0.001, "rate {rate}: {:?} not the cut's {:?}", first.0, cut.0);
+        assert!(view_at(&views, at - 0.5).0.distance(first.0) > 0.5, "rate {rate}: a cut, not the view before");
     }
 }
 
@@ -579,26 +689,60 @@ pub(super) struct MadeModel {
     looks: HashMap<String, Look>,
 }
 
-/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`).
+/// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`), and
+/// those of them whose drawing is in hand (`warm_models`).
 #[derive(Resource, Default)]
-pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>);
+pub(super) struct HeldModels(pub HashMap<String, HashMap<String, Look>>, pub std::collections::HashSet<String>);
 
 /// A held move model drawn once, unseen, when the battle opens; its count of pictures drawn.
 #[derive(Component)]
 pub(super) struct WarmModel(u32);
 
 const WARM_MODEL_PICTURES: u32 = 90;
+/// A warmed model's pipelines are asked in its first picture and seen as building from the next.
+const WARM_PICTURES_TO_JUDGE: u32 = 4;
+
+/// Whether a look waits for the model `file`: one that is held and neither in hand nor failed. A file nobody holds is never
+/// warmed, so a wait for it would never end.
+fn still_coming(held: &HeldModels, file: &str, failed: bool) -> bool {
+    held.0.contains_key(file) && !held.1.contains(file) && !failed
+}
+
+/// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
+/// first moment until each of its models' drawing is in hand. A model whose file failed to load is not coming.
+pub(super) fn hold_for_parts(held: Res<HeldModels>, server: Res<AssetServer>, mut director: ResMut<battle_director::Director>) {
+    let coming = director.player.look.as_ref().filter(|l| l.t == 0.).and_then(|l| made_move::plays(&l.move_id, l.charging)).is_some_and(|made| {
+        made.files_drawn().1.iter().any(|file| {
+            let scene: Option<Handle<Scene>> = server.get_handle(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
+            still_coming(&held, file, scene.is_some_and(|s| server.load_state(&s).is_failed()))
+        })
+    });
+    if director.player.parts_coming != coming {
+        director.player.parts_coming = coming;
+    }
+}
 
 /// BUG-5e1a7c4a: each held move model is drawn once, unseen (a thousandth of its size), with its own materials, so that its drawing is
 /// in hand ahead of the move. VINE WHIP's vine was unseen for about five pictures of its first use (a reading: its pipeline was built
 /// then; the particle pieces had theirs from `move_look::warm`, the models none).
-pub(super) fn warm_models(mut c: Commands, held: Res<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel)>, mut drawn: Local<std::collections::HashSet<String>>) {
+pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server: Res<AssetServer>, mut warm: Query<(Entity, &mut WarmModel, &MadeModel)>, children: Query<&Children>, pipelines: Option<Res<super::title_gate::PipelinesIdle>>, mut drawn: Local<std::collections::HashSet<String>>) {
     if held.0.is_empty() {
         drawn.clear();
+        if !held.1.is_empty() {
+            held.1.clear();
+        }
     }
-    for (e, mut pictures) in &mut warm {
-        pictures.0 += 1;
-        if pictures.0 >= WARM_MODEL_PICTURES || held.0.is_empty() {
+    let idle = pipelines.is_none_or(|p| p.0);
+    for (e, mut pictures, model) in &mut warm {
+        // Counted from when its parts are in the world: asked is not drawn, and one taken away ahead of its scene warmed nothing.
+        if children.iter_descendants(e).next().is_some() {
+            pictures.0 += 1;
+        }
+        // In hand: a few pictures of it drawn and no pipeline of its parts still being built.
+        if pictures.0 >= WARM_PICTURES_TO_JUDGE && idle && !held.1.contains(&model.file) {
+            held.1.insert(model.file.clone());
+        }
+        if pictures.0 >= WARM_MODEL_PICTURES && idle || held.0.is_empty() {
             c.entity(e).despawn();
         }
     }
@@ -716,18 +860,7 @@ pub(super) fn wear_programs(
         for part in children.iter_descendants(root) {
             let Ok(name) = parts.get(part) else { continue };
             let Some(program) = made_move::look_in(&model.looks, &name.0).and_then(|look| look.program) else { continue };
-            let worn = program_part(&program, &mut shaders, |file, wrap| {
-                // (the values as stored: the program does its own sums on them)
-                server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| {
-                    picture_settings(true, s);
-                    let mode = |w: u8| match w {
-                        0 => bevy::image::ImageAddressMode::Repeat,
-                        1 => bevy::image::ImageAddressMode::ClampToEdge,
-                        _ => bevy::image::ImageAddressMode::MirrorRepeat,
-                    };
-                    s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
-                })
-            });
+            let worn = program_part(&program, &mut shaders, |file, wrap, screen| program_picture(&server, file, wrap, screen));
             let mut worn = worn;
             worn.held = worn.held.fed(way_of(root), eye);
             let material = made.add(worn);
@@ -812,10 +945,13 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
     // (whom the file's own view has whole, another view must have whole and unhidden too)
     let cast: Vec<Stand> = named.into_iter().filter(|one| clip.iter().all(|v| battle_sight::holds_whole(*v, *one))).collect();
     let clear = |clip: &[View]| clip.iter().all(|v| !battle_sight::crowded(*v, own, others, battle_sight::CROWD));
-    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot(c, &cast, bodies, floor));
-    // (which view a cut got: a film's picture alone does not say)
+    // (whom the shot is placed by is counted against no view of it, held whole or not: design/own-shot-refused-design-1231.md)
+    let taken = battle_sight::taken(&clip, pair.as_deref(), about, clear, |c| clear(c) && sight.shot_with(c, &cast, &[], &named, bodies, floor));
+    // (which view a cut got, and who refused the file's own: a film's picture alone does not say)
     let eye = clip.last().map_or(about, |v| v.eye);
-    info!("move camera: {taken:?}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
+    let by = others.iter().find(|o| clip.iter().any(|v| battle_sight::crowded(*v, own, std::slice::from_ref(*o), battle_sight::CROWD)));
+    let by = by.map_or(String::new(), |o| format!(", crowded by the body at {:.1} {:.1}, {:.1} high", o.feet.x, o.feet.z, o.height));
+    info!("move camera: {taken:?}{by}, eye {:.1} {:.1} {:.1} at frame {frame:.0}", eye.x, eye.y, eye.z);
     taken
 }
 
@@ -823,6 +959,21 @@ fn cut_taken(clip: Vec<View>, pair: Option<Vec<View>>, own: Stand, named: [Stand
 mod moves_stage_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// BUG-5e1a7c36: EXPLOSION's far shot put the eye in the grass arena's rock.
+    #[test]
+    fn a_moves_eye_stands_inside_the_arenas_rim_and_frames_the_same() {
+        let stage = battle_strip::STAGE;
+        let (eye, look, lens) = (stage + Vec3::new(4., 0.5, -14.6), stage + Vec3::new(0., 2., 0.), 20_f32.to_radians());
+        let (near, wide) = within_arena(eye, look, lens);
+        let out = near - stage;
+        assert!((Vec2::new(out.x, out.z).length() - ARENA_ROOM).abs() < 0.01, "{out}");
+        assert!((near - eye).normalize().dot((look - eye).normalize()) > 0.999, "on its own line of sight");
+        let tall = |e: Vec3, l: f32| e.distance(look) * (l / 2.).tan();
+        assert!((tall(near, wide) - tall(eye, lens)).abs() < 0.01, "what it looks at keeps its size");
+        let close = stage + Vec3::new(1., 1., 6.);
+        assert_eq!(within_arena(close, look, lens), (close, lens), "an eye inside the rim stands");
+    }
 
     /// BUG-5e1a7c57 (design/move-shot-lens-design-1231.md): where `p`, a point of a model at size 1, stands in the picture of a
     /// camera of `lens` degrees, in half heights from the middle (across, up).
@@ -852,6 +1003,79 @@ mod moves_stage_tests {
         }
         let stands = made_move::Model { lens: false, ..hung };
         assert_eq!(model_place(&stands, &camera, 20_f32.to_radians()), model_place(&stands, &camera, 45_f32.to_radians()));
+    }
+
+    /// BUG-5e1a7c36: the two orange lights 153 hangs on the camera (`glow_up`, `glow_under`) keep their shares of the picture under the
+    /// blast's lens of 20 as under the screen lens of 30, and the band at the foot reaches across the whole width.
+    #[test]
+    fn explosion_s_screen_glows_keep_their_share_under_the_blast_s_lens() {
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":340,"steps":[{"at": 157, "to": 272, "do": "particle", "handle": 11, "file": "ew153_gamen_bom.ptcl", "draw_type": 1},{"at": 157, "to": 157, "do": "particle_scale", "handle": 11, "scale": [0.05, 0.05, 0.05], "relative": 1, "ease": 0},{"at": 157, "to": 157, "do": "particle_move", "handle": 11, "pos": [0.0, 0.0, 20.0], "relative": 0, "ease": 0}]},"files":{"ew153_gamen_bom.ptcl":[{"name": "glow_up", "delay": 0, "duration": 10, "count": 1.0, "every": 10, "life": 16, "life_random": 0.0, "size": [400.0, 400.0, 400.0], "size_random": [0.2, 0.2, 0.2], "speed": 0.0, "push": 2.5, "direction": [0.0, 1.0, 0.0], "radius": [400.0, 20.0, 60.0], "position_random": 0.0, "follows": true, "fall": [0.0, 7.5, 0.0], "blend": "add", "shape": "point", "fade_out": 12, "colour": [[0.2, 1.0, 0.512, 0.019], [0.47, 1.0, 0.078, 0.0], [0.75, 0.806, 0.003, 0.0]], "alpha": [[0.0, 1.0], [0.3, 0.457], [0.59, 0.457], [1.0, 0.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.65, 0.94, 1.65], [0.24, 1.65, 1.39, 1.65], [0.41, 1.65, 1.39, 1.65], [1.0, 1.67, 1.67, 1.67]], "colour_2": [[0.0, 1.0, 0.068, 0.0]], "combine": "mix", "mix": true, "no_third": true, "places": [{"times_chance": [0.408, 0.0], "times": [5.0, 1.0]}, {"slide": [0.0, 0.5], "chance": [1.0, 0.0], "times_chance": [0.437, 0.0], "times": [5.0, 1.0]}], "loop": true, "path": [[0, 0.0, -120.0, 0.0]], "picture": {"file": "made/pictures/fxpt_0_mask004_m-r.png", "across": 1, "down": 1, "frames": 1, "wrap": [["mirror", "mirror"], ["mirror", "mirror"]], "second": {"file": "made/pictures/fxpt_3_cloud002_m-r.png", "across": 1, "down": 1, "frames": 1, "linear": true}, "linear": true}},{"name": "glow_under", "delay": 0, "duration": 12, "count": 1.0, "every": 12, "life": 20, "life_random": 0.0, "size": [550.0, 150.0, 550.0], "size_random": [0.0, 0.0, 0.0], "speed": 0.0, "push": 0.0, "direction": [0.0, 1.0, 0.0], "radius": [400.0, 20.0, 60.0], "position_random": 0.0, "follows": true, "blend": "add", "shape": "point", "pivot": [0.0, 0.5, 0.0], "fade_out": 12, "alpha": [[0.0, 0.0], [0.17, 1.0], [0.78, 1.0], [1.0, 0.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.2, 1.0]], "colour": [[0.0, 1.0, 0.228, 0.0]], "colour_2": [[0.0, 1.0, 0.059, 0.0]], "combine": "mix", "mix": true, "loop": true, "path": [[0, 0.0, -140.0, 0.0]], "picture": {"file": "made/pictures/fxpt_0_mask003_m-r.png", "across": 1, "down": 1, "frames": 1, "linear": true}}]}}"#).expect("153's lights read");
+        let corners = |lens: f32| {
+            let lens = lens.to_radians();
+            let mut cards = m.sprites(200., |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+            cards.iter_mut().for_each(|s| paste(s, lens));
+            cards.iter().map(|s| {
+                assert!(s.lens && !s.view);
+                let half = s.pos[2] * (lens * 0.5).tan();
+                let at = |k: usize, side: f32| (s.pos[k] + side * s.size[k]) / half;
+                (s.emitter, [at(0, -0.5), at(0, 0.5), at(1, -0.5), at(1, 0.5)])
+            }).collect::<Vec<_>>()
+        };
+        let (at_screen, blast) = (corners(30.), corners(20.));
+        assert!(blast.len() == at_screen.len() && blast.iter().any(|c| c.0 == 0) && blast.iter().any(|c| c.0 == 1), "{blast:?}");
+        for (a, b) in at_screen.iter().zip(&blast) {
+            assert!(a.1.iter().zip(b.1).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} and {b:?}");
+        }
+        for (_, [left, right, ..]) in blast.iter().filter(|c| c.0 == 1) {
+            assert!(*left <= -16. / 9. && *right >= 16. / 9., "{left} {right}");
+        }
+    }
+
+    /// BUG-5e1a7c38, point 2 (design/waterfall-black-design-1231.md section 2): WATERFALL's rock reaches past the picture's left edge in
+    /// Let's Go; ours showed black there. 127's own rock and camera steps through the player, the foe 0.7 m (drawn 1.125 times Let's
+    /// Go's): every corner line and edge middle of the picture meets the drawn rock's box.
+    #[test]
+    fn waterfall_s_rock_reaches_past_the_picture() {
+        let m = made_move::Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":221,"steps":[{"at": 25, "to": 25, "do": "camera_to", "who": 1, "node": 0, "pos": [200.0, -400.0, 400.0], "look": [0.0, -600.0, 0.0], "fov": 45.0, "rate": 100, "ease": 0},{"at": 25, "to": 25, "do": "camera_twist", "twist": 20.0},{"at": 25, "to": 160, "do": "particle", "handle": 13, "file": "ew127_waterfall.ptcl"},{"at": 25, "to": 25, "do": "particle_place", "handle": 13, "who": 1, "node": 0, "pos": [0.0, -100.0, 10.0], "rate": 100, "ease": 0},{"at": 25, "to": 25, "do": "particle_scale", "handle": 13, "scale": [1.5, 1.2, 1.2], "relative": 0, "ease": 0},{"at": 26, "to": 101, "do": "camera_to", "who": 1, "node": 5, "pos": [100.0, -150.0, 250.0], "look": [0.0, 0.0, 0.0], "fov": 50.0, "rate": 100, "ease": 7},{"at": 105, "to": 146, "do": "camera_shake", "srate": 4.0, "erate": 0.0, "dec": 6.0, "axis": 1, "who": 1},{"at": 154, "to": 154, "do": "camera_reset", "ease": 0}]},"files":{"ew127_waterfall.ptcl":[{"name": "wall", "delay": 0, "duration": 1, "count": 1.0, "every": 100, "life": 100, "life_random": 0.0, "size": [15.0, 15.0, 5.0], "size_random": [0.0, 0.0, 0.0], "speed": 0.0, "push": 0.0, "direction": [0.0, 1.0, 0.0], "radius": [1.0, 1.0, 1.0], "position_random": 0.0, "follows": true, "draw": "own", "blend": "over", "bright": 1.6, "shape": "point", "slide": [[3.0, 8.0, 0.0, 0.0], [2.0, 1.0, 0.0, 0.0]], "fade_out": 1, "alpha": [[0.0, 1.0]], "alpha_2": [[0.0, 1.0]], "grow": [[0.0, 1.0, 1.0, 1.0]], "colour": [[0.0, 0.5794, 0.8175, 1.0]], "mesh": {"pos": [[44.0961, -100.0, -1.0698], [44.0961, 100.0, -1.0698], [41.5735, -100.0, -5.2785], [41.5735, 100.0, -5.2785], [38.6505, -100.0, -9.2196], [38.6505, 100.0, -9.2196], [35.3553, -100.0, -12.8553], [35.3553, 100.0, -12.8553], [31.7197, -100.0, -16.1505], [31.7197, 100.0, -16.1505], [27.7785, -100.0, -19.0735], [27.7785, 100.0, -19.0735], [23.5698, -100.0, -21.596], [23.5698, 100.0, -21.596], [19.1342, -100.0, -23.694], [19.1342, 100.0, -23.694], [14.5142, -100.0, -25.347], [14.5142, 100.0, -25.347], [9.7545, -100.0, -26.5392], [9.7545, 100.0, -26.5392], [4.9009, -100.0, -27.2592], [4.9009, 100.0, -27.2592], [0.0, -100.0, -27.5], [0.0, 100.0, -27.5], [-4.9008, -100.0, -27.2592], [-4.9008, 100.0, -27.2592], [-9.7545, -100.0, -26.5393], [-9.7545, 100.0, -26.5393], [-14.5142, -100.0, -25.347], [-14.5142, 100.0, -25.347], [-19.1342, -100.0, -23.694], [-19.1342, 100.0, -23.694], [-23.5698, -100.0, -21.5961], [-23.5698, 100.0, -21.5961], [-27.7785, -100.0, -19.0735], [-27.7785, 100.0, -19.0735], [-31.7196, -100.0, -16.1505], [-31.7196, 100.0, -16.1505], [-35.3553, -100.0, -12.8553], [-35.3553, 100.0, -12.8553], [-38.6505, -100.0, -9.2197], [-38.6505, 100.0, -9.2197], [-41.5735, -100.0, -5.2785], [-41.5735, 100.0, -5.2785], [-44.0961, -100.0, -1.0698], [-44.0961, 100.0, -1.0698]], "uv": [[-0.01, 0.9997], [-0.01, 0.0], [0.0358, 0.9997], [0.0358, 0.0], [0.0817, 0.9997], [0.0817, 0.0], [0.1276, 0.9997], [0.1276, 0.0], [0.1734, 0.9997], [0.1734, 0.0], [0.2193, 0.9997], [0.2193, 0.0], [0.2652, 0.9997], [0.2652, 0.0], [0.3111, 0.9997], [0.3111, 0.0], [0.3569, 0.9997], [0.3569, 0.0], [0.4028, 0.9997], [0.4028, 0.0], [0.4487, 0.9997], [0.4487, 0.0], [0.4946, 0.9997], [0.4946, 0.0], [0.5404, 0.9997], [0.5404, 0.0], [0.5863, 0.9997], [0.5863, 0.0], [0.6322, 0.9997], [0.6322, 0.0], [0.678, 0.9997], [0.678, 0.0], [0.7239, 0.9997], [0.7239, 0.0], [0.7698, 0.9997], [0.7698, 0.0], [0.8156, 0.9997], [0.8156, 0.0], [0.8615, 0.9997], [0.8615, 0.0], [0.9074, 0.9997], [0.9074, 0.0], [0.9533, 0.9997], [0.9533, 0.0], [0.9991, 0.9997], [0.9991, 0.0]], "tris": [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6, 5, 7, 6, 6, 7, 8, 7, 9, 8, 8, 9, 10, 9, 11, 10, 10, 11, 12, 11, 13, 12, 12, 13, 14, 13, 15, 14, 14, 15, 16, 15, 17, 16, 16, 17, 18, 17, 19, 18, 18, 19, 20, 19, 21, 20, 20, 21, 22, 21, 23, 22, 22, 23, 24, 23, 25, 24, 24, 25, 26, 25, 27, 26, 26, 27, 28, 27, 29, 28, 28, 29, 30, 29, 31, 30, 30, 31, 32, 31, 33, 32, 32, 33, 34, 33, 35, 34, 34, 35, 36, 35, 37, 36, 36, 37, 38, 37, 39, 38, 38, 39, 40, 39, 41, 40, 40, 41, 42, 41, 43, 42, 42, 43, 44, 43, 45, 44], "colour": [[0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0], [0.702, 0.702, 0.702], [1.0, 1.0, 1.0]]}, "path": [[0, 0.0, 0.0, 50.0]], "picture": {"file": "made/pictures/fxpt_3_rock601_u-o.png", "across": 1, "down": 1, "frames": 2, "tiles": true, "second": {"file": "made/pictures/fxpt_cmn_lt001_m.png", "across": 1, "down": 1, "frames": 2, "linear": true}, "wrap": [["repeat", "repeat"], ["clamp", "clamp"]], "linear": true}, "slide_at": [[-1.0, -3.5], [-1.1, 0.0]], "light": {"file": "made/pictures/light-54a11a1a.png", "across": 1, "down": 1, "frames": 1, "linear": true}, "endless": true}]}}"#).expect("127's rock and camera read");
+        let anchor = |who: usize, node: u32| {
+            let (z, tall, yaw) = if who == 0 { (0., 1., std::f32::consts::PI) } else { (-4., 0.7, 0.) };
+            let pos = if node & made_move::SIZE != 0 { [0., tall, 0.] } else if node & 0xff == 5 { [0., tall * 0.5, z] } else { [0., 0., z] };
+            Anchor { pos, yaw }
+        };
+        let home: CameraView = (Vec3::new(3., 2., 3.), Vec3::new(0., 0.5, -2.), 0.6);
+        let mut kept = CameraKept::default();
+        for i in 0..=200_u32 {
+            let frame = i as f32 / 2.;
+            let at = m.camera(frame);
+            if !m.holds_camera(frame) {
+                kept.saw(1, home);
+                continue;
+            }
+            let pose = |shot| shot_pose_beside(shot, anchor, home, [1., 1.125]);
+            let (from, to) = (lifted(pose(at.from), at.lift[0]), lifted(pose(at.to), at.lift[1]));
+            let (eye, look, lens) = reckoned(&mut kept, 1, 0, &at, home, from, to, None, anchor(1, 0).pos, [anchor(0, 5).pos, anchor(1, 5).pos]);
+            if ![30., 38., 60., 86., 100.].contains(&frame) {
+                continue;
+            }
+            let mut camera = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+            camera.rotate_local_z(m.roll(frame).to_radians());
+            let rock = m.sprites(frame, anchor).into_iter().find(|s| s.emitter == 0).expect("the rock stands");
+            let emitter = &m.files["ew127_waterfall.ptcl"][0];
+            let turned = stood(&emitter.stands, camera.rotation, mesh_turn(&emitter.draw, &rock, camera.rotation, eye - Vec3::from(rock.pos)), rock.along);
+            let place = mesh_place(Vec3::from(rock.pos), turned, mesh_scale(&rock), [0.; 3]);
+            let (low, high) = emitter.mesh.as_ref().expect("the rock's mesh").pos.iter().map(|p| place.transform_point(Vec3::from(*p)))
+                .fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)));
+            let tall = (lens * 0.5).tan();
+            for (x, y) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.), (-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
+                let way = camera.rotation * Vec3::new(x * tall * 16. / 9., y * tall, -1.);
+                let (mut near, mut far) = (0_f32, f32::MAX);
+                for a in 0..3 {
+                    let (one, two) = ((low[a] - eye[a]) / way[a], (high[a] - eye[a]) / way[a]);
+                    (near, far) = (near.max(one.min(two)), far.min(one.max(two)));
+                }
+                assert!(near <= far, "step {frame}, the picture's ({x}, {y}): past the rock's box {low} to {high} ({} across), eye {eye} on {look}, lens {}", high - low, lens.to_degrees());
+            }
+        }
     }
 
     #[test]
@@ -914,18 +1138,39 @@ mod moves_stage_tests {
         app.update();
         app.update();
         let mut warm = app.world_mut().query_filtered::<(&MadeModel, &Transform), With<WarmModel>>();
-        let found: Vec<_> = warm.iter(app.world()).collect();
-        assert_eq!(found.len(), 1, "once, not every picture");
-        assert!(found[0].0.looks.contains_key("vine"), "with its own materials");
-        assert!(found[0].0.clip.is_none() && found[0].1.scale.max_element() < 0.01, "unseen");
+        app.insert_resource(super::super::title_gate::PipelinesIdle(false));
+        // Its scene comes later than it is asked for: until then nothing of it is drawn, and it is not taken away.
+        for _ in 0..2 * WARM_MODEL_PICTURES {
+            app.update();
+        }
+        assert_eq!(warm.iter(app.world()).count(), 1, "taken away ahead of its parts");
+        let mut roots = app.world_mut().query_filtered::<Entity, With<WarmModel>>();
+        let root = roots.single(app.world()).expect("one");
+        app.world_mut().spawn((Mesh3d::default(), ChildOf(root)));
         for _ in 0..WARM_MODEL_PICTURES {
             app.update();
         }
+        assert!(warm.iter(app.world()).count() == 1 && app.world().resource::<HeldModels>().1.is_empty(), "a pipeline is still being built: not in hand");
+        app.world_mut().resource_mut::<super::super::title_gate::PipelinesIdle>().0 = true;
+        app.update();
+        app.update();
+        assert!(app.world().resource::<HeldModels>().1.contains("models/vine.glb"), "in hand");
         assert_eq!(warm.iter(app.world()).count(), 0, "taken away again");
     }
 
     /// BUG-5e1a7c64: JUMP KICK's foot was unseen for its whole life at its first use (a reading of the film's log: two views short
     /// of a pipeline through the hit, none ahead of the move or after it). The move's model is among those warmed.
+    #[test]
+    fn a_file_nobody_holds_holds_no_look() {
+        let mut held = HeldModels::default();
+        assert!(!still_coming(&held, "models/wing.glb", false), "nobody holds it");
+        held.0.insert("models/wing.glb".into(), HashMap::new());
+        assert!(still_coming(&held, "models/wing.glb", false));
+        assert!(!still_coming(&held, "models/wing.glb", true), "failed: not coming");
+        held.1.insert("models/wing.glb".into());
+        assert!(!still_coming(&held, "models/wing.glb", false), "in hand");
+    }
+
     #[test]
     fn jump_kick_s_foot_is_among_the_models_warmed() {
         let made = made_move::Made::parse(r#"{"format":1,"move":{"rate":60,"end":133,"steps":[{"at":25,"to":84,"do":"model","handle":11,"file":"ew026_foot_u.gfbmdl"}]},
@@ -1129,6 +1374,22 @@ mod moves_stage_tests {
         assert!(!stage_drawn(false, true, &mut since, card), "gone: the next look counts again");
         assert_eq!(since, None);
     }
+
+    /// BUG-5e1a7bb2 (design/own-shot-refused-design-1231.md): a close-up does not hold its subject whole, and every turned view then
+    /// counted the subject against itself: SKY ATTACK's charge fell to the home view. It takes the smallest turn that clears the
+    /// other body; a body across every turn still sends it home.
+    #[test]
+    fn a_close_up_refused_as_it_stands_is_turned_not_sent_home() {
+        let own = Stand { feet: Vec3::ZERO, height: 1.9, radius: 1.3 };
+        let view = View { eye: Vec3::new(0., 2.5, 5.), look: Vec3::new(0., 1.9, 0.), lens: 34.5 };
+        let about = Vec3::Y * 0.95;
+        assert!(!battle_sight::holds_whole(view, own) && battle_sight::share(view, own.feet, own.radius, own.height) > battle_sight::CROWD, "a close-up");
+        let take = |others: &[Stand]| cut_taken(vec![view], None, own, [own, own], others, &[&[own], others].concat(), &battle_sight::Sight::default(), 0., about, 0.);
+        let between = Stand { feet: Vec3::new(0., 0., 2.5), height: 1.9, radius: 0.15 };
+        assert_eq!(take(&[between]), Taken::Turned(8.));
+        let every: Vec<Stand> = battle_sight::turns().map(|d| Stand { feet: battle_sight::turned(&[view], about, d)[0].eye * Vec3::new(0.5, 0., 0.5), ..between }).collect();
+        assert_eq!(take(&every), Taken::Home, "another body still refuses it");
+    }
 }
 
 /// A mesh particle's mesh for the renderer; it is lit by nothing, its normals serve the fade by the view angle.
@@ -1279,7 +1540,7 @@ fn held_colour([r, g, b, a]: [u16; 4], screen: bool) -> [f32; 4] {
 }
 
 /// What one of the own materials is made from.
-type TwoState = (String, [u32; 2], [u16; 4], [u16; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<[[u32; 4]; 3]>, Option<(String, Option<String>)>, [i16; 2], bool, bool, u32, Option<[u32; 5]>));
+type TwoState = (String, [u32; 2], [u16; 4], [u16; 3], Blend, Combine, bool, u8, [u8; 2], [i16; 15], u8, (u16, Option<[u32; 2]>, Option<[[u32; 4]; 3]>, Option<(String, Option<String>)>, [i16; 2], bool, bool, u32, Option<[u32; 5]>, (bool, bool)));
 
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
@@ -1299,6 +1560,22 @@ pub(super) fn picture_settings(linear: bool, s: &mut ImageLoaderSettings) {
     s.is_srgb = !linear;
     // The game's loader reads a picture without a sampler of its own as nearest (its pixel art): these are smooth pictures.
     s.sampler = bevy::image::ImageSampler::linear();
+}
+
+/// A picture a model's program samples, lying past its edge as `wrap` says; its values as stored: the program does its own sums on them.
+pub(super) fn program_picture(server: &AssetServer, file: &str, wrap: [u8; 2], screen: bool) -> Handle<Image> {
+    server.load_with_settings(format!("letsgo_effects/{file}"), move |s: &mut ImageLoaderSettings| program_settings(wrap, screen, s))
+}
+
+/// As stored, or, for one stored as screen values (`screen`), read as light.
+fn program_settings(wrap: [u8; 2], screen: bool, s: &mut ImageLoaderSettings) {
+    picture_settings(!screen, s);
+    let mode = |w: u8| match w {
+        0 => bevy::image::ImageAddressMode::Repeat,
+        1 => bevy::image::ImageAddressMode::ClampToEdge,
+        _ => bevy::image::ImageAddressMode::MirrorRepeat,
+    };
+    s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..bevy::image::ImageSamplerDescriptor::linear() });
 }
 
 /// The mark of a light's table in the kit's list: let go with the battle's others, and never widened as a grey picture.
@@ -1631,6 +1908,7 @@ pub(super) fn draw(
     let grown: [f32; 2] = std::array::from_fn(|who| body_beside(heights[who], drawn_over[who]));
     held.placed.grow(grown);
     held.placed.take((look.serial, look.turn), m, frame, anchor);
+    held.placed.thrown_for(look.serial, look.turn.into());
     held.hold(look.serial, [points[0], points[1].map(|own| unpushed(own, by))]);
     let still = |who: usize, node: u32| {
         let who = who.min(1);
@@ -1705,6 +1983,8 @@ pub(super) fn draw(
             Projection::Perspective(p) => p.near,
             _ => battle_stage::BATTLE_NEAR,
         };
+        // (an arena's rim: the eye comes in along its sight, the lens widens)
+        let (stood, lens_now) = if battle_strip::in_world() { (stood, lens_now) } else { within_arena(stood, sees, lens_now) };
         // (a move's own solid sheet under the eye: a shake does not take the eye down into it)
         let under = (size != 0.).then(|| sheets_under(&m.sprites_stood(frame, &held.placed, anchor), &m.files, Transform::from_translation(stood).looking_at(sees, Vec3::Y).rotation, stood, near)).flatten();
         *camera.0 = move_view(eye_over(stood + shake, under, near), sees + shake, near, battle_strip::in_world());
@@ -1723,9 +2003,9 @@ pub(super) fn draw(
         _ => (42_f32.to_radians(), 16. / 9.),
     };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
-    let standing = m.models_stood(frame, &held.placed, anchor);
+    let up_now = m.models_stood(frame, &held.placed, anchor);
     for (e, was, _) in &models_up {
-        if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
+        if !up_now.iter().any(|s| s.handle == was.handle && s.file == was.file) {
             c.entity(e).despawn();
         }
     }
@@ -1735,10 +2015,10 @@ pub(super) fn draw(
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         (graphs.add(graph), node, clip)
     };
-    let in_the_world = standing.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
+    let in_the_world = up_now.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
-    for s in standing {
+    for s in up_now {
         let place = model_place(&s, &camera.0, fov);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
@@ -1782,6 +2062,11 @@ pub(super) fn draw(
     // A second light at once (a double's send-out) and the hit's burst: their particles, at their own Pokemon.
     let drawn = drawn.chain([director.player.second_look.as_ref(), director.player.burst.as_ref()].into_iter().flat_map(|l| beside(l, &director, &screen, &catalog)));
     lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, &camera.0, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), (), (&scene_depth.map(|d| d.0.clone()).unwrap_or_default(), MOVES_FADE, false));
+    // A Let's Go move's soft parts thin by the scenery, not by the Pokemon; Diamond's by everything solid.
+    let stood: Vec<(Vec3, f32, f32)> = standing.as_deref().filter(|_| m.lets_go()).map_or_else(Vec::new, |stage| {
+        stage.bodies.iter().filter(|(n, _)| n.is_some()).map(|(_, s)| (s.feet, s.height, s.radius)).collect()
+    });
+    super::made_material::keep_bodies_out(&mut twos, super::made_material::bodies_of(&stood));
 }
 
 /// What a particle's entity is asked for by the query that moves it again.
@@ -1833,7 +2118,8 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
     }
     let tied = tied_order(&sprites);
     let lifted = if world { vec![None; sprites.len()] } else { lifts(&sprites, &tied, &covers, camera) };
-    for (((mut s, files), tied), lifted) in sprites.into_iter().zip(tied).zip(lifted) {
+    let last = under_added(&sprites, &tied, &covers, camera);
+    for ((((mut s, files), tied), lifted), last) in sprites.into_iter().zip(tied).zip(lifted).zip(last) {
         let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
@@ -1970,7 +2256,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                 (v * 64.).round() as i16
             });
             let card = !strip && emitter.mesh.is_none();
-            let state: TwoState = (picture.file.clone(), [s.cell, s.worn_cell], step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()) + 128 * u8::from(emitter.alpha_test > 0.), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8) + 64 * u8::from(emitter.places_on_sheet), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), s.water.map(|w| w.map(|r| r.map(f32::to_bits))), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16), emitter.points_added, emitter.cover, emitter.tone.to_bits(), s.dissolve.map(|([j, k, m], second, own)| [j, k, m, second, own].map(f32::to_bits))));
+            let state: TwoState = (picture.file.clone(), [s.cell, s.worn_cell], step, dark, s.blend, combine, s.screen, lay + 4 * u8::from(s.cut) + 8 * u8::from(s.through) + 16 * u8::from(world) + 32 * u8::from(card) + 64 * u8::from(emitter.alpha_ref.is_some()) + 128 * u8::from(emitter.alpha_test > 0.), worn_as, stands, picture.second.as_ref().map_or(0, |p| p.joined() as u8 + 4 * p.joined_colour() as u8) + 16 * (at_second(places).x as u8 + 2 * at_second(places).y as u8) + 64 * u8::from(emitter.places_on_sheet), ((soft * 100.).round() as u16, s.view_fade.map(|f| f.map(f32::to_bits)), s.water.map(|w| w.map(|r| r.map(f32::to_bits))), light.map(|l| (l.file.clone(), emitter.shine.as_ref().map(|s| s.file.clone()))), push.map(|v| (v * 256.).round() as i16), emitter.points_added, emitter.cover, emitter.tone.to_bits(), s.dissolve.map(|([j, k, m], second, own)| [j, k, m, second, own].map(f32::to_bits)), (emitter.inside, emitter.near)));
             let mut build = || {
                     let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
@@ -1993,17 +2279,16 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
-                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, blend: s.blend, depth: depth.clone(), order: 0. }
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), f32::from(u8::from(emitter.cover)), emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
+                    TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), blend: s.blend, depth: depth.clone(), order: 0. }
             };
-            let over_its_set = ADDED_LAST && s.screen && matches!(s.blend, Blend::Add | Blend::Screen)
-                && files.get(&s.file).is_some_and(|set| set.iter().any(|e| e.blend == Blend::Over && e.order == emitter.order));
+            let over_its_set = last.is_some();
             let material = if s.file_place.is_none() && cover.is_none() && lifted.is_none() && tied.is_none() && emitter.order == 0 && !over_its_set {
                 made.two.entry(state.clone()).or_insert_with(|| twos.add(build())).clone()
             } else {
-                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order) + if over_its_set { 0.005 } else { 0. };
+                let order = order_bias(camera, s.file_place, cover, s.emitter, place.translation) + tied.unwrap_or(0.) + said_bias(emitter.order);
                 // (never under what its set's turn lays it over)
-                let order = lifted.map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
+                let order = lifted.or(last).map_or(order, |to| order.max(to - view_depth(camera, place.translation)));
                 // (to the millimetre: a material is rewritten only where it changes)
                 let at = (order * 1000.).round() as i32;
                 let key = (s.file.clone(), s.emitter, part);
@@ -2136,11 +2421,20 @@ const GLOW_CUT: f32 = 0.40;
 const GLOW_WHITE: f32 = 1.5;
 const GLOW_THRESHOLD_SEEN: f32 = 0.8;
 
+/// BUG-5e1a7bfd (design/hit-covering-order-design-1231, rule 2; D-2293): while a Let's Go move plays with no glow word of its own on the
+/// frame, light past white glows, so a small dark shape inside summed light is taken by it, as PSYBEAM's stars are in Let's Go. The
+/// threshold is white, which one covering part never passes. The strength is a reading, in no file of the game: the least that takes a
+/// star 30 pixels wide in PSYBEAM's white heart, 90 wide, in a picture 720 high.
+const STANDING: f32 = 6.0;
+const STANDING_THRESHOLD: f32 = 1.0;
+/// Over how many of the look's frames the standing glow comes and goes.
+const STANDING_GLIDE: f32 = 12.0;
+
 /// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
 /// settings there is none to change.
 pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res<super::battle_screen::Screen>, mut cameras: Query<&mut Bloom>, mut own: Local<Option<Bloom>>) {
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
-    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| m.seen_by(l.side).glare(m.frame(l.turn, l.t))));
+    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| glow_of(m.seen_by(l.side), l.turn, l.t)));
     for mut bloom in &mut cameras {
         let Some((share, luminance, threshold)) = set else {
             if let Some(was) = own.take() {
@@ -2151,6 +2445,18 @@ pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res
         let was = own.get_or_insert_with(|| bloom.clone()).clone();
         *bloom = glow_set(&was, share, luminance, threshold);
     }
+}
+
+/// The glow of the Let's Go move `made`, `t` seconds into hit `turn`'s look: its own word where one stands on the frame, else the
+/// standing glow, glided in and out over the look's ends. None for a Diamond move: the camera's own.
+fn glow_of(made: &made_move::Made, turn: u8, t: f32) -> Option<(f32, f32, f32)> {
+    let frame = made.frame(turn, t);
+    // (a Diamond move's `glare` step is never read by its game, D-2335)
+    made.glare(frame).filter(|_| made.lets_go()).or_else(|| {
+        let ends = (frame - made.frame(turn, 0.)).min(made.frame(turn, made.secs(turn)) - frame);
+        let share = (ends / STANDING_GLIDE).clamp(0., 1.);
+        (made.lets_go() && share > 0.).then_some((share, STANDING, STANDING_THRESHOLD))
+    })
 }
 
 /// The camera's own glow `was`, as a move's glare sets it over it.
@@ -2181,6 +2487,28 @@ fn tied_order<'a>(sprites: &[(made_move::Sprite, &'a std::collections::HashMap<S
         *at.entry(*place).or_default() += 1;
     }
     sprites.iter().zip(&shared).map(|((s, _), place)| place.filter(|p| at[p] > 1).map(|_| 0.01 * s.emitter as f32)).collect()
+}
+
+/// For each added part of a Diamond move, the view depth it is drawn at or past: 0.005 over the nearest drawn of its set's
+/// covering parts of the same order number; none where its set has none (D-2331). A trail has no one place and counts for none.
+fn under_added(sprites: &[(made_move::Sprite, &HashMap<String, Vec<made_move::Emitter>>)], tied: &[Option<f32>], covers: &HashMap<String, Vec<(usize, f32)>>, camera: &Transform) -> Vec<Option<f32>> {
+    let of = |s: &made_move::Sprite, files: &HashMap<String, Vec<made_move::Emitter>>| files.get(&s.file).and_then(|f| f.get(s.emitter)).filter(|_| ADDED_LAST && s.screen).map(|e| e.order);
+    let mut nearest: HashMap<(&str, i32, Option<(usize, u32, u32)>), f32> = HashMap::new();
+    for ((s, files), tied) in sprites.iter().zip(tied) {
+        let Some(order) = of(s, files) else { continue };
+        let Some(emitter) = files[&s.file].get(s.emitter).filter(|e| e.picture.is_some()) else { continue };
+        if s.blend != Blend::Over || s.lens || !s.strip.is_empty() || shows_nothing(s.rgba[3], s.erode, 1.) {
+            continue;
+        }
+        let place = if emitter.mesh.is_none() { drawn(&emitter.draw, emitter.pivot, false, s, camera.rotation).translation } else { Vec3::from(s.pos) };
+        let cover = cover_of(s, files, emitter, *tied, covers);
+        let at = view_depth(camera, place) + order_bias(camera, s.file_place, cover, s.emitter, place) + tied.unwrap_or(0.) + said_bias(order);
+        nearest.entry((s.file.as_str(), order, s.turn_of)).and_modify(|n| *n = n.max(at)).or_insert(at);
+    }
+    sprites.iter().map(|(s, files)| {
+        let order = of(s, files).filter(|_| matches!(s.blend, Blend::Add | Blend::Screen))?;
+        nearest.get(&(s.file.as_str(), order, s.turn_of)).map(|at| at + 0.005)
+    }).collect()
 }
 
 fn view_depth(camera: &Transform, p: Vec3) -> f32 {
@@ -2299,7 +2627,8 @@ fn mesh_place(pos: Vec3, rotation: Quat, scale: Vec3, [x, y, z]: [f32; 3]) -> Tr
 }
 
 fn mesh_scale(s: &made_move::Sprite) -> Vec3 {
-    if s.screen { Vec3::splat(s.size[0]) } else { Vec3::new(s.size[0], s.size[1], s.deep) }
+    // (every mesh, Diamond's as Let's Go's, D-2337)
+    Vec3::new(s.size[0], s.size[1], s.deep)
 }
 
 /// How a particle's mesh is turned: about the upright, or as its whole start turn says; a stretched one is made along +y and
@@ -2539,6 +2868,17 @@ mod tests {
         assert!((drawn(6, near) - depth(near) - 0.06).abs() < 1e-4, "{}", drawn(6, near));
     }
 
+    /// CRABHAMMER's claw is stored as screen values: its program reads it as light, every other picture as stored.
+    #[test]
+    fn a_programs_screen_picture_is_read_as_light_and_another_as_stored() {
+        let srgb = |screen| {
+            let mut s = bevy::image::ImageLoaderSettings::default();
+            super::program_settings([0, 0], screen, &mut s);
+            s.is_srgb
+        };
+        assert!(srgb(true) && !srgb(false));
+    }
+
     #[test]
     fn the_parts_of_a_stretched_mesh_file_are_drawn_in_the_files_turn() {
         let camera = Transform::from_xyz(1.2, 0.2, 3.4).looking_at(Vec3::new(0., 0.1, 0.4), Vec3::Y);
@@ -2728,6 +3068,60 @@ mod tests {
         }
     }
 
+    /// EARTH POWER's two slab rows as the made file holds them (414.json, design/earth-power-rocks-design-1231.md rule 1), the set at
+    /// its step's 1.5 round a target who faces the user: eight large slabs stand about 2.2 m out and lean in, sixteen small ones steeper.
+    #[test]
+    fn earth_powers_own_slabs_close_in() {
+        use super::{made_move, mesh_turn, stood};
+        use bevy::prelude::{Quat, Vec3};
+        let mesh = r#""draw":"mesh","stands":"way","follows":true,"shape":"circle","radius":[100,100,100],"drag":0.65,"damps_all":true,"duration":2,"every":0,
+            "rotation":2.8798,"rotation_random":2.0,"turn3":[[-2.9671,0],[0,0],[2.8798,2.0]],
+            "mesh":{"pos":[[0,0,0],[1,0,0],[0,0,10]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}"#;
+        let large = mesh.replace("\"drag\":0.65", "\"drag\":0.8");
+        let text = format!(
+            r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":120,"steps":[{{"at":42,"to":96,"do":"particle","handle":1,"file":"f"}},
+              {{"at":42,"to":42,"do":"particle_place","handle":1,"who":1,"node":0,"pos":[0,0,0]}},
+              {{"at":42,"to":42,"do":"particle_scale","handle":1,"scale":[1.5,1.5,1.5],"relative":1}},
+              {{"at":42,"to":53,"do":"move_to","who":1,"toward":1,"node":0,"offset":[0,50,0]}}]}},"files":{{"f":[
+            {{"delay":1,"count":8,"parts":8,"life":60,"speed":10,"size":[30,40,50],"size_random":[0.3,0.3,0.3],"spin_across":[[0.0582,0],[0,0]],
+              "spin_across_keys":[[[0,1],[0.0625,0.8906],[0.125,0.625],[0.1875,0.2969],[0.25,0]],[]],{large}}},
+            {{"delay":3,"count":16,"parts":16,"life":50,"speed":40,"speed_share":0.5,"scatter":[20,20,20],"size":[20,20,30],"size_random":[0.5,0.5,0.5],
+              "spin_across":[[0.1745,0],[0,0]],"spin_across_keys":[[[0,1],[0.0625,0.8906],[0.125,0.625],[0.1875,0.2969],[0.25,0]],[]],
+              "spin_across_keys_low":[[[0,0.5],[0.0625,0.4219],[0.125,0.25],[0.1875,0.0781],[0.25,0]],[]],{mesh}}}]}}}}"#
+        );
+        let made = made_move::Made::parse(&text).expect("the made-up move reads");
+        let way = |s: &made_move::Sprite| stood("way", Quat::IDENTITY, mesh_turn("mesh", s, Quat::IDENTITY, Vec3::Z), s.along) * Vec3::Z;
+        // Section 9.4: the figures that tell the player from the rows. The place is held at 42, the foe then on the ground, and drawn with
+        // the foe where it stands or lifted 0.5 m by the row's own `move_to` (the game's anchor is the live body's).
+        for (frame, lift) in [(58., 0.), (85., 0.), (58., 0.5), (85., 0.5)] {
+            let foe = |y: f32| move |_: usize, _: u32| made_move::Anchor { pos: [0., y, 0.], yaw: std::f32::consts::PI };
+            let mut held = made_move::Stood::default();
+            held.take((1, 0), &made, 42., foe(0.));
+            let slabs = made.sprites_stood(frame, &held, foe(lift));
+            for (emitter, count) in [(0, 8), (1, 16)] {
+                let of: Vec<_> = slabs.iter().filter(|s| s.emitter == emitter).collect();
+                assert_eq!(of.len(), count, "at {frame} lifted {lift}");
+                for s in of {
+                    let long = way(s);
+                    let foot = Vec3::new(s.pos[0], 0., s.pos[2]);
+                    let inward = Vec3::new(long.x, 0., long.z).normalize().dot(-foot.normalize());
+                    assert!(s.pos[1] > -0.3, "at {frame} lifted {lift}: {:?}", s.pos);
+                    if emitter == 0 {
+                        assert!((2.10..2.30).contains(&foot.length()), "at {frame} lifted {lift}: foot {}", foot.length());
+                        assert!(s.pos[1] < 0.02, "at {frame} lifted {lift}: point {}", s.pos[1]);
+                        assert!((0.565..0.644).contains(&long.y), "at {frame} lifted {lift}: up {long}");
+                        assert!(inward > 0.866, "at {frame} lifted {lift}: inward {inward} {long} {foot}");
+                        // (the made row's mesh is 3.0 long and 1.171 wide)
+                        assert!((1.57..2.26).contains(&(3.0 * s.deep)), "at {frame} lifted {lift}: long {}", 3.0 * s.deep);
+                        assert!((0.26..0.53).contains(&(1.171 * s.size[0])), "at {frame} lifted {lift}: wide {}", 1.171 * s.size[0]);
+                    } else {
+                        assert!(inward > 0. && (0.655..0.995).contains(&long.y), "at {frame} lifted {lift}: {long} {foot}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_stretched_mesh_rolls_to_the_eye() {
         use super::{made_move, mesh_turn};
@@ -2901,8 +3295,9 @@ mod tests {
         let mut s = made_move::Made::parse(text).expect("the made-up move reads").sprites(10., |_, _| made_move::Anchor { pos: [0.; 3], yaw: 0. }).remove(0);
         s.screen = false;
         assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
+        // (Diamond's too: D-2337; its air, 600 by 5000 by 600, became a ball under the ground)
         s.screen = true;
-        assert!(mesh_scale(&s).abs_diff_eq(Vec3::ONE, 1e-4), "{:?}", mesh_scale(&s));
+        assert!(mesh_scale(&s).abs_diff_eq(Vec3::new(1., 3., 2.), 1e-4), "{:?}", mesh_scale(&s));
     }
 
     #[test]
@@ -2932,8 +3327,8 @@ mod tests {
         assert_eq!(body_beside(0.63, None), 1.);
     }
         assert_eq!(effect_measure(0.63, Some(0.81)), 0.81);
-        assert_eq!(effect_measure(1.37, Some(1.19)), 1.0);
-        assert_eq!(effect_measure(2.2, Some(2.8)), 1.0);
+        assert_eq!(effect_measure(1.37, Some(1.19)), 1.19);
+        assert_eq!(effect_measure(2.2, Some(2.8)), 2.8);
         assert_eq!(effect_measure(0.63, None), 0.63);
         // the camera's measure stays the drawn height
         assert_eq!((body_measure(0.63), body_measure(1.37)), (0.63, 1.37));
@@ -3542,6 +3937,19 @@ mod tests {
         assert!(drawn.iter().all(|d| (d.3 - d.2).abs() < 1e-4), "nothing is raised: {drawn:?}");
     }
 
+    /// HYPER BEAM's black bolt lies on its young white ball in Let's Go: a covering card with no depth test stays over the white and the
+    /// light listed ahead of it, though it stands farther from the lens (BUG-5e1a7bfd).
+    #[test]
+    fn a_covering_card_with_no_depth_test_lies_over_the_white_and_the_light_listed_ahead_of_it() {
+        let white = r#"{"blend":"over","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let light = r#"{"blend":"add","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let black = r#"{"blend":"over","count":1,"life":60,"size":[50,50,50],"through":true,"follows":true,"radius":[100,100,100],"shape":"points","points":[[0,0,-0.3,0,0,0]],"picture":{"file":"c.png","across":1,"down":1,"frames":1}}"#;
+        let drawn = painted(&sets(&[("f", 0, 1, 0.)], &[("f", vec![white, light, black])]), 20., middle);
+        let of = |row| drawn.iter().find(|d| d.1 == row).unwrap().clone();
+        assert!(of(2).2 < of(0).2 - 0.2, "it stands farther from the lens: {drawn:?}");
+        assert!(of(2).3 > of(0).3 && of(2).3 > of(1).3, "and is painted over both: {drawn:?}");
+    }
+
     /// Both parts test depth: neither writes it, so the set started later lies over (D-2126).
     #[test]
     fn a_later_sets_covering_card_lies_over_an_earlier_sets_covering_mesh_that_stands_nearer() {
@@ -3743,6 +4151,11 @@ mod tests {
 
     /// The orders of the two materials a made-up set of a laid-over and an added card is laid with, over first.
     fn orders_of(screen: bool, added_order: i32) -> (f32, f32) {
+        orders_at(screen, added_order, [0., 0.])
+    }
+
+    /// The same two cards, each `depth` along the eye's line (a larger number is nearer the eye).
+    fn orders_at(screen: bool, added_order: i32, [flame, glow]: [f32; 2]) -> (f32, f32) {
         use bevy::ecs::system::RunSystemOnce;
         let (mut app, depth) = lay_app();
         app.world_mut().run_system_once(move |mut c: Commands, mut kit: ResMut<Kit>, server: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>,
@@ -3750,7 +4163,7 @@ mod tests {
             let picture: made_move::Picture = serde_json::from_str(r#"{"file":"wing.png","across":1,"down":1,"frames":1,"second":{"file":"noise.png","across":1,"down":1,"frames":1}}"#).unwrap();
             let emitter = |blend, order| made_move::Emitter { picture: Some(picture.clone()), blend, order, ..Default::default() };
             let files = std::collections::HashMap::from([("f".to_string(), vec![emitter(Blend::Over, 0), emitter(Blend::Add, added_order)])]);
-            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0.; 3], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
+            let sprite = |n: usize, blend| made_move::Sprite { worn_cell: 0, turn_of: None, water: None, file_place: None, file: "f".into(), emitter: n, pos: [0., 0., [flame, glow][n]], size: [1.; 2], deep: 1., rgba: [1.; 4], cell: 0, turn: 0., blend,
                 second: Some([0.; 3]), combine: Combine::Product, screen, along: None, across: None, turn3: None, cut: false, erode: None, through: false, view_fade: None, lens: false, view: false, behind: false, strip: Vec::new(), strip_wide: Vec::new(), lie: None, apart: None, bend: 1., plus: [0.; 4], dissolve: None };
             let mut made = Made::default();
             lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "effects", [(sprite(0, Blend::Over), &files), (sprite(1, Blend::Add), &files)].into_iter(),
@@ -3769,6 +4182,16 @@ mod tests {
         assert!((added - over - 0.005).abs() < 1e-6, "{over} {added}");
         assert_eq!(orders_of(true, -5), (0., 500.), "a part with its own order keeps it");
         assert_eq!(orders_of(false, 0), (0., 0.01), "Let's Go's sets are as they were: the line's cover order alone, no half step added");
+    }
+
+    /// D-2331 (FLAME WHEEL's yellow glow behind its flames): in a Diamond move a part that adds light is drawn after all the
+    /// covering parts of its set with the same order number, wherever they stand.
+    #[test]
+    fn a_diamond_glow_is_drawn_after_its_sets_flame_however_much_nearer_that_stands() {
+        let (flame, glow) = orders_at(true, 0, [-2., -2.5]);
+        assert!(((-2.5 + glow) - (-2. + flame) - 0.005).abs() < 1e-5, "{flame} {glow}");
+        assert_eq!(orders_at(true, 0, [-2.5, -2.]), (0., 0.), "a glow already nearer is drawn last where it stands");
+        assert_eq!(orders_at(false, 0, [-2., -2.5]).0, 0., "Let's Go's flame is where it was");
     }
 
     #[test]
@@ -4560,6 +4983,116 @@ mod glare_tests {
         assert!(seen(256) >= 1.5, "the ball: {}", seen(256));
         let soft = (256..=456).filter(|&x| (0.5..0.9).contains(&((seen(x).min(1.) - 0.15) / 0.85))).count();
         assert!(soft >= 6, "the fall takes {soft} pixels: {}", row());
+    }
+
+    const WIDE: usize = 512;
+
+    /// The standing glow laid on a square picture made by `light` at each texel.
+    fn under_the_standing_glow(light: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+        let picture: Vec<f32> = (0..WIDE * WIDE).map(|p| light((p % WIDE) as f32 + 0.5, (p / WIDE) as f32 + 0.5)).collect();
+        glowed(&picture, WIDE, &glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD))
+    }
+
+    /// BUG-5e1a7bfd: PSYBEAM's stars, 21 wide in a white heart 64 wide at the film's own size, stayed dark under a glow of 1.5.
+    #[test]
+    fn a_star_in_a_white_heart_is_taken_at_the_films_own_size() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if r <= 10.5 { 0. } else if r <= 32. { 1.75 } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] >= 0.305, "the star's middle: {}", out[256 * WIDE + 256]);
+    }
+
+    /// Grains of SURF's foam run into one band, the water under it stays itself.
+    #[test]
+    fn grains_of_foam_run_together() {
+        let out = under_the_standing_glow(|x, y| {
+            let near = |v: f32, from: f32, count: f32| from + ((v - from) / 14.).round().clamp(0., count - 1.) * 14.;
+            if (x - near(x, 4., 37.)).hypot(y - near(y, 228., 5.)) <= 5. { 1.75 } else { 0.35 }
+        });
+        let (between, under) = (out[249 * WIDE + 263], out[330 * WIDE + 256]);
+        assert!(between >= 0.48 && under <= 0.37, "between the grains {between}, the water under {under}");
+    }
+
+    /// HYPER BEAM's bolt on its young ball stays dark under the standing glow.
+    #[test]
+    fn a_bolt_on_a_young_ball_stays_dark() {
+        let out = under_the_standing_glow(|x, y| {
+            let r = (x - 256.).hypot(y - 256.);
+            if (y - 256.).abs() <= 1.5 { 0. } else if r <= 5. { 1.3 } else if r <= 12. { 1. } else { 0.15 }
+        });
+        assert!(out[256 * WIDE + 256] <= 0.01, "{}", out[256 * WIDE + 256]);
+    }
+
+    fn a_move(game: &str, steps: &str) -> made_move::Made {
+        made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":60,"game":"{game}","steps":[{steps}]}},"files":{{}}}}"#)).expect("reads")
+    }
+
+    /// BUG-5e1a7bfd: PSYBEAM's dark stars stood on its white hit; its file sets no glow.
+    #[test]
+    fn a_lets_go_move_with_no_word_glows_past_white_alone() {
+        let plain = a_move("lgpe", "");
+        for (frame, share) in [(0., None), (6., Some(0.5)), (12., Some(1.)), (30., Some(1.)), (54., Some(0.5)), (60., None)] {
+            assert_eq!(glow_of(&plain, 0, frame / 60.), share.map(|s| (s, STANDING, 1.0)), "frame {frame}");
+        }
+        let set = glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD);
+        assert!(set.intensity > 0. && set.prefilter.threshold == 1.0, "{} {}", set.intensity, set.prefilter.threshold);
+        assert_eq!(glow_of(&a_move("bdsp", ""), 0, 0.5), None, "Brilliant Diamond's keeps the camera's own glow");
+    }
+
+    /// BUG-5e1a7c4e, D-2335: the game never reads a Diamond move's `glare` step.
+    #[test]
+    fn a_diamond_moves_glare_step_does_nothing() {
+        let step = r#"{"at":10,"to":10,"do":"glare","luminance":45,"threshold":0.5}"#;
+        assert_eq!(glow_of(&a_move("bdsp", step), 0, 30. / 60.), None);
+        assert_eq!(glow_of(&a_move("lgpe", step), 0, 30. / 60.), Some((1., 45., 0.5)));
+    }
+
+    #[test]
+    fn a_move_s_own_glow_word_is_untouched_where_it_stands() {
+        let worded = a_move("lgpe", r#"{"at":10,"to":10,"do":"glare","luminance":20,"threshold":0.8},{"at":20,"to":20,"do":"glare","reset":1}"#);
+        for frame in [10., 15., 19.] {
+            assert_eq!(glow_of(&worded, 0, frame / 60.), Some((1., 20., 0.8)), "frame {frame}");
+        }
+        assert_eq!(glow_of(&worded, 0, 30. / 60.), Some((1., STANDING, STANDING_THRESHOLD)), "after its word");
+    }
+
+    /// A disc of `disc` on a field of 0.15, `core` in its middle 40 pixels, a black stroke 8 pixels wide across it.
+    fn stroke(disc: f32, core: f32) -> Vec<f32> {
+        (0..512 * 512)
+            .map(|p| {
+                let (x, y) = ((p % 512) as f32 + 0.5 - 256., (p / 512) as f32 + 0.5 - 256.);
+                let r = x.hypot(y);
+                if r > 100. { 0.15 } else if y.abs() < 4. { 0. } else if r <= 40. { core } else { disc }
+            })
+            .collect()
+    }
+
+    fn standing_glow() -> Bloom {
+        glow_set(&standing(), 1., STANDING, STANDING_THRESHOLD)
+    }
+
+    #[test]
+    fn a_dark_stroke_in_light_summed_past_white_is_taken() {
+        let out = glowed(&stroke(2.5, 2.5), 512, &standing_glow());
+        assert!(out[256 * 512 + 256] >= 0.30, "the stroke's middle: {}", out[256 * 512 + 256]);
+        assert!(out[226 * 512 + 256] >= 2.5, "the light beside it: {}", out[226 * 512 + 256]);
+    }
+
+    /// This does not hold the threshold (0.8 passes it too): `light_at_white_or_under_gets_no_fringe` (the design's test 4) does.
+    #[test]
+    fn a_dark_stroke_on_light_at_white_stays_as_dark_as_today() {
+        let picture = stroke(1.0, 1.25);
+        let (out, today) = (glowed(&picture, 512, &standing_glow()), glowed(&picture, 512, &standing()));
+        assert!(out[256 * 512 + 256] <= today[256 * 512 + 256] + 0.01, "{} against {}", out[256 * 512 + 256], today[256 * 512 + 256]);
+    }
+
+    #[test]
+    fn light_at_white_or_under_gets_no_fringe() {
+        let picture: Vec<f32> = (0..512_u32 * 512).map(|p| if (p % 512).abs_diff(256) < 60 && (p / 512).abs_diff(256) < 60 { 1.0 } else { 0.5 }).collect();
+        let out = glowed(&picture, 512, &standing_glow());
+        let most = out.iter().zip(&picture).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+        assert!(most <= 0.005, "{most}");
     }
 }
 

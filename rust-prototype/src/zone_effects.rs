@@ -19,6 +19,8 @@ pub(super) struct State {
     effects: HashMap<String, made_move::Made>,
     place: String,
     placed: Vec<world_effects::Placed>,
+    /// The rock cells of the zones drawn, as they stand.
+    rocks: Vec<Cell>,
     secs: f32,
 }
 
@@ -27,7 +29,7 @@ pub(super) fn draw(
     mut c: Commands,
     s: Res<Simulation>,
     zones: Option<Res<ZoneScenes>>,
-    (screen, ship): (Res<super::battle_screen::Screen>, Option<Res<super::ss_anne_screen::ShipDraw>>),
+    (screen, ship, ferry): (Res<super::battle_screen::Screen>, Option<Res<super::ss_anne_screen::ShipDraw>>, Option<Res<super::ferry_screen::FerryDraw>>),
     time: Res<Time>,
     mut kit: ResMut<super::move_kit::Kit>,
     server: Res<AssetServer>,
@@ -59,11 +61,9 @@ pub(super) fn draw(
     let place = format!("{} {part}", map.id);
     if state.place != place {
         state.place = place;
-        state.placed = if map.heights.is_empty() {
-            Vec::new()
-        } else {
-            super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).into_iter().flat_map(|(zone, offset): (String, Cell)| world_effects::placed(folder, &zone, offset)).collect()
-        };
+        let zones: Vec<(String, Cell)> = if map.heights.is_empty() { Vec::new() } else { super::zone_scene::shown(map, s.world.laid.as_deref(), s.game.position).into_iter().collect() };
+        state.placed = zones.iter().flat_map(|(zone, offset)| world_effects::placed(folder, zone, *offset)).collect();
+        state.rocks = zones.iter().flat_map(|(zone, offset)| world_effects::rocks(folder, zone, *offset)).collect();
         for p in state.placed.iter().filter(|p| !state.effects.contains_key(&p.name)) {
             warn!("[effects] {} is placed here and is not in effects.json: not drawn", p.name);
         }
@@ -73,8 +73,13 @@ pub(super) fn draw(
     let near = |p: &&world_effects::Placed| !screen.active && (p.at[0] - s.displayed.x).hypot(p.at[2] - s.displayed.z) <= REACH;
     // (the S.S. ANNE's smoke moves with her: not a zone's row)
     let ship = ship.as_ref().filter(|_| !screen.active);
-    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref())).chain(ship.and_then(|ship| ship.sheen.as_ref()));
-    let age = ship.map_or(0., |ship| ship.age);
+    // (her foam is not drawn over a rock's cell)
+    let sheen = ship.and_then(|ship| ship.sheen.clone()).map_or_else(Vec::new, |sheen| firered_native_prototype::ss_anne_scene::sheets_held(sheen, &state.rocks));
+    let smoke = ship.and_then(|ship| ship.smoke.as_ref()).into_iter().chain(ship.and_then(|ship| ship.water.as_ref())).chain(sheen.iter());
+    // (the crossing's water, never at once with the S.S. ANNE's)
+    let ferry = ferry.as_ref().filter(|f| !screen.active && !f.wake.is_empty());
+    let age = ferry.map_or_else(|| ship.map_or(0., |ship| ship.age), |f| f.age);
+    let smoke = smoke.chain(ferry.into_iter().flat_map(|f| f.wake.iter()));
     let timed = world_effects::timed(state.placed.iter().filter(near), smoke, state.secs, age);
     let sprites = timed.filter_map(|(p, secs)| Some((p, secs, state.effects.get(&p.name)?))).flat_map(|(p, secs, effect)| {
         world_effects::sprites(effect, secs, p).into_iter().map(move |sprite| (sprite, &effect.files))
