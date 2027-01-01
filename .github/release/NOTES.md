@@ -1,4 +1,4 @@
-## FireRed Reforged 3D 2.3.2 for Windows
+## FireRed Reforged 3D 2.3.3 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 2.0.0 rebuilds Kanto on Let's Go's own towns, routes, caves and rooms. The whole story is in it, from Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO.
 
@@ -28,22 +28,11 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in 2.3.2: Curved cave walls and quicker doors
+### What's new in 2.3.3: A way out of a corner in Celadon Gym
 
-The rock of caves and cliffs looks more like Let's Go's, and going through doors is quicker and smoother. The main changes since the last release:
+A fix release for a corner of CELADON's Gym that held RED for good, with a few more mends. The main changes since the last release:
 
-- Most cave walls in the SEVII ISLANDS turn in curves instead of sharp corners, with whole rock edges beside the paths and the water.
-- The dark ways out of those caves are rounded openings in the rock, not flat black shapes.
-- In MT. MOON and other caves, the low rows of stones by the paths look like stone instead of flat dirt.
-- Cliff edges on the routes and in VIRIDIAN FOREST show their rock, as in Let's Go.
-- The first doors after starting the game no longer leave you in the black for seconds.
-- RED waits on the step while a house door swings open, and you can walk into any part of a double door.
-- In VIRIDIAN you see the nurse face to face over her counter, also after a lost battle.
-- The egg on the 3D REMAKER's desk in Celadon is new: bigger, brightly spotted, and kept under a glass bell in a gold cage.
-- The S.S. ANNE has foam at her hull.
-- Moves: WRAP, DIG, SOLAR BEAM, HAMMER ARM and PSYBEAM look more like the games they come from, and EXPLOSION is no longer hidden behind a rock.
-- A legendary Pokemon stays in sight after you win or flee, until the screen has gone black.
-- MOLTRES on MT. EMBER is fought among bare rock, not on a green meadow.
-- In VIRIDIAN CITY and on ROUTE 12 you can walk on where a tree stood that you CUT.
-- Little heaps of snow and sand no longer hang over the edge of a step.
-- Cave gateways out of doors fade into the dark instead of standing flat black.
+- In the lower right of CELADON's Gym, a ledge let RED hop into a corner he could never leave. The ledge now faces the other way: nobody gets stuck, and anyone standing in there can hop out.
+- The guests of CELADON's restaurant and the man in a VERMILION house sit on their chairs, no longer on thin air beside them.
+- TANOBY KEY's sand covers its floor again.
+- The truck by the S.S. ANNE rolls on turning wheels when you push it.
