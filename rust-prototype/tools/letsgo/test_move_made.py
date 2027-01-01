@@ -154,6 +154,26 @@ def test_setup_reads_the_attack_file_of_a_two_turn_move(monkeypatch):
     assert made.SEQUENCES + '/ew291_attack' in want and made.SEQUENCES + '/ew291' in want
 
 
+def test_setup_reads_what_an_attack_file_names_beyond_the_moves_own(monkeypatch, tmp_path):
+    prefabs = 'Data/StreamingAssets/AssetAssistant/Effects/effect/prefab/battle/'
+    files = {made.SEQUENCES + '/ew291', made.SEQUENCES + '/ew291_attack', prefabs + 'ef_common_dust'}
+
+    class Game:
+        def __init__(self):
+            self.files = files
+
+        def list(self, prefix):
+            return sorted(p for p in files if p.startswith(prefix))
+
+    def commands(number):
+        named = 'a/ef_common_dust.ptcl' if number == 'ew291_attack' else 'a/ew291_own.ptcl'
+        return [{'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': [named]}]},
+                 'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}]
+
+    monkeypatch.setattr(made, 'listed', lambda game: (291,))
+    assert made.needed_bd_worn(Game(), str(tmp_path), commands) == [prefabs + 'ef_common_dust']
+
+
 def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_that_does_not_read_is_left_out(tmp_path):
     from PIL import Image
     command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},

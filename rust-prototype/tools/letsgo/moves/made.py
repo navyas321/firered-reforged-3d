@@ -2342,6 +2342,14 @@ def sequence_of(romfs):
     return commands
 
 
+def sequences_of(game):
+    """The sequences Setup converts: every move's by its number, its strike's by name where it has two turns, and the weathers'."""
+    numbers = list(listed(game))
+    strikes = bd_strikes([p.rsplit('/', 1)[-1] for p in game.list(SEQUENCES + '/')])
+    return numbers + ['ew%03d_attack' % n for n in sorted(strikes.intersection(numbers))] + [n for n in WEATHER_SEQUENCES
+                                                                                           if SEQUENCES + '/' + n in game.files]
+
+
 def needed_bd_worn(game, romfs, commands=None):
     """The particle systems the moves name beyond their own (another move's, a common one), to be read once `needed_bd`'s files lie
     under `romfs`. A name is matched whatever its letters' case, as the game's files spell them."""
@@ -2350,7 +2358,7 @@ def needed_bd_worn(game, romfs, commands=None):
     if commands is None:
         commands = sequence_of(romfs)
     want = set()
-    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
+    for number in sequences_of(game):
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
@@ -2373,7 +2381,7 @@ def needed_bd_waves(game, romfs, commands=None):
         commands = sequence_of(romfs)
     there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
     want = set()
-    for number in list(listed(game)) + [n for n in WEATHER_SEQUENCES if SEQUENCES + '/' + n in game.files]:
+    for number in sequences_of(game):
         try:
             steps = bd.convert(commands(number), number)['steps']
         except Exception:                               # the move is said and left when it is made
