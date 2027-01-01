@@ -1,0 +1,1 @@
+{"id": "gym-one-ledge-each", "areas": ["t007gym01"], "changes": "Each one-way step of the Gym is one cell deep, where its floor falls, and the ends of its rail are no steps", "gains": "ERIKA is reached by cutting one tree, and every one-way step of her Gym can be jumped", "at": "2.3.3"}
