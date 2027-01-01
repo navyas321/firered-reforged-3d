@@ -5340,6 +5340,30 @@ mod glare_tests {
 mod onlooker_view_tests {
     use super::*;
 
+    /// BUG-5e1a7c9a (D-2345): people watching stay in view through a move, but one whose body the move's own model passes through is
+    /// away while the move's file has the trainers away, and back with them (VICE GRIP's pincer through Route 1's boy).
+    #[test]
+    fn an_onlooker_a_moves_model_passes_through_is_away_while_the_trainers_are() {
+        let feet = Vec3::new(2., 0., 1.);
+        let arm = (Vec3::new(1.8, 0.5, 0.9), Vec3::new(2.4, 0.9, 1.1));
+        assert!(passes_through(arm.0, arm.1, feet));
+        let off = Vec3::X * 1.6;
+        assert!(!passes_through(arm.0 + off, arm.1 + off, feet), "a metre off his body");
+        assert!(!passes_through(arm.0 + Vec3::Y * 2., arm.1 + Vec3::Y * 2., feet), "over his head");
+        assert!(!passes_through(Vec3::new(0., -0.05, 0.), Vec3::new(4., 0.05, 2.), feet), "a patch of ground under his feet");
+        assert!(!passes_through(Vec3::new(-20., 0., -20.), Vec3::new(20., 12., 20.), feet), "a move's own dome about the whole field");
+
+        let who = Entity::from_raw_u32(7).expect("an entity");
+        // The trainers are away from 20 to 160; the model is in him from 28 to 35.
+        let mut passed = Passed::default();
+        let seen: Vec<bool> = (0..200).map(|f| !passed.away(who, !(20..160).contains(&f), || (28..35).contains(&f))).collect();
+        assert!(seen[10] && !seen[30] && !seen[100] && seen[160] && seen[190], "{:?}", [10, 30, 100, 160, 190].map(|f| seen[f]));
+        let mut clear = Passed::default();
+        assert!((0..200).all(|f| !clear.away(who, !(20..160).contains(&f), || false)), "one a metre off is never hidden");
+        let mut wordless = Passed::default();
+        assert!((0..200).all(|f| !wordless.away(who, true, || (28..35).contains(&f))), "a move without the word hides nobody");
+    }
+
     /// BUG-5e1a7c0a: the cameras a made move cuts to are asked of those who watch: the foe's shot lies at the foe, from either side.
     #[test]
     fn a_made_moves_camera_is_asked_from_both_sides() {
