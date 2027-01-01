@@ -2119,7 +2119,7 @@ def faces(zone, tops, row=None, in_water=None):
 
     capped_ = cave and bool(row) and row('lid') == 'cave'
     GROUNDS = {role for _, role in half.values()} - {'lid', 'pit', 'out', 'plank'}
-    stood_low, stands, mixed = {}, {}, {}
+    stood_low, stands, mixed, even, joined = {}, {}, {}, {}, {}
     gaps_ = {(n[0], n[1]) for n in zone.get('notches', ())}
     if capped_:
         for x, z in sorted({(i // 2, j // 2) for (i, j), (_, r) in half.items() if r == 'lid'}):
@@ -2142,6 +2142,7 @@ def faces(zone, tops, row=None, in_water=None):
                 feet = [level(o, v[1]) for v in points for o in near_ + [ring_a[2], ring_b[2]]
                         if v[0] - 1 <= o[0] <= v[0] and v[1] - 1 <= o[1] <= v[1] and half[o][0] < h_ - EDGE]
                 if max(feet) - min(feet) < EDGE:
+                    even[vx + a, vz + b] = ((a, b), ring_a, ring_b, points, h_, min(feet))
                     continue
                 stands.update({v: min((min(feet), h_), stands.get(v, (9e9, h_))) for v in points})
                 mixed[vx + a, vz + b] = ((a, b), ring_a, ring_b)
@@ -2150,6 +2151,11 @@ def faces(zone, tops, row=None, in_water=None):
                 points = [(w[0] - a, w[1] + b), (w[0] - a, w[1]), (w[0] - a, w[1] - b), (w[0], w[1] - b), (w[0] + a, w[1] - b)]
                 least = min(stands[v][0] for v in points)
                 stands.update({v: (least, stands[v][1]) for v in points})
+        for w, (ab, ring_a, ring_b, points, h_, low_) in sorted(even.items()):      # a corner of one floor whose foot ends on such a turn's lower one
+            ends = [v for v in (points[0], points[-1]) if v in stands and abs(stands[v][1] - h_) < EDGE and stands[v][0] < low_ - EDGE]
+            if ends and not any(v in stands for v in points[1:-1]):
+                joined[w] = {v: stands[v][0] for v in ends}, low_
+                mixed[w] = (ab, ring_a, ring_b)
     def corner(q, vi, vj):
         """The height of quarter `q` at the lattice point (vi, vj): a cave's mass comes down there to the lowest quarter round the point."""
         here = level(q, vj)
@@ -2473,6 +2479,8 @@ def faces(zone, tops, row=None, in_water=None):
         for v, h in sorted(level_at.items()):
             seen_ = lambda w: level_low[w][0] if w in level_low and level_low[w][1] > h + EDGE else level_at.get(w)
             near = {(a, b): seen_((v[0] + a, v[1] + b)) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b}
+            ends_, low_ = joined.get(v, ({}, None))
+            near.update({(u[0] - v[0], u[1] - v[1]): low_ for u in ends_})      # (read at its own floor: the low end is arcs()'s)
             if any(n is None for n in near.values()) or not all(half[q][1] == 'lid' for q in quarters(v)):
                 continue
             s = {k: sign(n - h) for k, n in near.items()}
@@ -2501,6 +2509,8 @@ def faces(zone, tops, row=None, in_water=None):
                 # foot turns on rock, else the place's plain floor (ice, thin ice and growth end on their own cells)
                 ground, floor_ = {half[q][1] for q in quarters(corner)} - {'lid'}, added_cells.PLAIN.get(zone.get('kind'), 'ground')
                 outer[v] = ((a, b), near[-a, -b], h, None if v in mixed else 'lid' if not ground else ground.pop() if len(ground) == 1 and ground <= {floor_, 'sand', 'pale', 'bed'} else floor_)
+                if ends_:
+                    outer[v] += ((ends_.get((v[0] + a, v[1] - b), near[-a, -b]), ends_.get((v[0] - a, v[1] + b), near[-a, -b])),)
                 if in_water is not None and (outer[v][3] == 'bed' or v in mixed and half[mixed[v][1][0]][1] in ('bed', 'waterfall') and half[mixed[v][2][0]][1] in ('bed', 'waterfall')
                                                 and 'bed' in (half[mixed[v][1][0]][1], half[mixed[v][2][0]][1])):
                     in_water[(v[0] - 1) // 2, (v[1] - 1) // 2] = (a, b)
@@ -2659,6 +2669,7 @@ def faces(zone, tops, row=None, in_water=None):
             g2, q2 = (g[0] + e[0], g[1] + e[1]), (q[0] + e[0], q[1] + e[1])
             if half.get(q2, (0, ''))[1] == 'lid' and g2 in half and half[g2][0] < half[q2][0] - EDGE:
                 risers(P(p), (P(p)[0] + inn[0] / 2, P(p)[1] + inn[1] / 2), high_of(g2, p), high_of(g, p), e)
+    climbed, climbs = set(), flights(zone)
     for k, ((a, b), ring_a, ring_b) in mixed.items():
         if k not in outer:
             continue
@@ -2672,6 +2683,15 @@ def faces(zone, tops, row=None, in_water=None):
                 run_on(g1, n1, n2, inn, 2)
             else:
                 y = [high_of(g0, V), high_of(g0, n1), high_of(g1, n1), high_of(g1, n2)]
+                climb = any((g[0] // 2, g[1] // 2) in climbs for g in (g0, g1)) and V in stands and all(abs(half[g][0] - stands[V][0]) < EDGE for g in (ring_b if ring_o is ring_a else ring_a)[:2])
+                if climb:      # a flight keeps its own straight side: the lower floor lies between it and the turned rock
+                    climbed.add(k)
+                    lo = stands[V][0]
+                    for p_, o_, yp, yo in ((V, n1, y[0], y[1]), (n1, n2, y[2], y[3])):
+                        coursed_([up_(p_, lo), up_(p_, yp)], [up_(o_, lo), up_(o_, yo)], inn)
+                    e = P(n2), (P(n2)[0] + inn[0] / 2, P(n2)[1] + inn[1] / 2)
+                    risers(*e, lo, y[3], (-along_[0], -along_[1]))
+                    y = [lo] * 4
                 flat(half[g0][1], up_(V, y[0]), up_(n1, y[1]), up_(M, y[1]))
                 flat(half[g1][1], up_(n1, y[2]), up_(n2, y[3]), up_(C_, y[3]), up_(M, y[2]))
             for n_, g_, h__ in ((n1, g0, g1), (n2, g1, ring_o[2])):
@@ -2679,7 +2699,7 @@ def faces(zone, tops, row=None, in_water=None):
                     y_, z_ = high_of(g_, n_), high_of(h__, n_)
                     e = along_ if y_ > z_ else (-along_[0], -along_[1])
                     risers(P(n_), (P(n_)[0] + inn[0] / 2, P(n_)[1] + inn[1] / 2), min(y_, z_), max(y_, z_), e)
-        for n, (t0, t1) in enumerate(() if tier else ((V, M), (M, C_))):
+        for n, (t0, t1) in enumerate(() if tier or k in climbed else ((V, M), (M, C_))):
             ga, gb = ring_a[n], ring_b[n]
             ha = [high_of(ga, (V[0], V[1] + b * (n + e))) for e in (0, 1)]
             hb = [high_of(gb, (V[0] + a * (n + e), V[1])) for e in (0, 1)]
@@ -2936,10 +2956,11 @@ def arcs(shapes, inner, outer):
     for n, piece in enumerate(shapes.get('lid', ())):
         tops.setdefault(frozenset(key(p) for p in piece), []).append(n)
     lids_gone = set()
-    for (wi, wj), ((a, b), low, high, ground) in sorted(outer.items()):
+    for (wi, wj), ((a, b), low, high, ground, *ends) in sorted(outer.items()):
+        low0, low4 = ends[0] if ends else (low, low)      # the foot's two ends: one of them under the floor, on the next turn's foot
         at = lambda i, j, h: (i / 2, h, j / 2)
         w, c, v = at(wi, wj, high), at(wi + a, wj + b, high), at(wi - a, wj - b, low)
-        n1, f0, n2, f4 = at(wi, wj - b, low), at(wi + a, wj - b, low), at(wi - a, wj, low), at(wi - a, wj + b, low)
+        n1, f0, n2, f4 = at(wi, wj - b, low), at(wi + a, wj - b, low0), at(wi - a, wj, low), at(wi - a, wj + b, low4)
         c0, c4 = at(wi + a, wj, high), at(wi, wj + b, high)
         want = [(frozenset((key(n1), key(v))), frozenset((key(w),))), (frozenset((key(v), key(n2))), frozenset((key(w),))),
                 (frozenset((key(n1), key(f0))), frozenset((key(w), key(c0)))), (frozenset((key(n2), key(f4))), frozenset((key(w), key(c4))))]
@@ -2951,6 +2972,7 @@ def arcs(shapes, inner, outer):
         lids_gone.add(lid[0])
         centre, first, last = (c[0], c[2]), (0.0, -float(b)), (-float(a), 0.0)
         foot, crest = ring(centre, first, last, 2 * LEAN, low), ring(centre, first, last, LEAN, high)
+        foot = [(x, round(low0 + (low4 - low0) * n / CHORDS, 4), z) for n, (x, _, z) in enumerate(foot)]
         us = along(crest)
         forward = key(sides[found[2][0]][0][0]) == key(f0)      # the slope beside the hip runs from the arc's first line on
         made = []
