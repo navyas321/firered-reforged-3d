@@ -898,6 +898,18 @@ def rock_field(zone, way=None):
     for x, z, side in zone.get('slants', ()):      # behind a slanting coast's cell FireRed draws the cliff's rocky crest (BUG-5e1a7c46)
         if (x + side, z) in out:
             out[x + side, z] = (out[x + side, z][0], 'rock')
+    # last, the terraces between FireRed's lines (BUG-5e1a7bc1): not the gate's rock, floors and legs, nor a cell a thing or a way is put on
+    terraces = rock_terraces(zone, {**tops, **{c: v[0] for c, v in out.items()}})
+    if terraces:
+        stays = kept_cells(zone, cells, heights, out) | gate_rock | {(c[0], c[1]) for c in (*zone.get('gate_floors', ()), *zone.get('gate_legs', ()))}
+        for c, high in terraces.items():
+            if c in stays:
+                continue
+            if c in tops:
+                tops[c] = high
+            elif c in out:
+                out[c] = (high, out[c][1])
+        worn_rock(tops, out)
     return tops, out
 
 

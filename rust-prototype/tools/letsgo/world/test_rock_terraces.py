@@ -108,3 +108,36 @@ def test_sevaults_two_places_follow_the_drawn_lines():
 def test_four_islands_rows_climb_in_three_low_steps():
     z, now, new = real('four_island')
     assert [({**now, **new})[x, 14] for x in (41, 42, 43)] == [0.81, 1.31, 1.81]
+
+
+PLACES = ('sevault_canyon', 'four_island', 'kindle_road', 'sevault_canyon_entrance', 'cape_brink')
+
+
+def laid_heights(z):
+    """{half cell: height} of the place's drawn ground."""
+    return {q: v[0] for q, v in made_ground.surface(made_ground.laid(z), {}).items()}
+
+
+def test_the_heights_are_laid_on_the_rock():
+    z = zone(['.#######', '.#######'], [' 4444555', ' 4444555'])
+    tops, faces = made_ground.rock_field(z)
+    assert [faces[x, 0][0] for x in range(1, 8)] == [0.5, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0]
+
+
+@NEEDS_WORLD
+@pytest.mark.parametrize('place', PLACES)
+def test_no_walked_cell_beside_a_new_height_moves(place):
+    z, _, _ = real(place)
+    plain = {k: v for k, v in z.items() if k != 'rock_lines'}
+    before, after = laid_heights(plain), laid_heights(z)
+    walked = lambda x, v: 0 <= v < z['height'] and 0 <= x < z['width'] and z['cells'][v][x] not in '#~ '
+    old, new = (made_ground.rock_field(a) for a in (plain, z))
+    high = lambda field: {**field[0], **{c: f[0] for c, f in field[1].items()}}
+    old, new = high(old), high(new)
+    changed = {c for c in new if abs(new[c] - old.get(c, new[c])) > 0.01}
+    assert changed
+    beside = {(x + a, v + b) for x, v in changed for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)) if walked(x + a, v + b)}
+    moved = sorted(c for c in beside for q in ((2 * c[0] + i, 2 * c[1] + k) for i in (0, 1) for k in (0, 1))
+                   if q in before and abs(before[q] - after.get(q, -99)) > 0.001)
+    assert moved == [], 'walked cells beside new rock heights whose own height moved'
+    print('%s: %d walked cells beside a new height: %s' % (place, len(beside), sorted(beside)))
