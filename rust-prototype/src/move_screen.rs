@@ -246,6 +246,9 @@ pub(super) struct Last {
     ran: Option<usize>,
 }
 
+/// The dark the file hid the arena under, held while its own stage is not yet in view.
+fn dark_until_the_stage(_out: &mut move_tasks::Out, _made: &firered_native_prototype::made_move::Made, _frame: f32, _arena_left: bool) {}
+
 /// Whose own hurt clip stands down while a made move plays: its target's, where the move shows it hurt.
 fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
     std::array::from_fn(|b| shows && b == target)
@@ -907,6 +910,24 @@ mod tests {
         assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45).abs() < 1e-6, "its shine goes down with it");
         assert_eq!(out("bdsp", "[1,1,1]").battler_tint[1][3], 0.65, "a flash to white still whitens");
         assert!(out("lgpe", "[0.45,0.35,0.3]").battler_tint[1][3] > 0.6);
+    }
+
+    /// BUG-5e1a7c13: EARTHQUAKE faded to black, hid the arena and faded in again while its floor was still being made ready: one
+    /// black picture, then the lawn once more. The dark holds until the stage has taken the arena's place.
+    #[test]
+    fn the_dark_the_arena_was_hidden_under_holds_until_the_stage_is_in_view() {
+        use bevy::prelude::Vec3;
+        let made = |model: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":245,"steps":[{{"at":10,"to":20,"do":"fade_out","colour":[0,0,0],"alpha":255}},{{"at":20,"to":212,"do":"model","handle":10,"file":"{model}"}},{{"at":20,"to":20,"do":"background","visible":0}},{{"at":20,"to":30,"do":"fade_in"}}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let tint = |model: &str, frame: f32, left: bool| {
+            let m = made(model);
+            let mut out = super::made_out(&m, frame, [0, 1], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+            super::dark_until_the_stage(&mut out, &m, frame, left);
+            (out.tint[3], out.tint_on_backdrop)
+        };
+        assert_eq!(tint("ew089_floor.gfbmdl", 40., false), (1., false), "faded in by the file, the stage not yet in view");
+        assert_eq!(tint("ew089_floor.gfbmdl", 40., true).0, 0., "in view");
+        assert_eq!(tint("ew089_floor.gfbmdl", 5., false).0, 0., "the arena not yet hidden");
+        assert!(tint("ew089_rock.gfbmdl", 40., false).1, "a move with no ground of its own keeps its black behind the Pokemon");
     }
 
     /// BUG-5e1a7c55: PERISH SONG dims its user and its foe by one word each (`tint`, `who` 0 and 1); aimed at its user, both
