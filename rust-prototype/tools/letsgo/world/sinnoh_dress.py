@@ -375,7 +375,10 @@ def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
     under FireRed's own wall-over-floor ratio of the place's tileset (dress.json `wall_over_floor`) by more than a tenth: Tanoby Key's stood
     at 0.65 of its second floor where FireRed's is 0.96 (BUG-5e1a7c6d). No pixel goes past 255."""
     with open(make_zone.DRESS, encoding='utf-8') as f:
-        want = json.load(f)['wall_over_floor'].get(zone.get('tileset'))
+        table = json.load(f)
+    # a cave with FireRed's own colours takes them over the set's floor (make_zone.cave_colours), not one number
+    coloured = 'face' in table.get('cave_colours', {}).get(name, {})
+    want = coloured or table['wall_over_floor'].get(zone.get('tileset'))
     listed = next((f for f in (os.path.join(world, 'models', name + end) for end in ('.letsgo.json', '.json')) if os.path.isfile(f)), None)
     if not want or zone.get('kind') != 'cave' or not listed:
         return {}
@@ -383,7 +386,7 @@ def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
         rows = [p for p in json.load(f).get('pieces', []) if p.get('dress') == 'wall' and not state(p)]
     if not rows:
         return {}
-    sand = make_zone.want_over_sand(zone)
+    sand = None if coloured else make_zone.want_over_sand(zone)
     if sand:      # the floor seen is Let's Go's own sand, not the set's (BUG-5e1a7c6d: Tanoby Key's walls stood at half its sand)
         with open(listed, encoding='utf-8') as f:
             floor = make_zone.sand_light(world, json.load(f).get('pieces', []))
@@ -396,8 +399,12 @@ def lit_walls(world, name, zone, pieces, mesh_of, picture_of):
     light = lambda rgb: 0.2126 * rgb[..., 0].mean() + 0.7152 * rgb[..., 1].mean() + 0.0722 * rgb[..., 2].mean()
     # the made ice of a snowed place names no picture of a set's: its own picture is read (BUG-5e1a7c6f: it stopped Icefall's four places)
     worn = made_ice.floor_picture() if material.get('made_ice') else shown(dict(material, ground=True), picture_of)[0]
-    floor = light(numpy.asarray(worn.convert('RGB'), float))
-    return make_zone.lifted_walls(world, rows, floor, want)
+    pixels = numpy.asarray(worn.convert('RGB'), float)
+    if coloured:
+        floor = [float(make_zone.in_light(pixels[..., c]).mean()) for c in range(3)]
+        made = make_zone.cave_colours(world, dict(zone, zone=name), rows, floor)
+        return {json.dumps(r, sort_keys=True): new for r, new in zip(rows, made) if new != r}
+    return make_zone.lifted_walls(world, rows, light(pixels), want)
 
 
 def as_model(drawn, picture_of, folder):

@@ -727,3 +727,23 @@ def test_a_sand_floored_cave_s_second_dress_walls_are_measured_against_its_sand(
     set_floor = lambda p: Image.new('RGBA', (8, 8), (100, 100, 100, 255))      # 90 stood at 0.9 of it: left
     out = sinnoh_dress.lit_walls(str(tmp_path), 'tanoby_key', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__, set_floor)
     assert list(out) == [json.dumps(wall, sort_keys=True)]
+
+
+def test_an_added_cave_s_second_dress_walls_take_fire_red_s_colours_over_the_set_s_floor(tmp_path):
+    """BUG-5e1a7c4c: one number turns no hue, and under the second dress the floor is the set's. LINEAR LIGHT, colour by colour."""
+    from test_make_zone import sand_glb
+    (tmp_path / 'models').mkdir()
+    wall = sand_glb(tmp_path, 'wall', 'CliffTex01', 'cliff001', 150, 'wall')
+    (tmp_path / 'models' / 'altering_cave.json').write_text(json.dumps(dict(pieces=[wall])), encoding='utf-8')
+    zone = dict(zone='altering_cave', kind='cave', tileset='rock_tunnel')
+    out = sinnoh_dress.lit_walls(str(tmp_path), 'altering_cave', zone, [piece('P_D_004_Floor_01_1F_02', 1)], MESHES.__getitem__,
+                                 lambda p: Image.new('RGBA', (8, 8), (130, 110, 80, 255)))
+    row = out[json.dumps(wall, sort_keys=True)]
+    data = (tmp_path / row['model']).read_bytes()
+    j = json.loads(data[20:][:struct.unpack_from('<I', data, 12)[0]])
+    with open(tmp_path / 'pieces' / j['images'][j['textures'][0]['source']]['uri'], 'rb') as f:
+        pixels = sinnoh_dress.make_zone.mips.rgba(f.read())
+    with open(sinnoh_dress.make_zone.DRESS, encoding='utf-8') as f:
+        want = json.load(f)['cave_colours']['altering_cave']['face']
+    got = [float(sinnoh_dress.make_zone.in_light(pixels[..., c]).mean() / sinnoh_dress.make_zone.in_light(v)) for c, v in enumerate((130, 110, 80))]
+    assert got == pytest.approx(want, abs=0.1), got
