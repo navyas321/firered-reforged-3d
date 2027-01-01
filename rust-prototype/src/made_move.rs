@@ -76,6 +76,8 @@ pub struct Step {
     /// Set in play beside it: the parent emitter's keyed turn at that frame, which the child's own place turns with.
     #[serde(skip)]
     born_turn: Option<[f32; 3]>,
+    /// Brilliant Diamond's `deleteType` 1: the set is taken away whole when the step ends.
+    pub delete: u32,
     /// Set in play: what the chances of this set's particles are mixed with at this use (`Stood::thrown_for`).
     #[serde(skip)]
     toss: u32,
@@ -3038,7 +3040,7 @@ impl Made {
     /// `sprites`, each placed set where its record's point was held (`stood`).
     pub fn sprites_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Sprite> {
         let mut out = Vec::new();
-        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go())) {
+        for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go() && s.delete == 0)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], toss: stood.toss, ..s.clone() };
             let lens = self.before_lens(s, frame);
