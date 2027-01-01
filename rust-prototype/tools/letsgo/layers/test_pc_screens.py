@@ -49,5 +49,5 @@ def test_every_laid_pc_has_a_screen_to_light():
                 files = {os.path.join(world, p['model']) for p in json.load(f)['pieces']}
             if not any(screens(p) for p in sorted(files | {models + '.glb'}) if os.path.isfile(p)):
                 without.append(place)
-    assert len(seen) >= 30, sorted(seen)
+    assert len(seen) >= 26, sorted(seen)      # (the Centers' upper floors are not laid)
     assert set(without) <= NO_SCREEN, sorted(without)
