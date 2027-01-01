@@ -4359,6 +4359,22 @@ mod tests {
         assert!(of(r#","trail":{"life":1,"width":1,"join":"particles"}"#).sprites(1., anchor).is_empty(), "one particle makes no line");
     }
 
+    /// BUG-5e1a7bf6: the strip's own program takes a width for each point. A READING, said by no program: the game writes there
+    /// the width the particle had when it was at that point. SUPERPOWER's Electric_Cylinder at age 16: 12 cm at the foot, 60 at
+    /// the head; a strip whose particle does not grow keeps its one width.
+    #[test]
+    fn a_strip_s_points_are_as_wide_as_the_particle_was_there() {
+        let of = |grow: &str| brilliant(&format!(r#"{{"count":1,"life":16,"size":[60,60,60]{grow},"direction":[0,0,1],"push":0.5,"draw":"none",
+            "trail":{{"life":1,"width":1,"world":true,"dies":true,"inherit":true}}}}"#));
+        let strip = of(r#","grow":[[0,0.2,0.2,0.2],[1,1,1,1]]"#).sprites(15.999, anchor).remove(0);
+        let wide: Vec<f32> = strip.strip_wide.iter().map(|w| w / super::UNIT).collect();
+        assert_eq!(wide.len(), strip.strip.len());
+        assert!((wide[0] - 60.).abs() < 0.1 && (wide[wide.len() - 1] - 12.).abs() < 0.1, "head to foot: {wide:?}");
+        assert!(wide.windows(2).all(|w| w[0] > w[1]), "{wide:?}");
+        let still = of("").sprites(15.999, anchor).remove(0);
+        assert!(still.strip_wide.is_empty() && (still.size[0] / super::UNIT - 60.).abs() < 0.1, "{:?}", still.strip_wide);
+    }
+
     #[test]
     fn a_trails_width_between_two_is_each_particles_own() {
         let of = |random: &str| brilliant(&format!(r#"{{"count":2,"life":20,"size":[1,1,1],"trail":{{"life":0.5,"width":0.75,"world":true{random}}}}}"#));
