@@ -9736,6 +9736,32 @@ mod stop_fade_tests {
 }
 
 #[cfg(test)]
+mod carried_shot_tests {
+    use super::{Anchor, Made, SIZE};
+
+    /// BUG-5e1a7cb1: a shot by a body the move has put elsewhere, with no place record of its own, was aimed from the body's
+    /// empty spot. It goes from where the body is, along the ground.
+    #[test]
+    fn a_shot_by_a_moved_body_goes_with_it_along_the_ground() {
+        let anchor = |who: usize, _: u32| Anchor { pos: if who == 1 { [0., 0., 10.] } else { [0.; 3] }, yaw: 0. };
+        let of = |more: &str| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{{"at":0,"to":0,"do":"float","who":1,"on":1}},{{"at":5,"to":5,"do":"move_pos","who":1,"pos":[300,200,0],"rate":100}}{more},{{"at":20,"to":20,"do":"camera_to","who":1,"node":6,"pos":[50,0,450],"look":[0,0,0]}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads")
+        };
+        let m = of("");
+        let (shot, stage) = (m.camera(20.).to, m.stage(20., anchor).offset[1]);
+        assert!(stage[0].abs() > 1. && stage[1].abs() > 1., "the body is away from its spot and up: {stage:?}");
+        assert_eq!(m.carried_along(shot, 1, 6, anchor), [stage[0], 0., stage[2]]);
+        assert_eq!(m.carried_along(shot, 0, 6, anchor), [0.; 3], "the other body's point is its own");
+        assert_eq!(m.carried_along(shot, 1, 6 | SIZE, anchor), [0.; 3]);
+        let back = of(r#",{"at":10,"to":10,"do":"move_back","who":1}"#);
+        assert_eq!(back.carried_along(back.camera(20.).to, 1, 6, anchor), [0.; 3], "put back");
+        let placed = of(r#",{"at":20,"to":20,"do":"particle_place","handle":1,"who":1,"node":6,"pos":[0,0,0]}"#);
+        assert_eq!(placed.carried_along(placed.camera(20.).to, 1, 6, anchor), [0.; 3], "a shot with a place record keeps that place");
+    }
+}
+
+#[cfg(test)]
 mod dim_veil_tests {
     use super::{Anchor, Made};
 
