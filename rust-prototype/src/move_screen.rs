@@ -246,6 +246,16 @@ pub(super) struct Last {
     ran: Option<usize>,
 }
 
+/// The dark the file hid the arena under, held while its own stage is not yet in view.
+fn dark_until_the_stage(out: &mut move_tasks::Out, made: &firered_native_prototype::made_move::Made, frame: f32, arena_left: bool) {
+    if arena_left || !made.stage(frame, |_, _| firered_native_prototype::made_move::Anchor { pos: [0.; 3], yaw: 0. }).own_stage {
+        return;
+    }
+    if let Some(dark) = made.dark_at_the_hide(frame) {
+        (out.tint, out.tint_on_backdrop, out.tint_falls) = (dark, false, false);
+    }
+}
+
 /// Whose own hurt clip stands down while a made move plays: its target's, where the move shows it hurt.
 fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
     std::array::from_fn(|b| shows && b == target)
@@ -305,7 +315,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = made_wash(wash[who]);
-        out.battler_shade[sides[who]] = made_shade(wash[who]);
+        out.battler_shade[sides[who]] = shade_of(made, wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     // A move at its user that tints both its bodies at once (PERISH SONG: the song is for all): its file's second body is
@@ -313,7 +323,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
     if sides[0] == sides[1] && made.tints_two() {
         for b in (0..move_tasks::SIDES).filter(|b| *b != sides[0]) {
             out.battler_tint[b] = made_wash(wash[1]);
-            out.battler_shade[b] = made_shade(wash[1]);
+            out.battler_shade[b] = shade_of(made, wash[1]);
         }
     }
     out
@@ -561,7 +571,13 @@ pub(super) fn update(
         let depth = (if ref_eye != ref_look && ref_eye.is_finite() && ref_look.is_finite() { (mid - ref_eye).dot((ref_look - ref_eye).normalize()) } else { (mid - g.translation).dot(g.forward().as_vec3()) }).max(0.5);
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
-    let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
+    let mut out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
+    // (made_play.rs has run: `MoveStage` says whether the stage has taken the arena's place in this picture)
+    if let Some(look) = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.) {
+        if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
+            dark_until_the_stage(&mut out, m, m.frame(look.turn, look.t), away);
+        }
+    }
     // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
     let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
     // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone). Under one that is over the whole view
@@ -695,6 +711,13 @@ fn made_shade(w: [f32; 4]) -> [f32; 3] {
     // (BUG-5e1a7bf6: turned from screen values, SUPERPOWER's gold made the body dark brown).
     let left = 1. - w[3].clamp(0., 1.);
     [0, 1, 2].map(|i| (1. - w[i]).clamp(0., 1.) * left)
+}
+
+/// Brilliant Diamond multiplies screen values, as its black veil lies over them (BUG-5e1a7c55): ours multiplies light, so the
+/// share kept is the file's raised to that power. Let's Go's numbers are light's own.
+fn shade_of(made: &firered_native_prototype::made_move::Made, w: [f32; 4]) -> [f32; 3] {
+    let shade = made_shade(w);
+    if made.lets_go() { shade } else { shade.map(|s| 1. - (1. - s).powf(2.2)) }
 }
 
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
@@ -903,10 +926,31 @@ mod tests {
         };
         let dim = out("bdsp", "[0.45,0.35,0.3]");
         assert_eq!(dim.battler_tint[1][3], 0.);
-        assert!(dim.battler_shade[1].iter().zip([0.55, 0.65, 0.7]).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", dim.battler_shade[1]);
-        assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45).abs() < 1e-6, "its shine goes down with it");
+        // The file's colour multiplies screen values (JYNX on the real strip, 711.47 to 712.00: hair 176,173,130 to 112,85,58, as
+        // the colour at that frame over the colour at the first; in light it would show 0.70, 0.62, 0.58 of a whole body).
+        let shown = super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).0.to_srgba();
+        assert!([shown.red, shown.green, shown.blue].iter().zip([0.45, 0.35, 0.3]).all(|(a, b)| (a - b).abs() < 0.01), "{shown:?}");
+        assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45f32.powf(2.2)).abs() < 1e-3, "its shine goes down with it");
         assert_eq!(out("bdsp", "[1,1,1]").battler_tint[1][3], 0.65, "a flash to white still whitens");
         assert!(out("lgpe", "[0.45,0.35,0.3]").battler_tint[1][3] > 0.6);
+    }
+
+    /// BUG-5e1a7c13: EARTHQUAKE faded to black, hid the arena and faded in again while its floor was still being made ready: one
+    /// black picture, then the lawn once more. The dark holds until the stage has taken the arena's place.
+    #[test]
+    fn the_dark_the_arena_was_hidden_under_holds_until_the_stage_is_in_view() {
+        use bevy::prelude::Vec3;
+        let made = |model: &str| firered_native_prototype::made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":60,"end":245,"steps":[{{"at":10,"to":20,"do":"fade_out","colour":[0,0,0],"alpha":255}},{{"at":20,"to":212,"do":"model","handle":10,"file":"{model}"}},{{"at":20,"to":20,"do":"background","visible":0}},{{"at":20,"to":30,"do":"fade_in"}}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+        let tint = |model: &str, frame: f32, left: bool| {
+            let m = made(model);
+            let mut out = super::made_out(&m, frame, [0, 1], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+            super::dark_until_the_stage(&mut out, &m, frame, left);
+            (out.tint[3], out.tint_on_backdrop)
+        };
+        assert_eq!(tint("ew089_floor.gfbmdl", 40., false), (1., false), "faded in by the file, the stage not yet in view");
+        assert_eq!(tint("ew089_floor.gfbmdl", 40., true).0, 0., "in view");
+        assert_eq!(tint("ew089_floor.gfbmdl", 5., false).0, 0., "the arena not yet hidden");
+        assert!(tint("ew089_rock.gfbmdl", 40., false).1, "a move with no ground of its own keeps its black behind the Pokemon");
     }
 
     /// BUG-5e1a7c55: PERISH SONG dims its user and its foe by one word each (`tint`, `who` 0 and 1); aimed at its user, both
