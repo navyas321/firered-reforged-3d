@@ -619,8 +619,8 @@ pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: 
     }
 }
 
-/// CERULEAN CAVE's own, measured on Let's Go's stills (BUG-5e1a7ca6): under its blue haze 0.3 left its floor half as light as theirs.
-const CERULEAN_LEVEL: f32 = 0.75;
+/// CERULEAN CAVE's own, measured on Let's Go's stills against ours on program 127 (BUG-5e1a7ca6), with its haze whole at 20.5 cells.
+const CERULEAN_LEVEL: f32 = 0.9;
 
 /// The share of full light a dimmed place is drawn at, by its zone: each cave's as measured on Let's Go's own pictures, MT. MOON's
 /// for one not measured.
