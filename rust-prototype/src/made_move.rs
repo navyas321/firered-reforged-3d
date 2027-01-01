@@ -4011,7 +4011,16 @@ impl Made {
             let ringed = |o: [f32; 3]| euler_yxz(|v| tilted(tilted(tilted(v, o), [-std::f32::consts::FRAC_PI_2, 0., 0.]), outer));
             Some(born_card.map_or_else(|| if tipped { ringed(lies.unwrap_or_default()) } else { outer }, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
-            turn3
+            // Brilliant Diamond's mesh in its emitter's frame takes what a clip has turned that by since rest (its resting turn is
+            // in `turn3` already): the angles added, which is the file's own order (a mesh's turn is composed y, x, z).
+            match turned_by.filter(|_| self.screen && e.mesh.is_some()) {
+                Some(now) => {
+                    let [tx, ty, tz]: [f32; 3] = std::array::from_fn(|a| now[a] - e.tilt[a]);
+                    let [x, y, z] = turn3.unwrap_or_default();
+                    Some([x + tx, y - ty, z - tz])
+                }
+                None => turn3,
+            }
         };
         // What lies in a frame of its own takes the joint's turn: that of the set's time, as its place is (at birth for one that
         // keeps its turn).
@@ -9215,6 +9224,16 @@ mod tests {
         assert!(close(&of(10.), &of(24.)), "the first key held");
         let by: [f32; 3] = std::array::from_fn(|a| of(24.)[a] - of(52.)[a]);
         assert!(close(&by, &[0., -0.8727, -1.5708]), "{by:?}");
+    }
+
+    /// BUG-5e1a7ca4 (CROSS CHOP's hands, and the other meshes a clip turns): Brilliant Diamond's mesh that stands in its emitter's
+    /// frame turns with `tilt_over`, about three axes as about one. The maker says y and z turned over, a mesh's turn is told in
+    /// the file's own sense.
+    #[test]
+    fn a_brilliant_diamond_mesh_turns_as_its_clip_says() {
+        let m = brilliant(r#"{"draw":"mesh","count":1,"life":100,"size":[1,1,1],"follows":true,"tilt_frame":true,"tilt_over":[[0,-0.7854,-1.5708,-0.6283]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#);
+        let turned = m.sprites(10., nought)[0].turn3.expect("turned");
+        assert!(close(&turned, &[-0.7854, 1.5708, 0.6283]), "{turned:?}");
     }
 
     #[test]
