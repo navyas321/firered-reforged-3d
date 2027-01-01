@@ -3940,7 +3940,16 @@ impl Made {
             let ringed = |o: [f32; 3]| euler_yxz(|v| tilted(tilted(tilted(v, o), [-std::f32::consts::FRAC_PI_2, 0., 0.]), outer));
             Some(born_card.map_or_else(|| if tipped { ringed(lies.unwrap_or_default()) } else { outer }, |born| euler_yxz(|v| tilted(born(v), outer))))
         } else {
-            turn3
+            // Brilliant Diamond's mesh in its emitter's frame takes what a clip has turned that by since rest (its resting turn is
+            // in `turn3` already): the angles added, which is the file's own order (a mesh's turn is composed y, x, z).
+            match turned_by.filter(|_| self.screen && e.mesh.is_some()) {
+                Some(now) => {
+                    let [tx, ty, tz]: [f32; 3] = std::array::from_fn(|a| now[a] - e.tilt[a]);
+                    let [x, y, z] = turn3.unwrap_or_default();
+                    Some([x + tx, y - ty, z - tz])
+                }
+                None => turn3,
+            }
         };
         // What lies in a frame of its own takes the joint's turn: that of the set's time, as its place is (at birth for one that
         // keeps its turn).
