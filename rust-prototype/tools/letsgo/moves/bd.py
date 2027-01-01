@@ -120,6 +120,9 @@ def convert(commands, number):
             del base['axes']
         if base.get('draw_type') == 0:          # the world's, as a particle with no word is
             del base['draw_type']
+        # The set is taken away whole when its step ends; any other value, and no word, and it lives out (D-2039, D-2371).
+        if kind.do == 'particle' and values.get('deleteType', ['0'])[0] == '1':
+            base['delete'] = 1
         if name in ALSO:
             base.update(more)
             if 'trg' in values:
