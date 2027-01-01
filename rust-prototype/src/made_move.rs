@@ -1402,6 +1402,11 @@ pub fn eased(ease: u32, k: f32) -> f32 {
     }
 }
 
+/// How far step `s` is at `frame`, whose change runs over `over` frames from it: by its ease number; no time given, at once.
+fn share(s: &Step, frame: f32, over: f32) -> f32 {
+    if over > 0. { eased(s.ease, ((frame - s.at) / over).clamp(0., 1.)) } else { 1. }
+}
+
 /// One picture's own place on its card, as Let's Go's programs take it: how often it lies across and down, its slide a frame,
 /// where it starts and how far either way of that chance puts it (one number a particle).
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -2793,7 +2798,7 @@ impl Made {
         for s in self.steps.iter().filter(|s| s.what == what && s.handle == handle && s.at <= frame) {
             let to = value(s);
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         now.unwrap_or(none)
@@ -2816,7 +2821,7 @@ impl Made {
         let mut now = [1.; 4];
         for s in self.steps.iter().filter(|s| s.what == what && handle.is_none_or(|h| s.handle == h) && s.at <= frame) {
             let to = if s.reset != 0 { [1.; 4] } else { [s.colour[0], s.colour[1], s.colour[2], s.alpha] };
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * k);
         }
         now
@@ -2970,7 +2975,7 @@ impl Made {
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
             for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
-                let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+                let k = share(p, frame, p.to - p.at);
                 turn = std::array::from_fn(|i| {
                     let to = if p.relative != 0 { turn[i] + p.rot[i] } else { p.rot[i] };
                     turn[i] + (to - turn[i]) * k
@@ -3106,7 +3111,7 @@ impl Made {
             let from = now.unwrap_or(to);
             // A particle sent to a point says its own time on the way; any other change runs over its step.
             let over = if s.what.ends_with("_to_point") { s.frames } else { s.to - s.at };
-            let k = if over > 0. { ((frame - s.at) / over).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, over);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         // A particle or a model that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
@@ -3286,7 +3291,7 @@ impl Made {
 
     /// A set whose particles drift up (`particle_drift`, STEALTH ROCK's rocks): all of them, by the share of the step's frames gone by.
     fn drift(&self, handle: u32, frame: f32, sprites: &mut [Sprite]) {
-        let up: f32 = self.steps.iter().filter(|p| p.what == "particle_drift" && p.handle == handle && frame >= p.at).map(|p| p.rise * if p.to > p.at { ((frame - p.at) / (p.to - p.at)).min(1.) } else { 1. }).sum();
+        let up: f32 = self.steps.iter().filter(|p| p.what == "particle_drift" && p.handle == handle && frame >= p.at).map(|p| p.rise * share(p, frame, p.to - p.at)).sum();
         for one in sprites {
             one.pos[1] += up / 100.;
         }
@@ -3377,7 +3382,7 @@ impl Made {
             let stood = if s.relative != 0 { Self::scaled(&steps[..n], s.at) } else { None };
             let to = stood.map_or(said, |was| std::array::from_fn(|i| was[i] * said[i]));
             let from = now.unwrap_or(to);
-            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let k = share(s, frame, s.to - s.at);
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         now
@@ -3534,7 +3539,7 @@ impl Made {
     /// its own, or on by its own where it is relative, as the set's turns are (a reading).
     fn turn_offset(&self, handle: u32, frame: f32) -> [f32; 3] {
         self.steps.iter().filter(|p| p.what == "particle_turn_offset" && p.handle == handle && p.at <= frame).fold([0.; 3], |was, p| {
-            let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+            let k = share(p, frame, p.to - p.at);
             std::array::from_fn(|i| was[i] + (p.rot[i].to_radians() - if p.relative != 0 { 0. } else { was[i] }) * k)
         })
     }
