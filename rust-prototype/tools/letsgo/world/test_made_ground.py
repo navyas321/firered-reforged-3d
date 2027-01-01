@@ -3395,3 +3395,13 @@ def test_a_step_beside_a_wall_that_kept_its_height_is_no_pit():
     tops, out = {}, {(0, 0): (1.81, 'rock'), (1, 0): (0.81, 'rock'), (2, 0): (1.31, 'rock')}
     made_ground.unpitted(tops, out, {(1, 0)})
     assert out[1, 0][0] == 1.31, 'raised to the lower of its two facing sides'
+
+
+def test_a_face_with_rock_at_its_own_height_on_two_sides_wears_rock():
+    """MT. EMBER (12,34), BUG-5e1a7bc1: a square of lawn on top of the wall."""
+    tops = {(1, 0): 1.81}
+    out = {(0, 0): (1.81, 'rock'), (1, 1): (1.81, 'ground'), (2, 1): (1.81, 'rock'), (5, 5): (1.81, 'sand'), (6, 5): (1.81, 'rock'),
+           (5, 6): (0.81, 'rock')}
+    made_ground.worn_rock(tops, out)
+    assert out[1, 1] == (1.81, 'rock'), 'a top north of it and rock east'
+    assert out[5, 5] == (1.81, 'sand'), 'one side only: it continues its ground'
