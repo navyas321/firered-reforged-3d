@@ -346,7 +346,7 @@ fn reckoned(kept: &mut CameraKept, serial: u32, turn: u32, at: &made_move::Camer
     if kept.look != Some(serial) {
         *kept = CameraKept { look: Some(serial), ..CameraKept::default() };
     }
-    let k = made_move::eased(at.ease, at.k);
+    let k = made_move::eased(at.ease, at.k) * at.part;
     // A step that places the view starts from the view as it was drawn in the last picture (home at the look's first), taken at
     // the step's first picture; nothing that moves afterwards moves it, and a give-way changes its end alone.
     if !at.turns && (at.from.is_some() || at.to.is_some()) {
