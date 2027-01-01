@@ -361,4 +361,29 @@ mod tests {
             assert!((going[0] - speed).abs() < 0.01 && going[1] == 0. && going[2].abs() < 0.01, "east {east}: {going:?} against {speed}");
         }
     }
+
+    /// BUG-5e1a7c7d step 3: torn foam lies all round her at the waterline, as the harbour's own strip lies on a quay: the
+    /// picture's 0.85 against the hull, its 0.15 a third of a cell out, 0.69 of it to a cell along.
+    #[test]
+    fn a_strip_of_foam_lies_all_round_her_hull() {
+        let (pos, uv, idx) = hull_foam();
+        assert!(pos.len() == uv.len() && pos.len() % 2 == 0 && idx.len() == (pos.len() - 2) * 3);
+        for (k, pair) in pos.chunks(2).enumerate() {
+            let (inner, outer) = (pair[0], pair[1]);
+            assert!(inner[1] == 0. && outer[1] == 0. && (uv[2 * k][1], uv[2 * k + 1][1]) == (0.85, 0.15));
+            let out = (outer[0] - inner[0]).hypot(outer[2] - inner[2]);
+            assert!(out >= FOAM_WIDE - 1e-4 && out <= FOAM_WIDE * 1.5, "at {k}: {out}");
+            assert!(outer[2].abs() >= inner[2].abs() - 1e-4 && inner[2].abs() <= 0.57, "outward, on her waterline: {pair:?}");
+        }
+        // (closed: the last pair is the first again, its picture gone on)
+        let n = pos.len();
+        assert!(pos[n - 2] == pos[0] && pos[n - 1] == pos[1] && uv[n - 2][0] > 5.);
+        let (bow, stern) = (pos.iter().map(|p| p[0]).fold(0., f32::min), pos.iter().map(|p| p[0]).fold(0., f32::max));
+        assert!(bow < -1.9 && stern > 2.1, "past her bow and her stern: {bow} to {stern}");
+        for t in idx.chunks(3) {
+            let [a, b, c] = [pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]];
+            assert!((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0., "facing up: {a:?} {b:?} {c:?}");
+        }
+    }
+
 }

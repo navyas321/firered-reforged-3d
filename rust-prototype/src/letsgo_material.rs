@@ -6733,6 +6733,22 @@ mod made_water_look_tests {
         assert!(made.sea_of("route20").is_none() && made.bed_of("route20").is_none(), "the ground file of a map notes nothing");
     }
 
+    /// BUG-5e1a7c7d step 3: the SEAGALLOP's hull wears the torn strip of the harbour it leaves (`wave_com`, kind 6, at the
+    /// zone's origin), which lies in the world as the zone's sheet does and holds no water of its own.
+    #[test]
+    fn a_harbour_s_torn_strip_is_noted_for_the_crossing() {
+        let mut made = MadeWater::default();
+        let f = Handle::<FieldMaterial>::default();
+        let origin = firered_native_prototype::world_zone::placed([0.; 3]);
+        let stood = format!("two_island_harbor pieces/a.glb {:.3} {:.3} {:.3}", origin[0], origin[1], origin[2]);
+        note_zone_water(&mut made, &stood, &f, KIND_WAVE);
+        assert_eq!(made.foam_of("two_island_harbor"), Some(&f));
+        assert!(made.sea_of("two_island_harbor").is_none(), "the strip is not the sheet's look");
+        assert!(wears_the_crossing(false, true, 0, KIND_WAVE), "a harbour's strip, lit as a room");
+        assert!(wears_the_crossing(false, true, F_OWN_WATER, KIND_WATER) && wears_the_crossing(true, false, 0, KIND_WATER));
+        assert!(!wears_the_crossing(false, false, F_OWN_WATER, KIND_WATER) && !wears_the_crossing(false, true, 0, KIND_WATER));
+    }
+
     /// water-edge-unmade-maps: a donor's foam strip is noted by its file's field material, a foam file's map is read from its name, and the donor's foam file is held with its water.
     #[test]
     fn a_made_foam_file_is_noted_by_its_field_material() {
