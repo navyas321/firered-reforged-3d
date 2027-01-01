@@ -142,3 +142,22 @@ def test_no_made_room_has_a_raised_box_over_a_cell_spoken_from_over_a_counter():
         found += [(name, row['box'], c) for row in room_views.raised_rows(zone.get('cameras', [])) for c in sorted(kept)
                   if row['box'][0] <= c[0] < row['box'][2] and row['box'][1] <= c[1] < row['box'][3]]
     assert not found, found
+
+
+def test_a_pokemon_center_has_no_raised_view(tmp_path, monkeypatch):
+    """BUG-5e1a7cc1: in a Center's lower rows the camera stood almost overhead, a box raised for one behind the room's wall; RED's view
+    keeps its height in every walked cell of a Center, and a box raised before goes."""
+    import json
+    import make_zone
+    theirs = {'box': [0, 0, 10, 10], 'eye': [0.0, 2.44, 4.395], 'look': [1.333, 0.0], 'fov': 35.0}
+    ours = {'box': [2, 5, 5, 8], 'eye': [0.0, 5.592, 1.55], 'look': [1.333, 0.0], 'fov': 35.0}
+    assert make_zone.room_views.raised_rows([theirs, ours]) == [ours]
+    for folder in ('layers', 'models', 'zones'):
+        (tmp_path / folder).mkdir()
+    (tmp_path / 'models' / 'c.glb').write_bytes(b'')
+    (tmp_path / 'layers' / 'c.json').write_text(json.dumps({'firered': 'viridian_center', 'bodies': [['npc:3', 'person', [3, 6], [[3, 7]]]]}), encoding='utf-8')
+    monkeypatch.setattr(make_zone.unseen, 'parts', lambda *_: [])
+    monkeypatch.setattr(make_zone.room_views, 'of_room', lambda *a, **k: [ours])
+    zone = {'cells': ['..........'] * 10, 'cameras': [theirs, ours]}
+    got = make_zone.viewed_over_walls(str(tmp_path), 'c', zone, lambda *_: None)
+    assert got['cameras'] == [theirs]

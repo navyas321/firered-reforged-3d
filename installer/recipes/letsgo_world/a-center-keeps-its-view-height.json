@@ -1,0 +1,1 @@
+{"id": "a-center-keeps-its-view-height", "areas": ["r003pc01","r009pc01","t002pc01","t003pc01","t004pc01","t005pc01","t006pc01","t007pc01","t008pc01","t009pc01","t011pc01"], "changes": "a Pokemon Center has no camera box raised for one behind its wall", "gains": "The view keeps its height everywhere in a Pokemon Center", "at":"2.3.3"}

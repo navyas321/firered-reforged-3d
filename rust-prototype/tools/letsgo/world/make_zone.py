@@ -3378,11 +3378,12 @@ def viewed_over_walls(world, name, zone, log):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     bodies = layer.get('bodies')
-    if not bodies:
+    center = layer.get('firered', '').endswith('_center')      # (its lower rows were seen almost from overhead: BUG-5e1a7cc1)
+    if not bodies and not center:
         return zone
     ours = room_views.raised_rows(zone['cameras'])      # made again from Let's Go's own rows: an earlier row of ours is none of them
     theirs = [row for row in zone['cameras'] if row not in ours]
-    rows = room_views.of_room(theirs, zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
+    rows = [] if center else room_views.of_room(theirs, zone['cells'], zone.get('heights'), bodies, sightline.drawn_of(unseen.parts(model)),
                               log=lambda line: log('world: %s: %s' % (name, line)),
                               people=[c for who, c in layer.get('cells', {}).items() if who.startswith('npc:')])
     new = [row for row in rows if row not in zone['cameras']]
