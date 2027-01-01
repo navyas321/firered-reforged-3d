@@ -4135,6 +4135,19 @@ const WEATHER_FILES: [(&str, &str); 5] = [
     ("et004", "B_ANIM_SUN_CONTINUES"),
 ];
 
+/// The names the weathers' lines at a turn's end ask by: the same files as their starts, as FireRed's table has them there.
+const WEATHER_TURN_ENDS: [(&str, &str); 4] = [
+    ("B_ANIM_RAIN_CONTINUES", "B_ANIM_RAIN_TURN_END"),
+    ("B_ANIM_HAIL_CONTINUES", "B_ANIM_HAIL_TURN_END"),
+    ("B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SANDSTORM_TURN_END"),
+    ("B_ANIM_SUN_CONTINUES", "B_ANIM_SUN_TURN_END"),
+];
+
+/// The name a turn's end asks the weather of the start's name `start` by.
+pub fn weather_turn_end(start: &str) -> Option<&'static str> {
+    WEATHER_TURN_ENDS.iter().find(|(name, _)| *name == start).map(|&(_, end)| end)
+}
+
 /// Let's Go's own sequences of the ball's light: the two send-outs at a battle's start, the one in mid battle, the recall at a
 /// switch and the return at a faint. Each is played under its own name.
 const EVENT_FILES: [&str; 7] = ["ee410", "ee420", "ee630", "ee610", "ee620", "ee002", "es010"];
@@ -4148,6 +4161,7 @@ fn made_files(made: &std::path::Path) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = STATUS_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())).collect();
     out.extend(STAT_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
     out.extend(WEATHER_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).map(|&(stem, name)| (name, stem.to_string())));
+    out.extend(WEATHER_FILES.iter().filter(|(stem, _)| stems.iter().any(|s| s == stem)).filter_map(|&(stem, name)| Some((weather_turn_end(name)?, stem.to_string()))));
     out.extend(EVENT_FILES.iter().filter(|name| stems.iter().any(|s| s == *name)).map(|&name| (name, name.to_string())));
     let numbers: Vec<u32> = stems.iter().filter_map(|s| s.parse().ok()).collect();
     if !numbers.is_empty() {
@@ -4202,13 +4216,24 @@ fn read_one(assets: &std::path::Path, name: &str, stem: &str) -> Option<Made> {
     Some(made)
 }
 
-/// A weather's line at a turn's end keeps to FireRed's script where Brilliant Diamond's file does otherwise: `General_Sandstorm`
-/// darkens nothing (rain and hail do, and fade back), and no weather takes the health boxes away.
+/// A weather keeps its file's dark at its start. At a turn's end it keeps to FireRed's script where Brilliant Diamond's file
+/// does otherwise: `General_Sandstorm` darkens nothing, `General_Sun` blends the field 6 of 16 toward white (rain and hail darken,
+/// and fade back). No weather takes the health boxes away.
 fn as_fire_red_has_it(name: &str, made: &mut Made) {
-    if !name.ends_with("_CONTINUES") || !WEATHER_FILES.iter().any(|&(_, n)| n == name) {
+    let end = WEATHER_TURN_ENDS.iter().any(|&(_, n)| n == name);
+    if !end && !WEATHER_TURN_ENDS.iter().any(|&(n, _)| n == name) {
         return;
     }
-    made.steps.retain(|s| s.what != "gauges" && !(name == "B_ANIM_SANDSTORM_CONTINUES" && s.what.starts_with("screen_colour")));
+    made.steps.retain(|s| s.what != "gauges" && !(name == "B_ANIM_SANDSTORM_TURN_END" && s.what.starts_with("screen_colour")));
+    if name == "B_ANIM_SUN_TURN_END" {
+        // FireRed's 6 of 16 is on the screen's values, our veil is laid over light: the alpha that leaves a mid grey the same.
+        let grey = 0.5f32.powf(2.2);
+        let white = ((0.5f32 + 0.5 * 6. / 16.).powf(2.2) - grey) / (1. - grey);
+        for step in made.steps.iter_mut().filter(|s| s.what == "screen_colour") {
+            step.colour = [1.; 3];
+            step.alpha = if step.alpha > 0. { white } else { 0. };
+        }
+    }
 }
 
 /// Takes the folder's made moves for the run (main, before anything draws).
@@ -4669,7 +4694,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("gone");
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
-        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SUN_CONTINUES", "B_ANIM_WEATHER_END"]);
+        // (each weather also under its turn's end, BUG-5e1a7cab)
+        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_HAIL_TURN_END", "B_ANIM_RAIN_CONTINUES", "B_ANIM_RAIN_TURN_END", "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SANDSTORM_TURN_END", "B_ANIM_SUN_CONTINUES", "B_ANIM_SUN_TURN_END", "B_ANIM_WEATHER_END"]);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
@@ -8952,11 +8978,13 @@ mod tests {
             let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             [40., 75.].map(|f| made.stage(f, anchor).tint[3]).into_iter().chain([f32::from(u8::from(made.stage(40., anchor).other_boxes))]).collect::<Vec<_>>()
         };
-        let rain = read("B_ANIM_RAIN_CONTINUES");
+        let rain = read("B_ANIM_RAIN_TURN_END");
         // The file's 0.6 and half-way 0.3 are the game's screen values: this black veil is laid in light so that it leaves them.
         let laid = |a: f32| 1. - (1. - a).powf(2.2);
         assert!((rain[0] - laid(0.6)).abs() < 1e-4 && (rain[1] - laid(0.3)).abs() < 1e-4 && rain[2] == 1., "{rain:?}");
-        assert_eq!(read("B_ANIM_SANDSTORM_CONTINUES"), [0., 0., 1.]);
+        assert_eq!(read("B_ANIM_SANDSTORM_TURN_END"), [0., 0., 1.]);
+        // (its start keeps the file's dark, BUG-5e1a7cab)
+        assert!((read("B_ANIM_SANDSTORM_CONTINUES")[0] - laid(0.6)).abs() < 1e-4);
         assert_eq!(read("MOVE_SANDSTORM")[2], 0., "a move keeps its own file");
     }
 
@@ -9806,3 +9834,7 @@ mod born_between_two_sizes_tests {
         assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
     }
 }
+
+#[cfg(test)]
+#[path = "made_move_weather_test.rs"]
+mod weather_test;
