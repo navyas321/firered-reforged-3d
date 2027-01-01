@@ -5712,6 +5712,24 @@ mod tests {
         assert!(at.iter().all(|p| (p.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.).abs() < 0.001), "on the skin");
     }
 
+    /// BUG-5e1a7c55, PERISH SONG's notes (onpu01): Brilliant Diamond's sphere 0.9 by 4.5 by 0.9 m, turned a quarter about x, arc
+    /// 180. A READING of Unity's sphere: the arc runs about the shape's own z from +x toward +y, ahead of the shape's turn, so the
+    /// half kept is y over 0, which the turn lays ahead. Dropped, half the notes were born behind the user.
+    #[test]
+    fn a_diamond_spheres_arc_runs_about_its_own_z_ahead_of_its_turn() {
+        let at = born_round(r#"{"count":36,"life":50,"size":[5,5,5],"shape":"sphere","radius":[90,450,90],"arc":3.1416,"arc_z":true,"tilt":[1.5708,0,0],"hollow":0.85,"follows":true}"#, 1.);
+        assert_eq!(at.len(), 36);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a note behind: {:?}", spread(&at, 2));
+        assert!(spread(&at, 2).1 > 2. && spread(&at, 2).1 <= 4.501, "{:?}", spread(&at, 2));
+        for axis in [0, 1] {
+            let (low, high) = spread(&at, axis);
+            assert!(low >= -0.901 && low < -0.3 && high <= 0.901 && high > 0.3, "{axis}: {low} {high}");
+        }
+        // (its other part, onp1, has no turn: the half over its own middle)
+        let at = born_round(r#"{"count":100,"life":50,"size":[5,5,5],"shape":"sphere","radius":[200,133,200],"arc":3.1416,"arc_z":true,"follows":true}"#, 1.);
+        assert!(at.iter().all(|p| p[1] >= -0.001) && spread(&at, 2).0 < -0.5 && spread(&at, 2).1 > 0.5, "{:?} {:?}", spread(&at, 1), spread(&at, 2));
+    }
+
     #[test]
     fn a_three_quarter_ball_leaves_the_quarter_behind_empty() {
         let at = born_round(r#"{"count":400,"life":50,"size":[5,5,5],"shape":"ball","radius":[100,100,100],"arc":4.7124,"arc_from":-2.3562,"follows":true}"#, 1.);
