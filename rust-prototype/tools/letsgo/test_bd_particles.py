@@ -431,12 +431,17 @@ def test_a_dissolve_on_a_sheet_lays_no_picture_on_a_card_more_often_than_the_fil
             return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
 
     monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
-    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    # (`sheet_said` on a stretched particle's grid of 1 by 8 over a picture 8 cells across: counted along its length, the card turned)
+    swapped = dict(sheet=[8, 1], quarter=True, reversed=True) if quarter else dict(sheet=[across, down])
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve', **swapped})
     monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     images = {}
     part = bd_particles.read(b'prefab', images=images)[0]
     assert part['places_on_sheet'] is True
+    # BUG-5e1a7cb0 (WHIRLPOOL's hit, bundles of thin lines): the file's turn is the card's quarter already. The grid stays as the
+    # file says it; turned a second time, a card held a slice across all eight cells.
+    assert part['sheet'] == [across, down] and 'quarter' not in part and 'reversed' not in part, part
     for k, name in ((1, 'cloud-read-st8,1,'), (2, 'flow-read-st8,1,')):
         assert (part['apart'] if k == 1 else part['further'])[0].startswith(name), part
         turn = part['places'][k].get('turn', [0.0, 0.0])[1]
