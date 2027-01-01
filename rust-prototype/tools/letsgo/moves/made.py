@@ -1398,7 +1398,7 @@ def apart(files, before, manifest, infos, out_dir, stood=()):
                 emitters[i] = e = r
                 print('  card laid apart: %s %s; largest alpha at its left %.2f, right %.2f, top %.2f, bottom %.2f'
                       % (name, e['name'], *edges(e, out_dir)))
-            elif not (i < len(told) and told[i]['name'] == e.get('name') and (_lay_one(e, told[i]) or _close_sheet(name, e, told[i], out_dir))):
+            elif not (i < len(told) and told[i]['name'] == e.get('name') and (_lay_one(e, told[i]) or _turned_mesh(e, told[i]) or _close_sheet(name, e, told[i], out_dir))):
                 e.pop('places', None)
             e.pop('shifted', None)
             e.pop('unmasked', None)
@@ -1433,6 +1433,20 @@ def _lay_one(e, told):
         return False
     # (a picture drawn twice is exported doubled, as `_apart_one` takes it)
     picture['wrap'] = [['repeat' if n == 2 and w == 'mirror' else w for n, w in zip(repeat, s['wrap'])]]
+    e['places'] = counted(places[:1], slots)
+    return True
+
+
+def _turned_mesh(e, told):
+    """A mesh with one picture whose own set turns it (radians a frame, at its birth or by chance) keeps that set as `places`:
+    the player turns the picture about its middle, then lays it (BUG-5e1a7cb9, GLARE's rings, half round: unturned the ramp's
+    white lay at the inner rim and the scroll filled the ring). Whether it did."""
+    places, picture = e.get('places') or [], e.get('picture') or {}
+    slots = [s for s in told.get('slots', ()) if s.get('file')]
+    if 'lay' not in lg_particles.ON or 'mesh' not in e or 'second' in picture or not places or not any((places[0] or {}).get('turn', ())):
+        return False
+    if len(slots) != 1 or slots[0]['slot'] != 0 or (slots[0].get('across') or 1, slots[0].get('down') or 1) != (1, 1):
+        return False
     e['places'] = counted(places[:1], slots)
     return True
 
