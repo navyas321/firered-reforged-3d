@@ -916,7 +916,7 @@ fn restore(
 #[cfg(test)]
 mod tests {
     /// BUG-5e1a7c55: Diamond's bodies go down with the ground to a twentieth: its tint multiplies alone, shine and all. Only a
-    /// white is laid flat (a flash to white). Let's Go's lays its colour as it did.
+    /// white is laid flat (a flash to white). Let's Go's multiplies too, in light (BUG-5e1a7cb3).
     #[test]
     fn a_diamond_tint_multiplies_and_only_white_is_laid_flat() {
         use bevy::prelude::{Color, Vec3};
@@ -932,7 +932,23 @@ mod tests {
         assert!([shown.red, shown.green, shown.blue].iter().zip([0.45, 0.35, 0.3]).all(|(a, b)| (a - b).abs() < 0.01), "{shown:?}");
         assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45f32.powf(2.2)).abs() < 1e-3, "its shine goes down with it");
         assert_eq!(out("bdsp", "[1,1,1]").battler_tint[1][3], 0.65, "a flash to white still whitens");
-        assert!(out("lgpe", "[0.45,0.35,0.3]").battler_tint[1][3] > 0.6);
+        assert_eq!(out("lgpe", "[1,1,1]").battler_tint[1][3], 0.65, "Let's Go's flash to white too");
+    }
+
+    /// BUG-5e1a7cb3: FIRE BLAST's (1, 0.5, 0) at power 1 made both bodies flat orange shapes. Let's Go's body program multiplies
+    /// its finished colour and lays nothing over it: the body keeps its shading, its blue gone and half its green (in light).
+    #[test]
+    fn a_lets_go_colour_multiplies_the_body_whatever_its_power_says() {
+        use bevy::prelude::{Color, LinearRgba, Vec3};
+        let made = firered_native_prototype::made_move::Made::parse(r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":40,"steps":[{"at":0,"to":10,"do":"tint","who":1,"colour_from":[1,1,1],"power_from":0,"colour_to":[1,0.5,0],"power_to":1}]},"files":{}}"#).expect("the made-up move reads");
+        for (frame, green, blue) in [(5., 0.75, 0.5), (10., 0.5, 0.)] {
+            let out = super::made_out(&made, frame, [0, 1], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+            let grey = Color::srgb(0.6, 0.6, 0.6);
+            let (own, light, keep) = super::washed(out.battler_tint[1], out.battler_shade[1], grey);
+            let (own, was) = (own.to_linear(), grey.to_linear());
+            assert!([(own.red, was.red, 1.), (own.green, was.green, green), (own.blue, was.blue, blue)].iter().all(|(o, w, k)| (o - w * k).abs() < 0.001), "{frame}: {own:?} of {was:?}");
+            assert_eq!((light, keep), (LinearRgba::new(0., 0., 0., 1.), 1.), "{frame}: nothing laid over it");
+        }
     }
 
     /// BUG-5e1a7c13: EARTHQUAKE faded to black, hid the arena and faded in again while its floor was still being made ready: one
