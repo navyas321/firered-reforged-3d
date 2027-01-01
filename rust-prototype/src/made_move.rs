@@ -5851,8 +5851,10 @@ mod tests {
         assert_eq!((of(4., 2), of(5., 2)), (2, 5));
     }
 
-    /// BUG-5e1a7be6, D-2332: TAKE DOWN's hoops were a dense coil: the file caps the way counted in a frame. 30 units a frame
-    /// for 6 frames, one each 3 units with at most 5 a frame: ten, not sixty, spread along the whole way.
+    /// BUG-5e1a7be6, D-2332: TAKE DOWN's hoops were a dense coil: the file caps the way counted in a frame, and the frame is
+    /// the game's picture, two of the move's (as its tables', BUG-5e1a7bf6): counted by the move's frame they came out about
+    /// ten where Let's Go shows three or four. 60 units a picture for 3 pictures, one each 3 units with at most 5 a picture:
+    /// five, not sixty, spread along the whole way.
     #[test]
     fn the_way_counted_in_a_frame_is_held_between_the_files_two_words() {
         let m = Made::parse(
@@ -5864,8 +5866,8 @@ mod tests {
         .expect("the made-up move reads");
         let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
         at.sort_by(f32::total_cmp);
-        assert_eq!(at.len(), 10, "{at:?}");
-        assert!(at[9] - at[0] > 1.5, "along the whole of the 1.8 m: {at:?}");
+        assert_eq!(at.len(), 5, "{at:?}");
+        assert!(at[4] - at[0] > 1.4, "along the whole of the 1.8 m: {at:?}");
     }
 
     #[test]
