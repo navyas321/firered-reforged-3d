@@ -234,3 +234,53 @@ def test_no_step_stands_beside_the_summit_s_stair(tmp_path, monkeypatch):
         walk = zone['heights'][cell[1] + 1][cell[0]] / 100
         got = _heights_at(tris, *cell)
         assert got and max(got) <= walk + 0.01, (cell, walk, got)
+
+
+# BUG-5e1a7cbd: the stone steps laid on a cave's flight (make_zone.stair_pieces) against the rock beside it. The donor's cuts are a cell
+# wide (`left`, `middle`, `right`) and half a cell (the two of a flight one cell wide), read from the made pieces.
+def step_slots(laid):
+    """[(x, z, side, what)] of each flight cell beside rock where the steps or the wall's foot stop short of the cell's edge."""
+    import make_zone
+    flights, cells = made_ground.flights(laid), laid['cells']
+    parts = ('left', 'middle', 'right', 'narrow_left', 'narrow_right')
+    steps = make_zone.stair_pieces(laid, {part: (part, 0.0) for part in parts})
+    sides = made_ground.sides(laid, {'r': 1.0})
+    out = []
+    for x, z in sorted(flights):
+        ends = [(p['at'][0] - w / 2, p['at'][0] + w / 2) for p in steps if int(p['at'][2]) == z and int(p['at'][0]) == x
+                for w in (0.5 if p['model'].startswith('narrow') else 1.0,)]
+        for turn, edge, beyond in ((90, x, x - 1), (270, x + 1, x + 1)):      # (the side faces east from the west, west from the east)
+            if not (0 <= beyond < len(cells[z]) and cells[z][beyond] == '#') or (beyond, z) in flights:
+                continue
+            if abs((min(a for a, _ in ends) if turn == 90 else max(b for _, b in ends)) - edge) > 1e-6:
+                out.append((x, z, turn, 'the step'))
+            feet = [s for s in sides if (s['lo'][0] // 2, s['lo'][1] // 2) == (x, z) and s['turn'] == turn]
+            if len(feet) != 2 or any(abs(s['line'] - edge) > 1e-6 for s in feet):
+                out.append((x, z, turn, 'the wall'))
+    return out
+
+
+def test_the_steps_of_a_flight_between_two_rocks_end_at_the_walls_foot():
+    rows = ('..........', '..........', '..###.###.', '..###.###.', '..###.###.', '..........', '..........')
+    floor = ['gggggggggg'] * 7
+    floor[3] = 'gggggsgggg'
+    zone = _field(range(7), rows=rows, floor=floor, kinds={'g': 'ground', 's': 'stairs'})
+    zone['heights'] = [[100 if z < 3 else 50 if z == 3 else 0 for x in range(10)] for z in range(7)]
+    assert made_ground.flights(zone) and not step_slots(zone)
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_WORLD'), reason='no made world named')
+def test_no_step_of_a_made_cave_stops_short_of_the_rock_beside_it():
+    world = Path(os.environ['FR3D_MADE_WORLD'])
+    seen, found = 0, {}
+    for path in sorted((world / 'zones').glob('*.json')):
+        zone = json.loads(path.read_text(encoding='utf-8'))
+        if path.stem[1:4].isdigit() or zone.get('kind') != 'cave' or zone.get('sky'):
+            continue
+        laid = _made(world, path.stem)
+        seen += len(made_ground.flights(laid))
+        if step_slots(laid):
+            found[path.stem] = step_slots(laid)
+    print('stair cells of the indoor caves:', seen, found)
+    assert seen >= 17, seen
+    assert not found, found
