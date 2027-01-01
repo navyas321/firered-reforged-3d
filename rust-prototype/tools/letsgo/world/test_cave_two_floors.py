@@ -162,3 +162,79 @@ def test_the_second_dress_lays_the_higher_floor_under_the_leaning_wall(tmp_path,
     drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__, first=sinnoh_dress.outdoor_floor(str(tmp_path), 'z', zone))
     tris = [('floor', [at[i] for i in t]) for _, at, _, _, triangles in drawn for t in triangles]
     assert any(abs(y - 0.5) < 0.02 for y, _ in _below(tris, 2.15, 3.2)), _below(tris, 2.15, 3.2)
+
+
+# BUG-5e1a7c83 (design/cave-corner-steps-design-1231.md): a nose of rock two cells wide, water on its west, floor on its south and east
+NOSE = ('........', '........', '...##...', '...##...', '...##...', '........', '........')
+
+
+def _nose(monkeypatch):
+    def cell(x, z):
+        if NOSE[z][x] == '#':
+            return 2.0, 'lid'
+        return (0.29, 'bed') if x < 3 and z < 5 else (1.0, 'ground')
+    _half(monkeypatch, cell)
+    return _shapes(_cave(NOSE))
+
+
+def _east_foot(shapes):
+    """The points of the east corner's foot, from the end it shares with the west corner, (4, 5), to its own, (5, 4)."""
+    found = {(round(p[0], 4), round(p[2], 4)): p[1] for left, right in shapes['course_cave'] for p in (left[0], right[0])
+             if abs(math.hypot(p[0] - 4, p[2] - 4) - 1.0) < 2e-4 and p[0] >= 4 - 1e-6 and p[2] >= 4 - 1e-6 and p[1] < 1.5}
+    return [found[k] for k in sorted(found)]
+
+
+def test_both_corners_of_a_nose_two_cells_wide_are_round(monkeypatch):
+    shapes = _nose(monkeypatch)
+    assert len(_crest(shapes, (3, 4, 4, 5), 2.0)) == made_ground.CHORDS
+    assert len(_crest(shapes, (4, 4, 5, 5), 2.0)) == made_ground.CHORDS, _crest(shapes, (4, 4, 5, 5), 2.0)
+
+
+def test_the_foot_climbs_back_to_its_own_floor(monkeypatch):
+    got = _east_foot(_nose(monkeypatch))
+    assert len(got) == made_ground.CHORDS + 1 and got == sorted(got), got
+    assert abs(got[0] - 0.29) < 1e-6 and abs(got[-1] - 1.0) < 1e-6, got
+
+
+def test_the_turn_past_a_joined_corner_is_round_and_its_floor_covered(monkeypatch):
+    shapes = _nose(monkeypatch)
+    assert len(_crest(shapes, (4, 2, 5, 3), 2.0)) == made_ground.CHORDS, _crest(shapes, (4, 2, 5, 3), 2.0)
+    tris = _level_tris(shapes)
+    for x in (4.1, 4.5, 4.9, 5.1):
+        for z in (4.1, 4.5, 4.9, 5.1):
+            assert _below(tris, x, z), (x, z, 'the empty ground')
+
+
+def _stair():
+    floor = ['gggggggg'] * 7
+    floor[4] = 'gsgggggg'
+    zone = _field(range(4), floor=floor, kinds={'g': 'ground', 's': 'stairs'})
+    zone['heights'][4][1] = 25
+    return zone
+
+
+def test_a_stair_keeps_its_side():
+    shapes = _shapes(_stair())
+    slope = [(role, t) for role, items in shapes.items() if role == 'stairs' for it in items for t in (it,) if any(p[0] > 2 + 1e-6 for p in it)]
+    assert not slope, slope
+    side = [s for s in shapes['course_cave'] if all(abs(p[0] - 2.0) < 1e-6 for line in s for p in line)
+            and all(4 - 1e-6 <= p[2] <= 4.5 + 1e-6 for line in s for p in line)]
+    assert side, 'the stair s upright side'
+    tris = _level_tris(shapes)
+    for degrees in range(10, 90, 10):
+        x, z = 3 - 1.02 * math.cos(math.radians(degrees)), 4 + 1.02 * math.sin(math.radians(degrees))
+        if x > 2.02:
+            got = _below(tris, x, z)
+            assert got and max(y for y, _ in got) < 1e-6, (degrees, got)
+
+
+def test_no_walked_cell_changes_by_a_stair_or_a_nose(monkeypatch):
+    tris = _level_tris(_shapes(_stair()))
+    for x, z, want in ((0, 4, 0.0), (1, 5, 0.0), (2, 5, 0.0), (1, 3, 0.5)):
+        got = _below(tris, x + 0.3, z + 0.7)
+        assert got and all(abs(y - want) < 1e-6 for y, _ in got), (x, z, got)
+    nose = _level_tris(_nose(monkeypatch))
+    for x, z, want in ((5, 4, 1.0), (4, 5, 1.0), (1, 2, 0.29)):
+        got = _below(nose, x + 0.6, z + 0.6)
+        assert got and all(abs(y - want) < 1e-6 for y, _ in got), (x, z, got)
+

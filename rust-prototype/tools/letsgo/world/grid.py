@@ -105,8 +105,10 @@ def cells(origin, width, height, floor, walls, patches=()):
 
 def ledges(origin, width, height, walls, heights, floor):
     """{(x, z): character}: the cells below the ledges' lines, each with the direction of its jump (towards the lower floor; where both
-    sides lie level, south, or east)."""
-    out = {}
+    sides lie level, south, or east). A ledge is a thin wall, and its two long faces, which may lie on two cell lines, are ONE ledge: a
+    face that sees the floor drop says which cell and which way (the other, on a level line, would name a second cell beside it, and the
+    game takes the first of two ledge cells in a row for a wall, BUG-5e1a7cac)."""
+    faces = {}      # (axis the line runs, cell along it): [(where across it, the drop it sees, foot, way)]
     for kind, triangles in walls:
         if kind != 'col_jump':
             continue
@@ -114,9 +116,10 @@ def ledges(origin, width, height, walls, heights, floor):
             p = t[:, [0, 2]]
             span = p.max(0) - p.min(0)
             along = int(np.argmax(span))                # 0: the line runs east-west
-            if span[along] <= SAMPLE + 1:               # an end cap
+            if span[along] <= CELL / 2:                 # an end cap (a thin wall is 40 units across)
                 continue
             across = 1 - along
+            at = float(p[:, across].mean()) / CELL - origin[across]
             line = int(round(float(p[:, across].mean()) / CELL)) - origin[across]
             lo, hi = p[:, along].min() / CELL - origin[along], p[:, along].max() / CELL - origin[along]
             for i in range(max(0, math.floor(lo)), math.ceil(hi)):
@@ -132,7 +135,19 @@ def ledges(origin, width, height, walls, heights, floor):
                 foot = before if way < 0 else after
                 step = [0, 0]
                 step[across] = way
-                out[(foot[0], foot[1])] = LEDGES[tuple(step)]
+                faces.setdefault((along, i), []).append((at, abs(up), (foot[0], foot[1]), LEDGES[tuple(step)]))
+    out = {}
+    for row in faces.values():
+        row.sort()
+        walls_of = []                                   # faces within half a cell are one thin wall's
+        for f in row:
+            if walls_of and f[0] - walls_of[-1][-1][0] <= 0.5:
+                walls_of[-1].append(f)
+            else:
+                walls_of.append([f])
+        for wall in walls_of:
+            _, _, foot, way = max(wall, key=lambda f: f[1])      # the greatest drop; all level: the first line's
+            out[foot] = way
     return out
 
 
