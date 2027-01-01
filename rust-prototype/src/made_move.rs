@@ -1384,7 +1384,8 @@ pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]
 /// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
 /// first (read from Let's Go's own HYPER BEAM; the third power is our pick); 2 fast first and 1 slow first (A READING,
 /// BUG-5e1a7c4e: the numbers go in threes, and GIGA IMPACT's strip lies between the second and third power; the second is the
-/// pick); any other but 0 a smooth step (not read).
+/// pick); 11 fast first, by the fourth power (measured fast first on FLY's rise; the power by the numbers' order,
+/// design/move-easings-1231.md); any other but 0 a smooth step (not read).
 pub fn eased(ease: u32, k: f32) -> f32 {
     match ease {
         0 => k,
@@ -1392,6 +1393,7 @@ pub fn eased(ease: u32, k: f32) -> f32 {
         2 => 1. - (1. - k) * (1. - k),
         7 => k * k * k,
         8 => 1. - (1. - k) * (1. - k) * (1. - k),
+        11 => 1. - (1. - k).powi(4),
         _ => k * k * (3. - 2. * k),
     }
 }
@@ -2570,6 +2572,8 @@ impl Made {
         let (mut bound, mut due) = ([0.; 4], 0.);
         // Let off the ground (`float`), a Pokemon moves in height too.
         let mut aloft = [false; 2];
+        // Where each body stood when its last `move_pos` began: the frame and the offset.
+        let mut began = [(f32::NAN, [0.; 3]); 2];
         // WATERFALL's ride (BUG-5e1a7c38): where the file lifts both bodies straight up or down in one frame, the arena off, the
         // two stand on one ground line, the user under the foe, and the user rises past it (Let's Go's film, 620.0 to 621.0). Our
         // two spots are 5.4 m apart, and the eye placed beside the foe had the user behind it. No other made move says both.
@@ -2656,9 +2660,21 @@ impl Made {
                         let rises = lifted || on_ground_node(s.node);
                         to = std::array::from_fn(|i| out.offset[who][i] + if i != 1 || rises { by[i] * part } else { 0. });
                     }
+                    // A spot from where the body stands (`relative`: FLY's one up and two back) is counted from its place at the step's
+                    // start; two of one frame are two settings, not a sum (ROAR's sides).
+                    let from_here = s.what == "move_pos" && s.relative != 0;
+                    if s.what == "move_pos" {
+                        if began[who].0 != s.at {
+                            began[who] = (s.at, out.offset[who]);
+                        }
+                        if from_here {
+                            let by = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place(s.pos);
+                            to = std::array::from_fn(|i| began[who].1[i] + if i != 1 || lifted { by[i] * part } else { 0. });
+                        }
+                    }
                     // On the one ground line, the user's own spot is the foe's ground point.
                     // (a step from where the body stands has that line in it already)
-                    if !own && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
+                    if !own && !from_here && who == 0 && ride_from.is_some_and(|at| s.at >= at) && (s.what == "move_pos" || s.toward.min(1) == 0) {
                         let foe = anchor(1, 0).pos;
                         (to[0], to[2]) = (to[0] + foe[0] - home[0], to[2] + foe[2] - home[2]);
                     }
