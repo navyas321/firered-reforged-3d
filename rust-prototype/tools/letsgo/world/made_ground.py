@@ -2574,8 +2574,8 @@ def faces(zone, tops, row=None, in_water=None):
                 continue
             high = half[2 * x, 2 * z][0]
             up = round(high + 0.005, 4)
-            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z - wide, x + 1, z)), ((0, 1), (x, z + 1, x + 1, z + 1 + wide)),
-                                               ((-1, 0), (x - wide, z, x, z + 1)), ((1, 0), (x + 1, z, x + 1 + wide, z + 1))):
+            for (dx, dz), (x0, z0, x1, z1) in (((0, -1), (x, z - made_ice.GROWTH, x + 1, z)), ((0, 1), (x, z + 1, x + 1, z + 1 + made_ice.GROWTH)),
+                                               ((-1, 0), (x - made_ice.GROWTH, z, x, z + 1)), ((1, 0), (x + 1, z, x + 1 + made_ice.GROWTH, z + 1))):
                 if grown(x + dx, z + dz) == 'cave' and half[2 * (x + dx), 2 * (z + dz)][0] == high:
                     add('growth_edge', (x0, up, z0), (x0, up, z1), (x1, up, z1), (x1, up, z0))
 
