@@ -165,3 +165,41 @@ def test_no_stair_of_a_made_cave_has_a_hole_beside_it():
                 found[path.stem] = got
     assert seen >= 60, seen
     assert not found, {k: (len(v), sorted({(int(h[1]), int(h[2]), h[0]) for h in v})[:8]) for k, v in found.items()}
+
+
+# BUG-5e1a7c83 as seen on the made world (3d06178a68): beside a stair a black step a hand high. faces() was right: the second dress opened the
+# rock cell the first dress had floored low and laid it at the cell's own height of the zone file, its front open.
+def _second_dress_floor(tmp_path, monkeypatch, zone, first, floored):
+    import sinnoh_dress
+    from test_sinnoh_dress import MESHES, piece
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    drawn = sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__, floored, (), first, log=lambda *_: None)
+    return [('floor', [at[i] for i in t]) for _, at, _, _, triangles in drawn for t in triangles]
+
+
+def _heights_at(tris, x0, z0):
+    from test_cave_two_floors import _below
+    return {round(y, 2) for i in (0.1, 0.35, 0.6, 0.85) for k in (0.1, 0.35, 0.6, 0.85) for y, _ in _below(tris, x0 + i, z0 + k)}
+
+
+def test_the_second_dress_floors_a_rock_cell_by_a_stair_where_the_first_did(tmp_path, monkeypatch):
+    from test_cave_two_floors import _level_tris, _shapes
+    zone = _stair()
+    zone['heights'][4][2] = 25      # the rock beside the stair says the stair's middle; the fill lies at the walk floor, 0
+    first = [t for _, t in _level_tris(_shapes(zone))
+             if zone['cells'][int(sum(p[2] for p in t) / 3)][int(sum(p[0] for p in t) / 3)] == '#']
+    got = _heights_at(_second_dress_floor(tmp_path, monkeypatch, zone, first, {(2, 4)}), 2, 4)
+    assert got and 0.25 not in got, got
+
+
+@pytest.mark.skipif(not os.environ.get('FR3D_MADE_WORLD'), reason='no made world named')
+def test_no_step_stands_beside_the_summit_s_stair(tmp_path, monkeypatch):
+    """MT. EMBER SUMMIT PATH 2F: cells (13,25) and (15,25) beside the stair, level with the walk floor south of them."""
+    import sinnoh_dress
+    world, name = os.environ['FR3D_MADE_WORLD'], 'mt_ember_summit_path_2f'
+    zone = json.loads(Path(world, 'zones', name + '.json').read_text(encoding='utf-8'))
+    tris = _second_dress_floor(tmp_path, monkeypatch, zone, sinnoh_dress.outdoor_floor(world, name, zone), sinnoh_dress.floored_by(world, name))
+    for cell in ((13, 25), (15, 25)):
+        walk = zone['heights'][cell[1] + 1][cell[0]] / 100
+        got = _heights_at(tris, *cell)
+        assert got and max(got) <= walk + 0.01, (cell, walk, got)

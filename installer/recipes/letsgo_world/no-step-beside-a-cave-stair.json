@@ -1,0 +1,1 @@
+{"id": "no-step-beside-a-cave-stair", "areas": ["icefall_cave_1f","icefall_cave_back","icefall_cave_entrance","mt_ember_ruby_path_1f","mt_ember_ruby_path_b3f","mt_ember_summit_path_2f","navel_rock_base"], "changes": "the floor filled in beside a cave stair lies level with the walk floor in the second dress too", "gains": "No black step beside cave stairs", "at":"2.3.3"}
