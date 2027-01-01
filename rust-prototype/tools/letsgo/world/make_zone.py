@@ -6325,6 +6325,140 @@ def sand_lit(world, zone, rows):
     return [changed.get(json.dumps(r, sort_keys=True), r) for r in rows]
 
 
+FLOOR_SLOTS = ('GrassTex01', 'GroundTex01')      # a floor's own picture: the lawn where it names one
+WALL_SLOTS = dict(top=('GroundTex01', 'GroundTex02'), face=('CliffTex01', 'Rock_tex'))      # a wall piece's level faces and its sides
+HUED = 1.3      # a wall's corner colours whose mean channels stand this far apart are another cave's paint (ALTERING's navy foot)
+
+
+def in_light(channel):
+    """sRGB 0..255 -> linear light 0..1."""
+    v = np.asarray(channel, float) / 255
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def from_light(v):
+    v = np.clip(v, 0, 1)
+    return np.round(np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055) * 255)
+
+
+def to_colour(pixels, want):
+    """`pixels` (rgba) with each colour's mean, in linear light, brought to `want` [r, g, b]; no pixel past white."""
+    out = pixels.copy()
+    for c in range(3):
+        light, gain = in_light(pixels[..., c]), 1.0
+        for _ in range(8):      # (a pixel cut at white takes less than its share: the rest take it)
+            now = float(np.minimum(light * gain, 1).mean())
+            if now <= 0:
+                break
+            gain *= want[c] / now
+        out[..., c] = from_light(light * gain)
+    return out
+
+
+def cave_colours(world, zone, rows, floor=None):
+    """`rows` with the walls of an added cave in FireRed's colours: its tops and its faces each stand over its floor's, colour by colour in
+    linear light, as FireRed's tiles do over its floor tile (dress.json `cave_colours`, BUG-5e1a7c4c). Only the wall pieces' pictures change;
+    a wall model's own hued corner colours, another cave's paint, are not worn. `floor`: the floor's colour in linear light where it is not
+    the rows' own (a second dress's set floor)."""
+    with open(DRESS, encoding='utf-8') as f:
+        want = json.load(f).get('cave_colours', {}).get(zone.get('zone'))
+    if not want:
+        return rows
+
+    def read(row):
+        with open(os.path.join(world, row['model']), 'rb') as f:
+            data = f.read()
+        length = struct.unpack_from('<I', data, 12)[0]
+        return data, json.loads(data[20:20 + length]), data[20 + length:]
+
+    def image_of(j, texture):
+        t = j['textures'][texture]
+        return t.get('source', next(iter(t.get('extensions', {}).values()), {}).get('source'))
+
+    def pixels_of(j, texture):
+        with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][image_of(j, texture)]['uri'])), 'rb') as f:
+            return mips.rgba(f.read()).astype(float)
+
+    def slots(j):
+        for number, m in enumerate(j.get('materials', [])):
+            for w in m.get('extras', {}).get('lg_world', {}).get('maps', ()):
+                if w.get('texture', -1) >= 0:
+                    yield number, w['slot'], w['texture']
+
+    for row in (r for r in rows if not floor and r.get('dress') == FLOOR):
+        _, j, _ = read(row)
+        found = {slot: texture for _, slot, texture in slots(j)}
+        # (a made floor that names no slots: its first picture is the floor's own)
+        own = next((m['pbrMetallicRoughness']['baseColorTexture']['index'] for m in j.get('materials', [])
+                    if 'baseColorTexture' in m.get('pbrMetallicRoughness', {})), None)
+        texture = next((found[s] for s in FLOOR_SLOTS if s in found), own)
+        if texture is not None:
+            pixels = pixels_of(j, texture)
+            floor = [float(in_light(pixels[..., c]).mean()) for c in range(3)]
+            break
+    if not floor:
+        return rows
+    made, out = {}, []
+    for row in rows:
+        if row.get('dress') == FLOOR or 'model' not in row:
+            out.append(row)
+            continue
+        if row['model'] not in made:
+            data, j, rest = read(row)
+            changed = {}
+            for kind, names in WALL_SLOTS.items():
+                for _, slot, texture in slots(j):
+                    if kind not in want or slot not in names or texture in changed:
+                        continue
+                    pixels = to_colour(pixels_of(j, texture), [want[kind][c] * floor[c] for c in range(3)])
+                    folder = tempfile.mkdtemp()
+                    try:
+                        Image.fromarray(pixels.astype(np.uint8), 'RGBA').save(os.path.join(folder, 'cave_colour.png'))
+                        uri = Pictures(world, folder).uri('cave_colour', j['samplers'][j['textures'][texture]['sampler']])
+                    finally:
+                        shutil.rmtree(folder, ignore_errors=True)
+                    changed[texture] = len(j['images'])
+                    j['images'].append(dict(j['images'][image_of(j, texture)], uri='../' + uri))
+            for number, image in changed.items():
+                texture = j['textures'][number]
+                if 'source' in texture:
+                    texture['source'] = image
+                for extension in texture.get('extensions', {}).values():
+                    extension['source'] = image
+            rest, painted = unpainted(j, rest, {number for number, slot, _ in slots(j) if slot in WALL_SLOTS['face']})
+            model = row['model']
+            if changed or painted:
+                head = json.dumps(j, separators=(',', ':')).encode()
+                head += b' ' * (-len(head) % 4)
+                data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+                model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                write(os.path.join(world, model), data)
+            made[row['model']] = model
+        out.append(dict(row, model=made[row['model']]))
+    return out
+
+
+def unpainted(j, rest, walls):
+    """(the binary chunk with the corner colours of the materials `walls` white where their mean is hued, whether any was)."""
+    rest, painted = bytearray(rest), False
+    for mesh in j.get('meshes', []):
+        for part in mesh['primitives']:
+            number = part.get('attributes', {}).get('COLOR_0')
+            if part.get('material') not in walls or number is None:
+                continue
+            a = j['accessors'][number]
+            view, width = j['bufferViews'][a['bufferView']], int(a['type'][-1])
+            kind, size, one = {5121: ('B', 1, 255), 5123: ('H', 2, 65535), 5126: ('f', 4, 1.0)}[a['componentType']]
+            step, start = view.get('byteStride') or size * width, 8 + view.get('byteOffset', 0) + a.get('byteOffset', 0)
+            values = [struct.unpack_from('<3' + kind, rest, start + k * step) for k in range(a['count'])]
+            mean = [sum(v[c] for v in values) / len(values) for c in range(3)]
+            if max(mean) > HUED * min(mean):
+                for k in range(a['count']):
+                    struct.pack_into('<3' + kind, rest, start + k * step, *([type(values[0][0])(one)] * 3))
+                painted = True
+    return bytes(rest), painted
+
+
 def banded(world, zone, chosen):
     """(`chosen`, the folder of the made picture or None). FireRed's pale cave (made_ground.pale_floor): the rest of its floor wears the made
     pale stone as dark as FireRed's band, and the pale stone's apart piece fades into it (BUG-5e1a7c22)."""
@@ -8359,7 +8493,7 @@ class Maker:
                                                              here['posts'], stairwells(zone))
                         lamps, their_lamps = tower_lamps(world, zone, tiles)
                         stood = base + walls_ + lamps + dressed(laid, dress, set(taken) | walled | boards_on_fronts(zone, asked[name]), busy, ground=not base, under=housed)
-                        stood = sand_lit(world, laid, stood)
+                        stood = cave_colours(world, laid, sand_lit(world, laid, stood))
                         darks, their_darks = dark_pieces(world, laid, dress, housed - wet, stood, pieces)
                         return stood + darks, theirs | their_walls | their_lamps | their_darks
                     def marked(rows):      # the layer's marks, laid on the ground as these rows draw it

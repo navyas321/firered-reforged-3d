@@ -8675,6 +8675,46 @@ def test_a_sand_floored_cave_s_walls_stand_at_fire_red_s_ratio_of_its_sand(tmp_p
     assert make_zone.sand_lit(str(tmp_path), dict(zone, tileset='mt_ember'), [wall, sand]) == [wall, sand], 'no figure of its own'
 
 
+@pytest.mark.parametrize('name', ['altering_cave', 'lost_cave_room1', 'mt_ember_ruby_path_1f'])
+def test_an_added_cave_s_walls_take_fire_red_s_colours_over_its_floor(tmp_path, name):
+    """BUG-5e1a7c4c. ALTERING CAVE stood olive over navy where FireRed's wall is pale blue. THE SCALE IS LINEAR LIGHT: each colour's mean of
+    the picture, linearised, over the floor picture's. FireRed's ALTERING CAVE: top 1.71 and face about 0.6 of its floor's light."""
+    def lit(row):
+        data = (tmp_path / row['model']).read_bytes()
+        j = json.loads(data[20:][:struct.unpack_from('<I', data, 12)[0]])
+        texture = j['materials'][0]['extras']['lg_world']['maps'][0]['texture']
+        with open(tmp_path / 'pieces' / j['images'][j['textures'][texture]['source']]['uri'], 'rb') as f:
+            pixels = make_zone.mips.rgba(f.read())
+        return [float(make_zone.in_light(pixels[..., c]).mean()) for c in range(3)]
+
+    top = sand_glb(tmp_path, 'top', 'GroundTex01', 'grd001', 100, None)
+    face = sand_glb(tmp_path, 'face', 'CliffTex01', 'cliff001', 150, 'wall')
+    floor = sand_glb(tmp_path, 'floor', 'GrassTex01', 'grd002', 120, make_zone.FLOOR)
+    out = make_zone.cave_colours(str(tmp_path), dict(zone=name, kind='cave'), [top, face, floor])
+    assert out[2] == floor
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        want = json.load(f)['cave_colours'][name]
+    for row, kind in ((out[0], 'top'), (out[1], 'face')):
+        got = [a / b for a, b in zip(lit(row), lit(floor))]
+        assert got == pytest.approx(want[kind], abs=0.1), (kind, got)
+    if name == 'altering_cave':
+        light = lambda row: sum(w * a / b for w, a, b in zip((0.2126, 0.7152, 0.0722), lit(row), lit(floor)))
+        assert light(out[0]) == pytest.approx(1.71, abs=0.1) and light(out[1]) == pytest.approx(0.6, abs=0.1), (light(out[0]), light(out[1]))
+    assert make_zone.cave_colours(str(tmp_path), dict(zone='mt_moon_1f', kind='cave'), [top, face, floor]) == [top, face, floor]
+
+
+def test_a_wall_s_hued_corner_paint_is_not_worn_and_its_grey_shade_is():
+    """BUG-5e1a7c4c: ALTERING CAVE's navy foot is the wall model's own corner colours, painted for ROCK TUNNEL."""
+    j = dict(meshes=[dict(primitives=[dict(material=0, attributes=dict(COLOR_0=0))])], accessors=[dict(bufferView=0, componentType=5126, count=2, type='VEC4')],
+             bufferViews=[dict(buffer=0, byteOffset=0, byteLength=32)])
+    chunk = lambda *v: struct.pack('<I4s8f', 32, b'BIN\0', *v)
+    rest, painted = make_zone.unpainted(j, chunk(0.36, 0.44, 0.75, 1.0, 0.36, 0.44, 0.75, 0.5), {0})
+    assert painted and struct.unpack('<8f', rest[8:]) == (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5)
+    grey = chunk(0.4, 0.4, 0.4, 1.0, 0.9, 0.9, 0.9, 1.0)
+    assert make_zone.unpainted(j, grey, {0}) == (grey, False)
+    assert make_zone.unpainted(j, chunk(0.36, 0.44, 0.75, 1.0, 0.36, 0.44, 0.75, 1.0), set())[1] is False
+
+
 def test_a_cave_of_rock_tunnel_s_stones_wears_them_pale_as_fire_red_draws_them():
     """BUG-5e1a7c4c: Altering Cave's rubble and boulders are near black where FireRed draws them as light as its floor (its tiles
     0x282 and 0x283 of secondary/rock_tunnel, 0.93 and 0.97 of the floor's light); a cave of another tileset keeps its own dark rock."""
