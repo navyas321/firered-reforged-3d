@@ -2414,7 +2414,7 @@ def flat_ledges(zone, made):
     """The `ledges` rows a place Let's Go lacks asks for itself: FireRed's ledge with no lower ground beyond it (under trees no walk above it
     was raised: SIX ISLAND's between the Center and the Mart, BUG-5e1a7c73) wears the lip a hop wears, else nothing was drawn there. `made`: the
     rows the layers ask already."""
-    if zone.get('source') or zone.get('kind') not in ('town', 'route'):
+    if zone.get('source') or zone.get('kind') not in ('town', 'route', 'cave'):
         return []
     ways = {mark: way for way, (mark, _) in LEDGE_WAYS.items()}
     held = {tuple(r['cell']) for r in made}
