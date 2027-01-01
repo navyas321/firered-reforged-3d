@@ -8834,3 +8834,27 @@ def test_an_added_cave_s_walls_take_the_floor_s_light_and_keep_fire_red_s_hue(tm
         for row in out:
             r, g, b = seen(row)
             assert abs(r - g) <= 1 and 0 <= g - b <= 12, ('neutral rock stays neutral', r, g, b)
+
+
+# design/cave-wall-hue-1231.md: the place, our floor there, FireRed's rock by the rule (top, face)
+@pytest.mark.parametrize('name, floor, top, face', [
+    ('navel_rock_1f', (170, 170, 170), (215, 215, 213), (167, 167, 159)),
+    ('dotted_hole_b1f', (169, 198, 221), (245, 245, 242), (191, 191, 182)),
+    ('lost_cave_room1', (161, 130, 86), (190, 165, 144), (122, 90, 88)),
+    ('mt_ember_ruby_path_1f', (112, 88, 59), (120, 93, 89), (76, 45, 42)),
+    ('mt_ember_ruby_path_b4f', (165, 165, 153), (153, 119, 114), (102, 61, 59)),
+    ('altering_cave', (154, 152, 123), (168, 194, 197), (103, 122, 122)),
+    ('icefall_cave_b1f', (184, 198, 214), (226, 231, 239), (124, 155, 189)),
+    ('navel_rock_base', (143, 132, 120), (231, 227, 223), (89, 92, 104)),
+    ('mt_ember_summit', (112, 88, 59), (58, 58, 46), (81, 80, 68)),
+    ('tanoby_key', (247, 225, 158), (209, 209, 135), None),
+])
+def test_the_added_caves_rock_by_the_page_s_table(name, floor, top, face):
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        want = json.load(f)['cave_colours'][name]
+    light = sum(w * float(make_zone.in_light(v)) for w, v in zip((0.2126, 0.7152, 0.0722), floor))
+    for kind, seen in (('top', top), ('face', face)):
+        if seen:
+            got = [want[kind][c] * light for c in range(3)]
+            assert max(got) <= 1.0, (name, kind, got)
+            assert [float(make_zone.from_light(v)) for v in got] == pytest.approx(seen, abs=2), (name, kind, [float(make_zone.from_light(v)) for v in got])
