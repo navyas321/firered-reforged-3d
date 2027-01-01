@@ -85,6 +85,12 @@ def wear(e, slots):
     stretch(slide, two)
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
+    laid(e, slide, two, places, middle)
+
+
+def laid(e, slide, two, places, middle):
+    """Where each of a mesh's two pictures (`two`, their slots) begins and how far by chance: `places` and `middle` in the same
+    order as they are, `slide` their times and slides."""
     # About the middle: the reading starts half of what the times add before the corner, in the exported picture's own measure.
     at, chance = [[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]
     for i, (k, s) in enumerate(zip(slide, two)):
@@ -126,6 +132,45 @@ def stepped(e, found):
         in_step(e, found[0])
     if 1 in found and (e.get('picture') or {}).get('second'):
         in_step({'picture': e['picture']['second']}, found[1])
+
+
+def worn_slots(data, r):
+    """{emitter's number: {slot: how its sheet runs when worn}} (`lg_particle.worn_words`) of the particle file `data`, read as `r`;
+    a picture of another file has its words in this one's emitter (as `tables`)."""
+    import lg_particle
+    ids = {i for e in r['emitters'] for _k, i in e.get('unnamed', ())}
+    if ids:
+        r = lg_particle.read(data, {i: ('lent%d' % i, {'w': 1024, 'h': 128}) for i in ids})
+    return {n: {s['slot']: s['worn'] for s in e.get('slots') or () if 'worn' in s} for n, e in enumerate(r['emitters'])}
+
+
+def worn_says(e, words):
+    """A worn second sheet plays by its own words, as `rests` writes the first's (BUG-5e1a7c59, D-2360 A: WRAP's bands stood on
+    the mask's one cell). `words` {slot: words}; a shifted card's second is its map, slot 0's (`shifted`)."""
+    second = (e.get('picture') or {}).get('second')
+    said = words.get(0 if 'shift' in e else 1)
+    if not second or not said or (second.get('across') or 1) * (second.get('down') or 1) == 1:
+        return
+    for key in ('play', 'first', 'among', 'every', 'first_random', 'frames_at', 'fps'):
+        second.pop(key, None)
+    play, n, *chance = said
+    if play == 'table':
+        cells = second['across'] * second['down']
+        keys, start = [], 0
+        for end in range(1, len(n) + 1):
+            if end == len(n) or n[end] != n[start]:
+                at = round((n[start] + 0.5) / cells, 4)
+                keys += [[round(start / len(n), 4), at], [round(end / len(n) - 0.001, 4), at]]
+                start = end
+        second['frames_at'] = keys
+        return
+    second['play'] = play
+    if play in ('held', 'random'):
+        second['first' if play == 'held' else 'among'] = n
+    else:
+        second['every'] = n
+        if chance and chance[0]:
+            second['first_random'] = [0.0, 1.0]
 
 
 def in_step(e, table):
@@ -251,6 +296,10 @@ def shifted(e, seen, map_, slots=(), unnamed=()):
     slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2][::-1]
     stretch(slide, (seen, map_))
     e['slide'] = slide
+    if 'mesh' in e:
+        # (a picture's start, chance and middle go with it as the two change places: BUG-5e1a7bfe, D-2360 B)
+        turned = lambda pair, none: [*pair, none, none][:2][::-1]
+        laid(e, slide, (seen, map_), turned(e.get('places') or [], {}), turned(e.get('middle') or [], False))
     third = next((s for s in slots if s.get('slot') == 2), None)
     if third is None and not any(k == 2 for k, _id in unnamed):
         return
@@ -1580,6 +1629,8 @@ DRAWN = frozenset(('slide', 'slide_chance', 'erode_points', 'points_added', 'mes
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'own', 'heading', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'loop', 'clamp', 'spin_keys', 'spin_keys_low', 'spin_across_keys', 'spin_across_keys_low', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail', 'view_fade', 'places', 'light', 'shine', 'points', 'bend', 'bend_over', 'bend_reach', 'bend_masked', 'shift', 'sphere', 'ice', 'order', 'picture_power', 'alpha_ref', 'cover', 'tone', 'normal', 'rim', 'lit_rim', 'fade_out',
                    'plus_alpha', 'plus_alpha_low', 'plus_colour', 'plus_colour_low', 'signed', 'converge', 'dissolve', 'sphere_parts', 'line', 'line_parts', 'scatter', 'way_out', 'way_random', 'ground', 'spread'))
+DRAWN |= {'carry', 'orbit_out'}      # (made_move.rs: `flight`, `free`)
+DRAWN |= {'whole', 'one_alpha'}      # (a tested solid part: made_move.rs, made_play.rs)
 DRAWN |= {'along'}      # stand byte 6: the game lays the card along its flight (made_play.rs)
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'cover', 'tone', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode',
@@ -2361,7 +2412,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         if 'by_size' not in lg_particles.ON:
             for step in move['steps']:
                 step.pop('by_size', None)
-        records, infos, lent, further, steps, lies = {}, {}, {}, {}, {}, {}
+        records, infos, lent, further, steps, lies, worn = {}, {}, {}, {}, {}, {}, {}
         for step in move['steps']:
             if step['do'] == 'particle' and step['file'] not in records:
                 rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
@@ -2371,6 +2422,7 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
                 reading = lg_particle.read(data)
                 infos[step['file']] = dict(reading['pictures'])
                 steps[step['file']] = tables(data, reading)
+                worn[step['file']] = worn_slots(data, reading)
                 further[step['file']] = {}
                 lies[step['file']] = {}
                 lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']], further=further[step['file']], first=lies[step['file']])
@@ -2395,6 +2447,10 @@ def _one(waza, out_dir, manifest, sounds, gated, number, sequence, into):
         open_cards(made['files'], out_dir, {s['file'] for s in move['steps'] if s['do'] == 'particle' and s['handle'] in stretched},
                    **screens_of(move))
         apart(made['files'], before, with_lent(told, lies), infos, out_dir, events.STAND_INS.get(number, ()) if stem else STAND_INS.get(number, ()) + (('open',) if number in AWAITS_A_FRAME else ()))
+        for file, by_emitter in worn.items():
+            for i, words in by_emitter.items():
+                if i < len(made['files'].get(file, [])):
+                    worn_says(made['files'][file][i], words)
         if event:
             made['marks'] = marks
             if event in events.RETURNS:

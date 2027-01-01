@@ -316,9 +316,9 @@ def part_picture(image, sx, sy, across, down, turn, wrap):
 
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
-    modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
+    modes 0, 1 and 4), unturned; a card (mode 0) or a mesh (mode 4) also where it is turned by quarters."""
     quarter = abs(turn - round(turn / (math.pi / 2)) * math.pi / 2) < 0.02
-    return mode in (0, 1, 4) and (not turn or mode == 0 and quarter) and sx != 0 and sy != 0
+    return mode in (0, 1, 4) and (not turn or mode in (0, 4) and quarter) and sx != 0 and sy != 0
 
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
@@ -623,6 +623,18 @@ def _from_the_far_end(e, keys):
         del e['reversed']
 
 
+def turned_once(e):
+    """A part laid on the place in the whole sheet, turned a quarter by its own controller, on a grid `sheet_said` swapped for a
+    stretched particle: that turn IS the quarter (the program takes the cell first, in the grid as said, then turns about the
+    sheet's middle), so the grid stays as said and the card is not turned again. Twice turned, a card held a slice across every
+    cell: bundles of thin parallel lines (BUG-5e1a7cb0, WHIRLPOOL's hit)."""
+    turn = (e.get('places') or [{}])[0].get('turn', [0.0, 0.0])[1]
+    if e.get('quarter') and e.get('sheet') and abs(math.sin(turn)) > 0.9:
+        e['sheet'] = e['sheet'][::-1]
+        e.pop('quarter')
+        e.pop('reversed', None)
+
+
 def sheet_said(e, sheet, picture):
     _sheet_said(e, sheet, picture)
     _from_the_far_end(e, e.get('frames_at'))
@@ -830,6 +842,7 @@ def primitive_alpha(e, floats, unread):
             return
     elif expression == 1 and flat(1.0):
         e['solid'] = True               # one more on the finished alpha: never under one
+        e['one_alpha'] = True           # (nor under an alpha test)
         return
     elif flat(0.0):
         return
@@ -1007,6 +1020,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    # A part left in the world takes this share of its system's own speed at birth (BUG-5e1a7c56: FLAME WHEEL's clumps).
+    inherit = t.get('InheritVelocityModule') or {}
+    if inherit.get('enabled') and t['moveWithTransform'] == 1 and _ends(inherit['m_Curve'])[0]:
+        e['carry'] = _n(_ends(inherit['m_Curve'])[0])
     if born_by:
         e['size_birth'] = born_by['keys']
     if 'low' in born_by:
@@ -1023,7 +1040,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if bursts:
         first = bursts[0]
         e['count'] = _n(first['countCurve']['scalar'])
-        e['every'] = round(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
+        e['every'] = _n(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
         if len(bursts) > 1:
             e['more_bursts'] = [[round(b['time'] * RATE), _n(b['countCurve']['scalar'])] for b in bursts[1:]]
     rate = out['rateOverTime']['scalar'] if out.get('enabled') else 0
@@ -1061,6 +1078,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
             if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
                 e['alpha_ref'] = _n(material['_AlphaRef'])
+                # (one and zero: the colour as it is, not times its alpha; BUG-5e1a7c4e)
+                if pair == (1, 0, 0):
+                    e['whole'] = True
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
@@ -1233,6 +1253,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         if shape.get('type') == 18 or e['shape'] in ('line_y', 'block_z'):
             turn = shape.get('m_Rotation') or {}
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
+        # A sphere sized unevenly is turned as its shape is (BUG-5e1a7c55, PERISH SONG's notes: long ahead of the user, not
+        # up through him); one alike in every way is the same however it is turned. y and z mirrored, as every turn is.
+        if e['shape'] in ('sphere', 'ball') and max(e['radius']) - min(e['radius']) > 0.05:
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * m * 3.14159265 / 180) + 0.0 for a, m in zip('xyz', (1, -1, -1))]
             if any(tilt):
                 e['tilt'] = tilt
         if e['shape'] == 'donut':
@@ -2246,6 +2273,8 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             made['places'], made['wraps'], made['places_by_life'] = moving['places'], moving['wraps'], True
             if moving.get('on_sheet'):
                 made['places_on_sheet'] = True
+        if made.get('places_on_sheet'):
+            turned_once(made)
         if picture and t['m_GameObject']['m_PathID'] in pushes:
             made.update(pushes[t['m_GameObject']['m_PathID']])
             made['unread'] = [u for u in made.get('unread', ()) if u != 'picture scroll']

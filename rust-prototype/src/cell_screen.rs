@@ -6,7 +6,7 @@ use super::made_material::{Bend, TwoColour};
 use super::made_play::{self, InWorld, MadeBend, MadeSprite, MadeTwo};
 use super::{field_screen::Field, SceneCamera, Simulation};
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::gltf::GltfAssetLabel;
+use bevy::gltf::{GltfAssetLabel, GltfMaterialName};
 use bevy::prelude::*;
 use firered_native_prototype::cell_scene::{Cell as Scene, Clip, Partner};
 use firered_native_prototype::made_move::Made;
@@ -370,6 +370,21 @@ pub(super) fn seen_where_they_go(mut c: Commands, models: Query<Entity, With<Cel
     }
 }
 
+/// BUG-5e1a7ca8: the scene's stage is a whole room with its own south wall and door, and its camera looks at them: while it is up
+/// (the scene plays) the wall the maker adds to the room is not drawn, whole and with the cut, and it stands again when the stage goes.
+pub(super) fn wall_behind_stage(play: Res<CellPlay>, mut walls: Query<(&GltfMaterialName, &mut Visibility)>, mut was: Local<bool>) {
+    let up = play.at.is_some();
+    if up || *was {
+        let seen = if up { Visibility::Hidden } else { Visibility::Inherited };
+        for (name, mut visibility) in &mut walls {
+            if name.0.ends_with(firered_native_prototype::near_side::FOURTH) {
+                visibility.set_if_neq(seen);
+            }
+        }
+    }
+    *was = up;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +441,22 @@ mod tests {
         assert!(drawn("ev0330_tr0001.gfbanmcfg", false, none) && !drawn("ev0330_tr0002.gfbanmcfg", false, none));
         assert!(drawn("ev0330_tr0002.gfbanmcfg", true, none) && !drawn("ev0330_tr0001.gfbanmcfg", true, none));
         assert!(drawn("ev0330_tr0006.gfbanmcfg", true, none) && drawn("ev0330_BG01.gfbanmcfg", false, none));
+    }
+
+    /// BUG-5e1a7ca8: the wall the maker adds stood between the scene's camera and the stage's own south wall and door, its
+    /// doorway's black over a third of the picture. It is away exactly while the stage is up, whole, with the cut.
+    #[test]
+    fn the_added_wall_is_away_exactly_while_the_stage_is_up() {
+        let mut app = App::new();
+        app.init_resource::<CellPlay>().add_systems(Update, wall_behind_stage);
+        let added = app.world_mut().spawn((GltfMaterialName("wall01_r025r01_fourthwall".into()), Visibility::Inherited)).id();
+        let own = app.world_mut().spawn((GltfMaterialName("wall01_r025r01".into()), Visibility::Inherited)).id();
+        for (at, seen) in [(None, Visibility::Inherited), (Some(0.), Visibility::Hidden), (Some(700.), Visibility::Hidden), (None, Visibility::Inherited)] {
+            app.world_mut().resource_mut::<CellPlay>().at = at;
+            app.update();
+            let of = |e| *app.world().get::<Visibility>(e).expect("has one");
+            assert_eq!((of(added), of(own)), (seen, Visibility::Inherited), "at {at:?}");
+        }
     }
 
     #[test]

@@ -158,6 +158,30 @@ def test_every_cell_walked_to_from_a_door_has_a_way_back_to_one():
     assert not reach.pocketed(maps, zones, layers)
 
 
+def test_the_fewest_trees_cut_on_the_way_to_a_leader_are_counted():
+    door = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
+    boss = {"local_id": 1, "at": [4, 0], "script": "s", "flag": "0"}
+    trees = [{"local_id": n, "at": [x, 0], "script": "s", "flag": "0", "graphics": "OBJ_EVENT_GFX_CUT_TREE"} for n, x in ((2, 1), (3, 2))]
+    gym = place("gym", ["....."], npcs=[boss] + trees, warps=door, map_type="MAP_TYPE_INDOOR")
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"gym": gym, "town": town}
+    layers = [{"firered": "gym", "zone": "g", "cells": {"warp:0,0": [0, 0], "npc:1": [4, 0], "npc:2": [1, 0], "npc:3": [2, 0]}},
+              {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    zones = {"g": dict(zone(["....."]), zone="g"), "t": dict(zone(["."]), zone="t")}
+    assert reach.least_cuts(maps, zones, layers, "gym", 1) == 2
+    zones["g"]["cells"] = [".....", "....."]
+    assert reach.least_cuts(maps, zones, layers, "gym", 1) == 0, "a way round the trees"
+    zones["g"]["cells"] = ["..#..", "#...#"]
+    assert reach.least_cuts(maps, zones, layers, "gym", 1) is not None
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_celadon_s_leader_is_come_to_by_cutting_one_tree():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    erika = next(n["local_id"] for n in maps["celadon_gym"]["npcs"] if "Erika" in n["script"])
+    assert reach.least_cuts(maps, zones, layers, "celadon_gym", erika) == 1
+
+
 def shut_in(zones, layers, small=6):
     """[(zone, the landing)]: a door's landing whose floor, every shut gate standing, is `small` cells or fewer with a gate cell beside it: who
     arrives there is shut in (Victory Road 2F's ladder). `zones`: name -> made zone file."""

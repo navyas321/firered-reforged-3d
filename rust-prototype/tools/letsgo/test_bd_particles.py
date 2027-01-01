@@ -235,6 +235,18 @@ def test_a_sheet_played_by_speed_or_by_one_row():
     assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
 
 
+def test_a_part_of_one_and_zero_under_a_test_says_its_colour_goes_whole():
+    """BUG-5e1a7c4e, GIGA IMPACT's `beam_core`: blend one and zero puts the colour down as it is; source alpha and zero puts it
+    down times its alpha. The player cannot tell the two apart unless told."""
+    from test_move_particles import system
+
+    def read(source, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=0.0, _BlendOpColor=0.0, _AlphaTest=7.0, _AlphaRef=0.5, **floats))
+
+    assert read(1.0).get('whole') is True and 'whole' not in read(5.0)
+    assert {'whole', 'one_alpha'} <= made.DRAWN
+
+
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
 
@@ -431,12 +443,17 @@ def test_a_dissolve_on_a_sheet_lays_no_picture_on_a_card_more_often_than_the_fil
             return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
 
     monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
-    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    # (`sheet_said` on a stretched particle's grid of 1 by 8 over a picture 8 cells across: counted along its length, the card turned)
+    swapped = dict(sheet=[8, 1], quarter=True, reversed=True) if quarter else dict(sheet=[across, down])
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve', **swapped})
     monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     images = {}
     part = bd_particles.read(b'prefab', images=images)[0]
     assert part['places_on_sheet'] is True
+    # BUG-5e1a7cb0 (WHIRLPOOL's hit, bundles of thin lines): the file's turn is the card's quarter already. The grid stays as the
+    # file says it; turned a second time, a card held a slice across all eight cells.
+    assert part['sheet'] == [across, down] and 'quarter' not in part and 'reversed' not in part, part
     for k, name in ((1, 'cloud-read-st8,1,'), (2, 'flow-read-st8,1,')):
         assert (part['apart'] if k == 1 else part['further'])[0].startswith(name), part
         turn = part['places'][k].get('turn', [0.0, 0.0])[1]
@@ -606,6 +623,21 @@ def test_a_turn_by_one_number_or_between_two_is_as_today():
 def test_the_turns_keys_are_drawn_words():
     words = {'spin_keys': [[0, 1]], 'spin_keys_low': [[0, 1]], 'spin_across_keys': [[[0, 1]], []], 'spin_across_keys_low': [[[0, 1]], []]}
     assert made.lacks({'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}, {'f': [words]}, {}) == []
+
+
+def test_an_uneven_sphere_is_turned_as_its_shape_is():
+    """BUG-5e1a7c55, PERISH SONG's notes: a sphere sized long in its own y and turned a quarter about x is long ahead, not up."""
+    from test_move_particles import system
+
+    def ball(scale, turn):
+        t = system()
+        t['ShapeModule'] = dict(enabled=True, type=0, radius={'value': 15.0}, radiusThickness=0.15, m_Scale=dict(zip('xyz', scale)), m_Rotation=dict(zip('xyz', turn)))
+        return bd_particles.emitter('made', t)
+
+    e = ball((0.06, 0.3, 0.06), (90.0, 0.0, 0.0))
+    assert (e['shape'], e['radius'], e['tilt']) == ('sphere', [90.0, 450.0, 90.0], [1.5708, 0.0, 0.0])
+    # (a sphere alike in every way is the same however it is turned)
+    assert 'tilt' not in ball((1.0, 1.0, 1.0), (90.0, 0.0, 0.0)) and 'tilt' not in ball((0.06, 0.3, 0.06), (0.0, 0.0, 0.0))
 
 
 def _circle(mode, bursts=(8,)):
@@ -851,6 +883,16 @@ def test_rapid_spin_s_pictures_run(tmp_path):
     assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6
 
 
+def test_a_world_part_takes_the_share_of_its_sets_speed_its_module_says():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): FLAME WHEEL's clumps are born with the wheel's own speed."""
+    from test_move_particles import constant, system
+    def carry(share, space, on=True):
+        module = {'enabled': on, 'm_Mode': 0, 'm_Curve': constant(share)}
+        return bd_particles.emitter('made', dict(system(), moveWithTransform=space, InheritVelocityModule=module)).get('carry')
+    assert [carry(1.0, 1), carry(0.2, 1), carry(-0.05, 1)] == [1.0, 0.2, -0.05]
+    assert [carry(1.0, 0), carry(0.0, 1), carry(1.0, 1, on=False)] == [None, None, None], 'a part that goes with its set, no share, module off'
+
+
 def _animated(monkeypatch, on=True, curves=None, shape=None, made=None):
     """`read` over one made-up emitter whose own object an Animator's clip lowers: y 0 at 0 and 0.5 s, -3 at 1 s."""
     from types import SimpleNamespace
@@ -963,3 +1005,14 @@ def test_earth_powers_slabs_sink_by_diamonds_own_clip(tmp_path):
         rest = rows[name]['path'][0][2]
         got = [round(path[f - rows[name]['delay']][1] - rest, 1) for f in (14, 24, 32, 36, 40, 44)]
         assert all(abs(a - b) <= 0.5 for a, b in zip(got, (0, -7.4, -30.7, -50.4, -76.7, -110.3))), (name, rows[name]['delay'], got)
+
+
+def test_a_bursts_interval_keeps_its_fraction():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): 0.05 s is 1.5 frames; said as 2, a quarter of FLAME WHEEL's clumps were
+    never born, and nine streams of 0.3 were one burst."""
+    from test_move_particles import constant, system
+
+    def every(seconds, cycles=0):
+        burst = {'time': 0.0, 'countCurve': constant(3.0), 'repeatInterval': seconds, 'cycleCount': cycles}
+        return bd_particles.emitter('made', dict(system(), EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'm_Bursts': [burst]}))['every']
+    assert [every(0.05), every(0.01), every(0.1), every(0.05, cycles=1)] == [1.5, 0.3, 3, 0]
