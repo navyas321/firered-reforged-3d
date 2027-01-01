@@ -1147,7 +1147,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => {
                 // (the command that starts an ability's weather, or a turn's end)
                 let begins = starting.take_if(|kind| anim == weather_sequence(*kind));
-                beats.extend([weather_look(begins.map_or(anim.as_str(), weather_start)), Beat::UntilLookEnd]);
+                beats.extend([weather_look(match begins { Some(kind) => weather_start(kind), None => anim.as_str() }), Beat::UntilLookEnd]);
             }
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
