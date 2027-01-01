@@ -276,8 +276,7 @@ def named(world):
 # (in their names' order, as they are made) The first is Let's Go's walking dust, the puff under a walker's feet: the game plays it at the
 # dock truck's wheels.
 SCENES = {'ef_chara_walk_soil_smoke': PARTICLES + '/chara_walk_soil/ef_chara_walk_soil_smoke.ptcl',
-          **{name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name
-             for name in ('ev0440_ShipSmoke', 'ev0440_TickerTape02', 'ev0440_WaterSplash')}}
+          **{name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name for name in ('ev0440_ShipSmoke', 'ev0440_TickerTape01', 'ev0440_WaterSplash')}}
 
 
 def all_effects(world):
@@ -464,7 +463,11 @@ def laid_apart(made, name, e, read, slots, infos, out_dir):
         return _apart_shifted(made, name, e, read, by_slot, [of(1), of(0), of(2)], infos, out_dir) if slides else None
     shape = (by_slot[0].get('wrap') == ['clamp', 'clamp'] and by_slot.get(1, {}).get('wrap') == ['repeat', 'repeat']
              and any('times' in of(k) for k in (1, 2)))
-    if not (slides or shape):
+    # Covers the program adds (the leaving S.S. ANNE's mist and splashes, BUG-5e1a7bb5) cannot be baked as one grain over a shape:
+    # baked, the first picture alone was worn. Whole pictures whose first two tile: their card's edge shows nothing.
+    adds = ((read.get('said') or {}).get('_AlphaTexture1BlendType') == 1 and all(s.get('cells', 1) == 1 for s in by_slot.values())
+            and all(by_slot.get(k, {}).get('wrap') == ['repeat', 'repeat'] for k in (0, 1)))
+    if not (slides or shape or adds):
         return None
     told = dict(name=e.get('name'), slots=slots, unnamed=[])
     return made._apart_one(name, {**e, 'said': read.get('said'), 'places': places}, told, infos, out_dir)
