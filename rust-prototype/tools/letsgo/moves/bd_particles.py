@@ -605,6 +605,10 @@ def renderer_said(e, renderer):
         e['stands'] = 'way'
     pivot = [_n((renderer.get('m_Pivot') or {}).get(a, 0.0)) for a in 'xyz']
     if any(pivot):
+        # A card's offset along its z: Unity's looks away from the eye, our card's at it (SPARK's hit, -0.5, hides the foe it
+        # strikes). A mesh's z is its own and is not judged.
+        if draw != 'mesh' and pivot[2]:
+            pivot[2] = -pivot[2]
         e['pivot'] = pivot
     if draw == 'stretched':             # the quad's length in its own sizes, and the frames of flight added to it
         e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
