@@ -1861,7 +1861,7 @@ impl Emitter {
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
 /// (their number, when born). `at` gives where the emitter stands at a frame.
-fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3], keep: f32) -> Vec<(u32, f32)> {
+fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3], keep: f32, pace: f32) -> Vec<(u32, f32)> {
     let mut out = Vec::new();
     let end = frame.min(last.max(start));
     let end = if e.again { end } else { end.min(start + e.duration) };
@@ -1870,10 +1870,15 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
     }
     let (mut before, mut was, mut gone, mut fired) = (start, at(start), 0., 0u32);
     while before < end {
-        let now = (before + 1.).min(end);
+        // A file that holds the way between two words counts it once a picture of the game (`pace` move frames, as the tables
+        // go: BUG-5e1a7bf6), on the move's whole pictures; one not finished bears nothing yet (D-2367).
+        let now = if e.way[1] > 0. { ((before / pace + 1e-4).floor() + 1.) * pace } else { (before + 1.).min(end) };
+        if now > end {
+            break;
+        }
         let there = at(now);
         let mut moved = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT;
-        // The file holds the way counted in a frame between two words (D-2332); what is born of it lies along the frame's whole way.
+        // The file holds the way counted in a picture between two words (D-2332); what is born of it lies along the picture's whole way.
         // One that stands still bears none.
         if e.way[1] > 0. && moved > 1e-3 {
             moved = moved.max(e.way[0]).min(e.way[1]);
@@ -3580,7 +3585,7 @@ impl Made {
             .filter(|(of, parent)| of.emitter != n && above(parent).is_none_or(|(g, grand)| g.emitter != n && g.emitter != of.emitter && grand.born_of.is_none()));
         let Some((of, parent)) = born_of else {
             let mut fired = births(e, s.at - s.ahead + e.delay, frame, last, e.keep());
-            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.keep()));
+            fired.extend(trail(e, s.at - s.ahead + e.delay, frame, last, &|f| origin(f).0, e.keep(), (self.rate / 30.).max(1.)));
             self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
             return;
         };
@@ -3588,14 +3593,14 @@ impl Made {
         let Some((g, grand)) = above(parent) else {
             let keep = parent.life + e.life + e.duration;
             let mut held = births(parent, s.at - s.ahead + parent.delay, frame, last, keep);
-            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep));
+            held.extend(trail(parent, s.at - s.ahead + parent.delay, frame, last, &|f| origin(f).0, keep, (self.rate / 30.).max(1.)));
             self.bear(frame, s, n, e, of, parent, held, origin, &mut alive, out);
             return;
         };
         // A child of a child: its parent's particles are born from each of the grandparent's, where that one then is.
         let keep = grand.life + parent.life + parent.duration + e.life + e.duration;
         let mut first = births(grand, s.at - s.ahead + grand.delay, frame, last, keep);
-        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep));
+        first.extend(trail(grand, s.at - s.ahead + grand.delay, frame, last, &|f| origin(f).0, keep, (self.rate / 30.).max(1.)));
         for (index, born) in first {
             let gr = |d: u32| roll(s.handle ^ s.toss, grand.shares.unwrap_or(g.emitter as u32), index, d);
             let life = grand.life_at(born - (s.at - s.ahead)) * (1. - grand.life_random * gr(0));
@@ -3615,7 +3620,7 @@ impl Made {
                 &by_parent
             };
             let mut held = births(parent, start, frame, until, keep);
-            held.extend(trail(parent, start, frame, until, &at, keep));
+            held.extend(trail(parent, start, frame, until, &at, keep, (self.rate / 30.).max(1.)));
             for particle in &mut held {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -3665,7 +3670,7 @@ impl Made {
             let at = |when: f32| self.flight(s, parent, &pr, born, origin, when, frame);
             let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
             let mut fired = births(e, start, frame, until, e.keep());
-            fired.extend(trail(e, start, frame, until, &at, e.keep()));
+            fired.extend(trail(e, start, frame, until, &at, e.keep(), (self.rate / 30.).max(1.)));
             for particle in &mut fired {
                 particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
             }
@@ -5858,8 +5863,10 @@ mod tests {
         assert_eq!((of(4., 2), of(5., 2)), (2, 5));
     }
 
-    /// BUG-5e1a7be6, D-2332: TAKE DOWN's hoops were a dense coil: the file caps the way counted in a frame. 30 units a frame
-    /// for 6 frames, one each 3 units with at most 5 a frame: ten, not sixty, spread along the whole way.
+    /// BUG-5e1a7be6, D-2332: TAKE DOWN's hoops were a dense coil: the file caps the way counted in a frame, and the frame is
+    /// the game's picture, two of the move's (as its tables', BUG-5e1a7bf6): counted by the move's frame they came out about
+    /// ten where Let's Go shows three or four. 60 units a picture for 3 pictures, one each 3 units with at most 5 a picture:
+    /// five, not sixty, spread along the whole way.
     #[test]
     fn the_way_counted_in_a_frame_is_held_between_the_files_two_words() {
         let m = Made::parse(
@@ -5871,8 +5878,46 @@ mod tests {
         .expect("the made-up move reads");
         let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
         at.sort_by(f32::total_cmp);
-        assert_eq!(at.len(), 10, "{at:?}");
-        assert!(at[9] - at[0] > 1.5, "along the whole of the 1.8 m: {at:?}");
+        assert_eq!(at.len(), 5, "{at:?}");
+        assert!(at[4] - at[0] > 1.4, "along the whole of the 1.8 m: {at:?}");
+    }
+
+    /// BUG-5e1a7be6, D-2367 (design/hoops-picture-design-1231.md): a picture not finished bears nothing yet, so no particle comes
+    /// early and none slides along the way between one picture and the next.
+    #[test]
+    fn a_picture_not_finished_bears_nothing_by_the_way() {
+        let m = held_way(60, 10, 16, 180, r#","way":[0,5]"#, "0,\"to\":60");
+        let of = |frame: f32| -> Vec<f32> {
+            let mut at: Vec<f32> = m.sprites(frame, anchor).iter().map(|s| s.pos[2]).collect();
+            at.sort_by(f32::total_cmp);
+            at
+        };
+        assert_eq!([11., 12., 13., 14., 15., 16.].map(|f| of(f).len()), [0, 1, 1, 3, 3, 5]);
+        assert_eq!((of(13.), of(15.)), (of(12.), of(14.)));
+    }
+
+    /// TAKE DOWN's own numbers: a set that starts at an odd frame counts on the game's pictures, not from its own start.
+    #[test]
+    fn the_way_is_counted_on_the_games_pictures_from_an_odd_start() {
+        let m = held_way(60, 35, 57, 600, r#","way":[0,5]"#, "33,\"to\":62");
+        assert_eq!(m.sprites(60., anchor).len(), 20);
+    }
+
+    /// A part with no most is as it was, and a move of thirty frames a second steps one frame.
+    #[test]
+    fn a_part_with_no_most_and_a_move_of_thirty_count_by_the_frame() {
+        assert_eq!(held_way(60, 10, 16, 180, "", "0,\"to\":60").sprites(40., anchor).len(), 60);
+        assert_eq!(held_way(30, 10, 16, 180, r#","way":[0,5]"#, "0,\"to\":60").sprites(40., anchor).len(), 10);
+    }
+
+    /// An emitter (`span`: its step's frames) moved `far` units from `from` to `to`, a particle each 3 units of the way.
+    fn held_way(rate: u32, from: u32, to: u32, far: u32, way: &str, span: &str) -> Made {
+        let text = r#"{"format":1,"move":{"rate":RATE,"end":100,"steps":[{"at":SPAN,"do":"particle","handle":1,"file":"f"},
+            {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+            {"at":FROM,"to":TILL,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,FAR]}]},
+          "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.33333334WAY}]}}"#;
+        let text = text.replace("RATE", &rate.to_string()).replace("SPAN", span).replace("FROM", &from.to_string());
+        Made::parse(&text.replace("TILL", &to.to_string()).replace("FAR", &far.to_string()).replace("WAY", way)).expect("the made-up move reads")
     }
 
     #[test]
