@@ -1,7 +1,7 @@
 {
   "id": "moves-shape-clips",
   "areas": ["moves"],
-  "changes": "A Brilliant Diamond move's birth shape grows as its own animation clip says",
+  "changes": "A Brilliant Diamond move's birth shape grows, moves and spins as its own animation clip says",
   "gains": "Perish Song's notes and other moves' parts spread out from their start instead of standing at one size",
   "at": "2.3.3"
 }

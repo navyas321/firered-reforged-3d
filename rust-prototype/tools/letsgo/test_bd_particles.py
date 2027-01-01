@@ -903,7 +903,9 @@ def _animated(monkeypatch, on=True, curves=None, shape=None, made=None):
     if curves:
         attributes, frames = curves
         dense = dict(m_CurveCount=len(attributes), m_FrameCount=len(frames), m_SampleRate=2.0, m_BeginTime=0.0, m_SampleArray=[v for f in frames for v in f])
-        clip['m_ClipBindingConstant'] = dict(genericBindings=[dict(typeID=198, attribute=zlib.crc32(a.encode()), path=0) for a in attributes])
+        clip['m_ClipBindingConstant'] = dict(genericBindings=[dict(typeID=4, attribute=a, path=0) if isinstance(a, int)
+                                                               else dict(typeID=198, attribute=zlib.crc32(a.encode()), path=0) for a in attributes])
+        dense['m_CurveCount'] = len(frames[0])
         clip['m_MuscleClip']['m_Clip']['data']['m_DenseClip'] = dense
     held = {'GameObject': [obj(1, dict(m_Name='root', m_IsActive=True)), obj(2, dict(m_Name='pillar', m_IsActive=True))],
             'Transform': [obj(11, place(1, 0, dict(x=0.0, y=0.0, z=0.0))), obj(12, place(2, 11, dict(x=0.0, y=0.0, z=0.0)))],
@@ -959,6 +961,31 @@ def test_an_emitter_s_birth_shape_grows_as_its_animator_s_clip_says(monkeypatch)
     assert e['radius'] == [0.5, 0.5, 0.5] and e['radius_over'][30] == [30, 6.0, 6.0, 6.0]
     still = _animated(monkeypatch, on=False, curves=grows, shape=shape, made=made)
     assert still['radius'] == [1.0, 1.0, 1.0] and 'radius_over' not in still
+
+
+def test_an_emitter_goes_turns_and_grows_as_its_animator_s_clip_says(monkeypatch):
+    """BUG-5e1a7ca4, the rest of it: a clip moves a birth shape (SURF's kind), spins it (a circle about the upright), and turns or
+    sizes the emitter's own object."""
+    at = dict(x=0.0, y=0.0, z=0.0)
+    shape = dict(enabled=True, type=10, radius=dict(value=1.0), m_Scale=dict(x=1.0, y=1.0, z=1.0), m_Position=at, m_Rotation=dict(x=90.0, y=0.0, z=0.0))
+    made = lambda name, t, *rest: {'name': name, 'shape': 'circle', 'delay': 2, 'radius': [100.0] * 3, 'size': [10.0] * 3, 'path': [[0, 0.0, 5.0, 0.0]]}
+    three = lambda name: ['%s.%s' % (name, a) for a in 'xyz']
+
+    e = _animated(monkeypatch, curves=(three('ShapeModule.m_Position'), [(0, 0, 0), (0, 0, 0), (0, 0, 1.5)]), shape=shape, made=made)
+    path = {k[0]: k[1:] for k in e['path']}      # (counted from the emitter's start, its delay taken off)
+    assert path[0] == [0.0, 5.0, 0.0] and path[28] == [0.0, 5.0, 150.0], (path[0], path[28])
+
+    spin = (three('ShapeModule.m_Rotation'), [(90, 0, 0), (90, 0, 0), (90, 180, 0)])
+    e = _animated(monkeypatch, curves=spin, shape=shape, made=made)
+    assert {k[0]: k[1:] for k in e['tilt_over']}[30] == [0.0, -3.1416, 0.0] and 'path' in e
+
+    e = _animated(monkeypatch, curves=([4], [(0, 0, 0), (0, 0, 0), (0, 180, 0)]), shape=shape, made=made)
+    assert e['tilt_over'][30] == [30, 0.0, -3.1416, 0.0]
+    three_axes = _animated(monkeypatch, curves=([4], [(-45, 90, 0), (-45, 90, 0), (-45, 90, 36)]), shape=shape, made=made)
+    assert 'tilt_over' not in three_axes, 'a turn about more than one axis is not read'
+
+    e = _animated(monkeypatch, curves=([3], [(1, 1, 1), (1, 1, 1), (3, 3, 3)]), shape=shape, made=made)
+    assert e['size_over'][30] == [30, 30.0, 30.0, 30.0] and e['radius_over'][30] == [30, 3.0, 3.0, 3.0]
 
 
 @pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
