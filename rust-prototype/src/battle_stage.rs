@@ -239,8 +239,18 @@ pub(super) struct StageState {
     told: Option<(u32, (Vec3, Vec3))>,
     /// The bodies drawn this frame, in the world, each with the battler it is: what a move's own shot is asked about.
     pub(super) bodies: Vec<(Option<usize>, Stand)>,
+    /// Each of them by itself, in the same order.
+    pub(super) own: Vec<Own>,
     /// The arena's faces, for a view that takes the place of a move's own.
     arena_sight: Option<Sight>,
+}
+
+/// A body's own size apart from what it is posed as, and, for a trainer, the side it stands for.
+#[derive(Clone, Copy)]
+pub(super) struct Own {
+    pub(super) radius: f32,
+    pub(super) height: f32,
+    pub(super) trainer: Option<usize>,
 }
 
 /// One look's camera path: key 0 and key 1 as (eye, look) in the stage's frame, fitted once when the look began (BC-16).
@@ -2629,25 +2639,30 @@ pub(super) fn camera(
     }
     let mut drawn: Vec<Drawn> = Vec::new();
     let mut mons: Vec<(Vec3, f32)> = Vec::new();
+    let mut own: Vec<Own> = Vec::new();
     for b in (0..layout.count()).filter(|b| !director.player.gone[*b]) {
         let key = director.player.kind_on(b, director.directing(), &screen.battle);
         let height = if catalog.has(&key) { subject_height(catalog.height(&key), catalog.float_height(&key)) } else { 0.7 };
         let (reach, top) = catalog.turn_envelope(&key).map_or((half_width(height), height), |e| (e.0, e.2.max(height)));
         drawn.push(Drawn { feet: spots[b], reach: (reach / frame.scale).max(state.drawn_hold[b].0), top: top.max(state.drawn_hold[b].1), stands_by: false });
+        own.push(Own { radius: reach, height: top, trainer: None });
         mons.push((spots[b], height));
     }
     for i in (0..people_here).filter(|i| *i == 0 || heads.0[*i].is_some()) {
         let at = layout.count() + i;
         drawn.push(Drawn { feet: spots[at], reach: (PERSON_RADIUS / frame.scale).max(state.drawn_hold[at].0), top: trainer_height(heads.0[i]).max(state.drawn_hold[at].1), stands_by: false });
+        own.push(Own { radius: PERSON_RADIUS, height: trainer_height(heads.0[i]), trainer: Some(usize::from(i != 0)) });
     }
     // Those who only stand round an arena's battle: no eye in them and none looked through.
     for (_, one, stands, seen) in models_drawn.0.iter() {
         if one.stands_by() && seen.get() {
             drawn.push(Drawn { feet: frame.to_stage(stands.translation()), reach: PERSON_RADIUS / frame.scale, top: trainer_height(None), stands_by: true });
+            own.push(Own { radius: PERSON_RADIUS, height: trainer_height(None), trainer: None });
         }
     }
     let battlers = (0..layout.count()).filter(|b| !director.player.gone[*b]).map(Some).chain(std::iter::repeat(None));
     state.bodies = battlers.zip(&drawn).map(|(b, d)| (b, Stand { feet: frame.from_stage(d.feet), height: d.top, radius: d.reach * frame.scale })).collect();
+    state.own = own;
     let kept_cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
     // The intro film's own shots; at its end the eye goes half the way in on the two.
     if let Some(frame) = screen.film {

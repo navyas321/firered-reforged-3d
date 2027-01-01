@@ -264,8 +264,9 @@ pub(super) fn talk(
         return;
     }
     let ahead = if s.free_active { s.free.ahead() } else { game.position.offset(game.facing) };
-    let at = follow.trail.at();
-    if (at[0].round() as i32, at[1].round() as i32) != (ahead.0, ahead.1) || field.actors.occupies(ahead) {
+    let pos = if s.free_active { s.free.position } else { [game.position.0 as f32, game.position.1 as f32] };
+    let way = if s.free_active { (ahead.0 - pos[0].round() as i32, ahead.1 - pos[1].round() as i32) } else { (game.facing.0, game.facing.1) };
+    if !follower::spoken_to(follow.trail.at(), pos, way) || field.actors.occupies(ahead) {
         return;
     }
     let party = &session.state.party;

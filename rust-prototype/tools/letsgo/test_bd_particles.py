@@ -235,6 +235,18 @@ def test_a_sheet_played_by_speed_or_by_one_row():
     assert not rows['unread'] and rows['frames_at'][-1][1] < 8 / 32, "the sweep stays in the first row: %r" % rows
 
 
+def test_a_part_of_one_and_zero_under_a_test_says_its_colour_goes_whole():
+    """BUG-5e1a7c4e, GIGA IMPACT's `beam_core`: blend one and zero puts the colour down as it is; source alpha and zero puts it
+    down times its alpha. The player cannot tell the two apart unless told."""
+    from test_move_particles import system
+
+    def read(source, **floats):
+        return bd_particles.emitter('made', system(), material=dict(_SrcColor=source, _DestColor=0.0, _BlendOpColor=0.0, _AlphaTest=7.0, _AlphaRef=0.5, **floats))
+
+    assert read(1.0).get('whole') is True and 'whole' not in read(5.0)
+    assert {'whole', 'one_alpha'} <= made.DRAWN
+
+
 def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
 
@@ -431,12 +443,17 @@ def test_a_dissolve_on_a_sheet_lays_no_picture_on_a_card_more_often_than_the_fil
             return SimpleNamespace(read=lambda: SimpleNamespace(m_Name=pointer['name'], image=Image.new('RGBA', (4, 4)), m_ColorSpace=1))
 
     monkeypatch.setattr(bdsp_unity, 'Bundles', Bundles)
-    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve'})
+    # (`sheet_said` on a stretched particle's grid of 1 by 8 over a picture 8 cells across: counted along its length, the card turned)
+    swapped = dict(sheet=[8, 1], quarter=True, reversed=True) if quarter else dict(sheet=[across, down])
+    monkeypatch.setattr(bd_particles, 'emitter', lambda name, t, *rest: {'name': name, 'combine': 'dissolve', **swapped})
     monkeypatch.setattr(bd_particles, 'fires', lambda made: True)
     monkeypatch.setattr(bd_particles, 'children', lambda systems: [made for _i, _t, made in systems])
     images = {}
     part = bd_particles.read(b'prefab', images=images)[0]
     assert part['places_on_sheet'] is True
+    # BUG-5e1a7cb0 (WHIRLPOOL's hit, bundles of thin lines): the file's turn is the card's quarter already. The grid stays as the
+    # file says it; turned a second time, a card held a slice across all eight cells.
+    assert part['sheet'] == [across, down] and 'quarter' not in part and 'reversed' not in part, part
     for k, name in ((1, 'cloud-read-st8,1,'), (2, 'flow-read-st8,1,')):
         assert (part['apart'] if k == 1 else part['further'])[0].startswith(name), part
         turn = part['places'][k].get('turn', [0.0, 0.0])[1]
@@ -606,6 +623,21 @@ def test_a_turn_by_one_number_or_between_two_is_as_today():
 def test_the_turns_keys_are_drawn_words():
     words = {'spin_keys': [[0, 1]], 'spin_keys_low': [[0, 1]], 'spin_across_keys': [[[0, 1]], []], 'spin_across_keys_low': [[[0, 1]], []]}
     assert made.lacks({'steps': [{'do': 'particle', 'file': 'f'}], 'unread': []}, {'f': [words]}, {}) == []
+
+
+def test_an_uneven_sphere_is_turned_as_its_shape_is():
+    """BUG-5e1a7c55, PERISH SONG's notes: a sphere sized long in its own y and turned a quarter about x is long ahead, not up."""
+    from test_move_particles import system
+
+    def ball(scale, turn):
+        t = system()
+        t['ShapeModule'] = dict(enabled=True, type=0, radius={'value': 15.0}, radiusThickness=0.15, m_Scale=dict(zip('xyz', scale)), m_Rotation=dict(zip('xyz', turn)))
+        return bd_particles.emitter('made', t)
+
+    e = ball((0.06, 0.3, 0.06), (90.0, 0.0, 0.0))
+    assert (e['shape'], e['radius'], e['tilt']) == ('sphere', [90.0, 450.0, 90.0], [1.5708, 0.0, 0.0])
+    # (a sphere alike in every way is the same however it is turned)
+    assert 'tilt' not in ball((1.0, 1.0, 1.0), (90.0, 0.0, 0.0)) and 'tilt' not in ball((0.06, 0.3, 0.06), (0.0, 0.0, 0.0))
 
 
 def _circle(mode, bursts=(8,)):
@@ -851,6 +883,16 @@ def test_rapid_spin_s_pictures_run(tmp_path):
     assert abs(abs(rows['spinLine_prim']['places'][0]['slide'][0]) / rows['spinLine_prim']['life'] - 0.1) < 1e-6
 
 
+def test_a_world_part_takes_the_share_of_its_sets_speed_its_module_says():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): FLAME WHEEL's clumps are born with the wheel's own speed."""
+    from test_move_particles import constant, system
+    def carry(share, space, on=True):
+        module = {'enabled': on, 'm_Mode': 0, 'm_Curve': constant(share)}
+        return bd_particles.emitter('made', dict(system(), moveWithTransform=space, InheritVelocityModule=module)).get('carry')
+    assert [carry(1.0, 1), carry(0.2, 1), carry(-0.05, 1)] == [1.0, 0.2, -0.05]
+    assert [carry(1.0, 0), carry(0.0, 1), carry(1.0, 1, on=False)] == [None, None, None], 'a part that goes with its set, no share, module off'
+
+
 def _animated(monkeypatch, on=True, curves=None, shape=None, made=None):
     """`read` over one made-up emitter whose own object an Animator's clip lowers: y 0 at 0 and 0.5 s, -3 at 1 s."""
     from types import SimpleNamespace
@@ -866,7 +908,9 @@ def _animated(monkeypatch, on=True, curves=None, shape=None, made=None):
     if curves:
         attributes, frames = curves
         dense = dict(m_CurveCount=len(attributes), m_FrameCount=len(frames), m_SampleRate=2.0, m_BeginTime=0.0, m_SampleArray=[v for f in frames for v in f])
-        clip['m_ClipBindingConstant'] = dict(genericBindings=[dict(typeID=198, attribute=zlib.crc32(a.encode()), path=0) for a in attributes])
+        clip['m_ClipBindingConstant'] = dict(genericBindings=[dict(typeID=4, attribute=a, path=0) if isinstance(a, int)
+                                                               else dict(typeID=198, attribute=zlib.crc32(a.encode()), path=0) for a in attributes])
+        dense['m_CurveCount'] = len(frames[0])
         clip['m_MuscleClip']['m_Clip']['data']['m_DenseClip'] = dense
     held = {'GameObject': [obj(1, dict(m_Name='root', m_IsActive=True)), obj(2, dict(m_Name='pillar', m_IsActive=True))],
             'Transform': [obj(11, place(1, 0, dict(x=0.0, y=0.0, z=0.0))), obj(12, place(2, 11, dict(x=0.0, y=0.0, z=0.0)))],
@@ -924,6 +968,31 @@ def test_an_emitter_s_birth_shape_grows_as_its_animator_s_clip_says(monkeypatch)
     assert still['radius'] == [1.0, 1.0, 1.0] and 'radius_over' not in still
 
 
+def test_an_emitter_goes_turns_and_grows_as_its_animator_s_clip_says(monkeypatch):
+    """BUG-5e1a7ca4, the rest of it: a clip moves a birth shape (SURF's kind), spins it (a circle about the upright), and turns or
+    sizes the emitter's own object."""
+    at = dict(x=0.0, y=0.0, z=0.0)
+    shape = dict(enabled=True, type=10, radius=dict(value=1.0), m_Scale=dict(x=1.0, y=1.0, z=1.0), m_Position=at, m_Rotation=dict(x=90.0, y=0.0, z=0.0))
+    made = lambda name, t, *rest: {'name': name, 'shape': 'circle', 'delay': 2, 'radius': [100.0] * 3, 'size': [10.0] * 3, 'path': [[0, 0.0, 5.0, 0.0]]}
+    three = lambda name: ['%s.%s' % (name, a) for a in 'xyz']
+
+    e = _animated(monkeypatch, curves=(three('ShapeModule.m_Position'), [(0, 0, 0), (0, 0, 0), (0, 0, 1.5)]), shape=shape, made=made)
+    path = {k[0]: k[1:] for k in e['path']}      # (counted from the emitter's start, its delay taken off)
+    assert path[0] == [0.0, 5.0, 0.0] and path[28] == [0.0, 5.0, 150.0], (path[0], path[28])
+
+    spin = (three('ShapeModule.m_Rotation'), [(90, 0, 0), (90, 0, 0), (90, 180, 0)])
+    e = _animated(monkeypatch, curves=spin, shape=shape, made=made)
+    assert {k[0]: k[1:] for k in e['tilt_over']}[30] == [0.0, -3.1416, 0.0] and 'path' in e
+
+    e = _animated(monkeypatch, curves=([4], [(0, 0, 0), (0, 0, 0), (0, 180, 0)]), shape=shape, made=made)
+    assert e['tilt_over'][30] == [30, 0.0, -3.1416, 0.0]
+    three_axes = _animated(monkeypatch, curves=([4], [(-45, 90, 0), (-45, 90, 0), (-45, 90, 36)]), shape=shape, made=made)
+    assert 'tilt_over' not in three_axes, 'a turn about more than one axis is not read'
+
+    e = _animated(monkeypatch, curves=([3], [(1, 1, 1), (1, 1, 1), (3, 3, 3)]), shape=shape, made=made)
+    assert e['size_over'][30] == [30, 30.0, 30.0, 30.0] and e['radius_over'][30] == [30, 3.0, 3.0, 3.0]
+
+
 @pytest.mark.skipif(not os.environ.get('FIRERED_BD_ROMFS'), reason='FIRERED_BD_ROMFS is not set')
 def test_earth_powers_slabs_sink_by_diamonds_own_clip(tmp_path):
     """BUG-5e1a7c35 on Brilliant Diamond's own files: still to frame 14 of the set, then down; keyed at the frame less the delay, 1."""
@@ -936,3 +1005,14 @@ def test_earth_powers_slabs_sink_by_diamonds_own_clip(tmp_path):
         rest = rows[name]['path'][0][2]
         got = [round(path[f - rows[name]['delay']][1] - rest, 1) for f in (14, 24, 32, 36, 40, 44)]
         assert all(abs(a - b) <= 0.5 for a, b in zip(got, (0, -7.4, -30.7, -50.4, -76.7, -110.3))), (name, rows[name]['delay'], got)
+
+
+def test_a_bursts_interval_keeps_its_fraction():
+    """BUG-5e1a7c56 (design/flame-wheel-middle-1231.md): 0.05 s is 1.5 frames; said as 2, a quarter of FLAME WHEEL's clumps were
+    never born, and nine streams of 0.3 were one burst."""
+    from test_move_particles import constant, system
+
+    def every(seconds, cycles=0):
+        burst = {'time': 0.0, 'countCurve': constant(3.0), 'repeatInterval': seconds, 'cycleCount': cycles}
+        return bd_particles.emitter('made', dict(system(), EmissionModule={'enabled': True, 'rateOverTime': constant(0.0), 'm_Bursts': [burst]}))['every']
+    assert [every(0.05), every(0.01), every(0.1), every(0.05, cycles=1)] == [1.5, 0.3, 3, 0]

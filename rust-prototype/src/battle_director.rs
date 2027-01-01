@@ -418,9 +418,14 @@ fn weather_sequence(kind: u8) -> &'static str {
     ["B_ANIM_WEATHER_END", "B_ANIM_SUN_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_HAIL_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES"].get(usize::from(kind)).copied().unwrap_or("B_ANIM_WEATHER_END")
 }
 
+/// The weather kind whose sequence `id` is, by its start's name or its turn's end's.
+fn weather_kind_of(id: &str) -> Option<u8> {
+    (0..5u8).find(|&k| weather_sequence(k) == id || firered_native_prototype::made_move::weather_turn_end(weather_sequence(k)) == Some(id))
+}
+
 /// Whether a look id is a weather sequence's.
 pub(super) fn is_weather_look(id: &str) -> bool {
-    (0..5).any(|k| weather_sequence(k) == id)
+    weather_kind_of(id).is_some()
 }
 
 /// (length, row length, hit) of a look in seconds: a weather's sequence that is drawn from its made file (`drawn`) lasts that file.
@@ -435,7 +440,7 @@ fn weather_lengths(id: &str, drawn: Option<&firered_native_prototype::made_move:
 
 /// Whether a weather sequence's look is switched off: the kind it names, or for the end's the kind that ended.
 pub(super) fn weather_held(id: &str, ended: u8, switches: [bool; 4]) -> bool {
-    (0..5u8).find(|&k| weather_sequence(k) == id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
+    weather_kind_of(id).is_some_and(|k| !crate::battle_stage::weather_on(if k == 0 { ended } else { k }, switches))
 }
 
 /// event_sounds before the side's pan.
@@ -1102,6 +1107,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
     let mut drop_wait = false;
     // A change of the weather shows from the line that says it.
     let mut weather = None;
+    // The weather whose start's own command is still to come (an ability's): any other such command is a turn's end.
+    let mut starting = None;
     // The hit that ends the battle is the turn's last (MO-22).
     let last_hit = if over { events.iter().rposition(|e| matches!(e, ShowEvent::HitAnimation { plays: true, .. })) } else { None };
     for (i, e) in events.iter().enumerate() {
@@ -1115,12 +1122,15 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             beats.push(Beat::UntilLookEnd);
         }
         if matches!(e, ShowEvent::Line { .. }) {
+            starting = None;
             if let Some(kind) = weather.take() {
                 beats.push(Beat::Weather(kind));
                 // An ability's weather has its sequence from its own command after this line: it plays there, once.
                 let own = kind != 0 && events[i + 1..].iter().take_while(|next| !matches!(next, ShowEvent::Line { .. }))
                     .any(|next| matches!(next, ShowEvent::PlayAnimation { anim, .. } if anim == weather_sequence(kind)));
-                if !own {
+                if own {
+                    starting = Some(kind);
+                } else {
                     beats.extend([weather_look(weather_sequence(kind)), Beat::UntilLookEnd]);
                 }
             }
@@ -1130,7 +1140,12 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
         }
         match e {
             ShowEvent::WeatherChanged { kind } => weather = Some(*kind),
-            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => beats.extend([weather_look(anim), Beat::UntilLookEnd]),
+            ShowEvent::PlayAnimation { anim, .. } if anim != "B_ANIM_WEATHER_END" && is_weather_look(anim) => {
+                // A start plays the file whole; a turn's end asks by its own name (BUG-5e1a7cab).
+                let start = weather.or(starting.take()).is_some_and(|kind| anim == weather_sequence(kind));
+                let id = if start { None } else { firered_native_prototype::made_move::weather_turn_end(anim) };
+                beats.extend([weather_look(id.unwrap_or(anim)), Beat::UntilLookEnd]);
+            }
             ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
             ShowEvent::Line { text, id } => {
                 // The victory music at FireRed's place: a wild battle's first experience line, a trainer's defeat line.
@@ -1180,8 +1195,9 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                         .unwrap_or(1)
                 };
                 // BattleScriptFirstChargingTurn prints an empty string, then plays, then says its line: the box is empty for the play
-                // (BUG-5e1a7c0e: SANDSLASH dug under the line of the turn ahead of it).
-                if *charging && *plays {
+                // (BUG-5e1a7c0e: SANDSLASH dug under the line of the turn ahead of it). BIDE's first turn is not that script: its
+                // own line stands while it plays.
+                if *charging && *plays && move_id != "MOVE_BIDE" {
                     beats.push(Beat::Line(String::new()));
                 }
                 beats.push(Beat::MoveLook {
@@ -7187,6 +7203,9 @@ RATTATA") } else { name.to_string() };
         let beats = play(true);
         assert!(matches!((&beats[0], &beats[1]), (Beat::Line(l), Beat::MoveLook { charging: true, .. }) if l.is_empty()), "{beats:?}");
         assert!(!play(false).iter().any(|b| matches!(b, Beat::Line(_))), "the second turn keeps the line of the move");
+        let bide = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_BIDE".into(), class: AttackClass::Physical, at_self: true, plays: true, charging: true, turn: 0 };
+        let beats = turn_beats(&[bide], false, "", true);
+        assert!(!beats.iter().any(|b| matches!(b, Beat::Line(_))), "BattleScript_EffectBide clears no box: {beats:?}");
     }
 
     /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.

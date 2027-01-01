@@ -55,10 +55,11 @@ def test_the_forest_s_veil_adds_no_red():
 
 
 def test_the_dark_caves_go_black_with_depth():
-    """BUG-5e1a7c86 (design/cave-fog-and-level-design-1231.md): Let's Go's dark caves lose light with depth; black from 8 to 17 cells."""
+    """BUG-5e1a7c86 (design/cave-fog-and-level-design-1231.md): Let's Go's dark caves lose light with depth; black from 8 to 19 cells
+    (D-2352: by the stills' cameras the picture's top edge is at 18.0, not 15.7)."""
     for zone in ('r004d0101', 'r004d0102', 'r004d0103', 'r010d0101', 'r010d0102', 'r023d0101', 'r023d0102', 'r023d0103'):
         fog = haze.zone_fog(None, zone, 40, 30, haze.rows())
-        assert fog and fog['colour'] == [0, 0, 0] and fog['near'] == 8.0 and abs(fog['far'] - 17.0) < 0.01, zone
+        assert fog and fog['colour'] == [0, 0, 0] and fog['near'] == 8.0 and abs(fog['far'] - 19.0) < 0.01, zone
         assert fog['box'] == {'at': [20.0, 0.0, 15.0], 'half': [20.0, 1000.0, 15.0]}, zone
 
 
@@ -78,3 +79,8 @@ def test_diglett_s_cave_has_its_pale_sand_haze():
     red, green, blue = fog['colour']
     assert 0.4 < red and red > green > blue, fog
     assert fog['near'] < 11 < fog['far']
+    # (BUG-5e1a7c88: the sand's own light is 0.19 or more, its hue kept; it is whole at the picture's top, 18 cells of depth)
+    linear = [((c + 0.055) / 1.055) ** 2.4 for c in (red, green, blue)]
+    assert 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] >= 0.19, fog
+    assert abs(linear[1] / linear[0] - 0.695) < 0.01 and abs(linear[2] / linear[0] - 0.269) < 0.01, 'the hue: %s' % linear
+    assert abs(fog['far'] - 18.0) < 0.05, fog

@@ -125,7 +125,9 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     assert!(library.len() > 40, "the dependency crates' shaders were found: {}", library.len());
     for (path, src) in &library {
         let id = next_id();
-        cache.set_shader(id, Shader::from_wgsl(src.clone(), path.clone()));
+        // (the game's own change to Bevy's fog, `zone_scene::fog_by_depth`, compiles with every material that wears fog)
+        let src = if path.ends_with("/render/pbr_functions.wgsl") { crate::zone_scene::by_depth(src).expect("Bevy's fog asks a distance") } else { src.clone() };
+        cache.set_shader(id, Shader::from_wgsl(src, path.clone()));
     }
 
     // The game's shaders: (name, source, path, the defines the game's pipelines give it).
@@ -158,6 +160,8 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         ("made_light no uv", crate::made_light::WGSL, "made_light.wgsl", &forward_no_uv[..]),
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
         ("made_two_colour", crate::made_material::WGSL, "made_two_colour.wgsl", &forward[..]),
+        ("made_turned", crate::made_material::TURNED_WGSL, "made_turned.wgsl", &forward[..]),
+        ("made_turned no uv", crate::made_material::TURNED_WGSL, "made_turned.wgsl", &forward_no_uv[..]),
         ("made_glow", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward[..]),
         ("made_glow no uv", crate::made_material::GLOW_WGSL, "made_glow.wgsl", &forward_no_uv[..]),
         ("made_bend", crate::made_material::BEND_WGSL, "made_bend.wgsl", &forward[..]),

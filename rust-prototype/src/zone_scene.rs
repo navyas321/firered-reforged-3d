@@ -943,7 +943,7 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     sun.0 = said.map(Vec3::from);
     // (under a roof of rock too: a cave or a Tanoby chamber kept the open day's split, strong sun and little even light)
     sun.1 = zone.is_some() && (map.indoor && !map.on_the_sea() || map.closed_over());
-    sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
+    sun.2 = zone.as_deref().zip(folder).filter(|(zone, folder)| !firered_native_prototype::world_zone::lit_whole(folder, zone)).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone).map(|said| if said < 1. { firered_native_prototype::daynight::cave_level(zone) } else { said }));
     *read = zone;
 }
 
@@ -974,6 +974,34 @@ fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone:
     })
 }
 
+/// What marks a fog that is asked by depth along the view and not by distance from the eye: the number Bevy reads for the glow of
+/// a directional light in the fog alone, which no fog of ours has.
+const BY_DEPTH: f32 = -1.;
+
+/// Bevy's fog shader with a marked fog asked by depth: Let's Go's fog is a pass over its depth picture, and by distance the
+/// picture's corners went black first (BUG-5e1a7c86, D-2354). None where the line is not Bevy's.
+pub(crate) fn by_depth(source: &str) -> Option<String> {
+    const THEIRS: &str = "let distance = length(view_to_world);";
+    const OURS: &str = "let distance = select(length(view_to_world), abs(dot(view_to_world, view_bindings::view.world_from_view[2].xyz)), fog_params.directional_light_exponent < 0.0);";
+    source.contains(THEIRS).then(|| source.replacen(THEIRS, OURS, 1))
+}
+
+/// Writes `by_depth` over Bevy's fog shader once it is loaded; its pipelines are made again by Bevy.
+pub(super) fn fog_by_depth(mut shaders: ResMut<Assets<Shader>>, mut done: Local<bool>) {
+    use bevy::shader::{ShaderImport, Source};
+    if *done {
+        return;
+    }
+    let Some(id) = shaders.iter().find(|(_, s)| matches!(&s.import_path, ShaderImport::Custom(p) if p == "bevy_pbr::pbr_functions")).map(|(id, _)| id) else { return };
+    *done = true;
+    let Some(shader) = shaders.get_mut(id) else { return };
+    let Source::Wgsl(source) = &shader.source else { return };
+    match by_depth(source) {
+        Some(changed) => shader.source = Source::Wgsl(changed.into()),
+        None => eprintln!("[zones] Bevy's fog shader has no line to read by depth: fog goes by distance"),
+    }
+}
+
 /// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
 pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
     battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>,
@@ -985,10 +1013,10 @@ pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity
     for (e, now) in &camera {
         match fog {
             Some(f) => {
-                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, ..default() };
+                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, directional_light_exponent: BY_DEPTH, ..default() };
                 before.entry(e).or_insert_with(|| now.cloned());
                 // (the hour's haze writes its colour every frame: the zone's is written after it)
-                if now.is_none_or(|n| n.color != want.color || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
+                if now.is_none_or(|n| n.color != want.color || n.directional_light_exponent != BY_DEPTH || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
                     c.entity(e).try_insert(want);
                 }
             }
@@ -1412,10 +1440,24 @@ mod tests {
         app.update();
         let want = Some((Color::srgb(0.5, 0.25, 0.75), format!("{:?}", FogFalloff::Linear { start: 9.5, end: 100. })));
         assert_eq!((seen(&app, camera), seen(&app, bare)), (want.clone(), want));
+        // (D-2354: a zone's fog is asked by depth along the view; the field's own haze stays by distance)
+        let by = |app: &App, e: Entity| app.world().get::<DistanceFog>(e).unwrap().directional_light_exponent;
+        assert!(by(&app, camera) < 0. && by(&app, bare) < 0.);
         app.world_mut().resource_mut::<ZoneFog>().0 = None;
         app.update();
         app.update();
         assert_eq!((seen(&app, camera), seen(&app, bare)), (before, None));
+        assert!(app.world().get::<DistanceFog>(camera).unwrap().directional_light_exponent > 0.);
+    }
+
+    /// BUG-5e1a7c86, D-2354: Bevy's fog goes by distance from the eye, so the picture's corners went black first; a marked fog is
+    /// asked by depth along the view, as Let's Go's pass over its depth picture is.
+    #[test]
+    fn a_marked_fog_is_asked_by_depth_along_the_view() {
+        let bevy = "fn apply_fog() {\n    let distance = length(view_to_world);\n}\n";
+        let got = by_depth(bevy).expect("Bevy's line is found");
+        assert!(got.contains("fog_params.directional_light_exponent < 0.0") && got.contains("abs(dot(view_to_world, view_bindings::view.world_from_view[2].xyz))"), "{got}");
+        assert!(by_depth("fn other() {}").is_none());
     }
 
     #[derive(Resource)]
