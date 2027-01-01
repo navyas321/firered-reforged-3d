@@ -723,7 +723,12 @@ pub(super) struct MadeModel {
     secs: f32,
     /// Its materials that are drawn unshaded.
     looks: HashMap<String, Look>,
+    /// Spawned ahead of its step: its scene comes into the world unseen (BUG-5e1a7c4a).
+    ahead: bool,
 }
+
+/// How long ahead of its step a move's model is spawned: its scene is drawn a picture or two after it is spawned.
+const MODELS_AHEAD_SECS: f32 = 0.2;
 
 /// The effect models of the moves those in the battle can play, by file, with their looks (`move_look::hold_look_files`), and
 /// those of them whose drawing is in hand (`warm_models`).
@@ -786,7 +791,7 @@ pub(super) fn warm_models(mut c: Commands, mut held: ResMut<HeldModels>, server:
         if drawn.insert(file.clone()) {
             let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{file}")));
             let at = Transform::from_translation(battle_stage::STAGE + Vec3::new(0., 0.6, 0.)).with_scale(Vec3::splat(0.001));
-            let model = MadeModel { handle: u32::MAX, file: file.clone(), motion: 0, clip: None, secs: 0., looks: looks.clone() };
+            let model = MadeModel { handle: u32::MAX, file: file.clone(), motion: 0, clip: None, secs: 0., looks: looks.clone(), ahead: false };
             c.spawn((model, WarmModel(0), SceneRoot(scene), at));
         }
     }
@@ -1387,7 +1392,7 @@ mod moves_stage_tests {
         let (graph, node) = AnimationGraph::from_clip(handle.clone());
         let mut graphs = Assets::<AnimationGraph>::default();
         let clip = Some((graphs.add(graph), node, handle.clone()));
-        let root = world.spawn(MadeModel { handle: 0, file: String::new(), motion: 0, clip, secs: 0., looks: HashMap::new() }).id();
+        let root = world.spawn(MadeModel { handle: 0, file: String::new(), motion: 0, clip, secs: 0., looks: HashMap::new(), ahead: false }).id();
         world.run_system_once(pose).expect("it runs");
         assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden), "its movement is not read yet");
         world.resource_mut::<Assets<AnimationClip>>().insert(&handle, AnimationClip::default()).expect("the clip");
@@ -1680,11 +1685,14 @@ pub(super) fn pose(
                 glow.glowing.colour.w = fade.1 * fade.0.alpha_at(model.secs);
             }
         }
+        if model.ahead {
+            c.entity(root).try_insert(Visibility::Hidden);
+        }
         let Some((graph, node, clip)) = &model.clip else { continue };
         // Never drawn without its movement: unposed, VINE WHIP's vine was a stiff stick (BUG-5e1a7b7e).
         // Nor ahead of its nodes, which the scene brings after the pass that spawned it: this pass poses them as it shows them.
         let posed = clips.contains(clip) && children.iter_descendants(root).next().is_some();
-        c.entity(root).try_insert(if posed { Visibility::Inherited } else { Visibility::Hidden });
+        c.entity(root).try_insert(if posed && !model.ahead { Visibility::Inherited } else { Visibility::Hidden });
         let secs = within(model.secs, clips.get(clip).map(|c| c.duration()));
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
@@ -2201,8 +2209,11 @@ pub(super) fn draw(
     };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
     let up_now = m.models_stood(frame, &held.placed, anchor);
+    // Those whose step is about to begin, as they will stand then: spawned unseen (BUG-5e1a7c4a).
+    let mut coming: Vec<made_move::Model> = m.model_begins(frame, MODELS_AHEAD_SECS).into_iter().flat_map(|at| m.models_stood(at, &held.placed, anchor)).collect();
+    coming.retain(|s| !up_now.iter().any(|n| n.handle == s.handle && n.file == s.file));
     for (e, was, _) in &models_up {
-        if !up_now.iter().any(|s| s.handle == was.handle && s.file == was.file) {
+        if !up_now.iter().chain(&coming).any(|s| s.handle == was.handle && s.file == was.file) {
             c.entity(e).despawn();
         }
     }
@@ -2215,11 +2226,18 @@ pub(super) fn draw(
     let in_the_world = up_now.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
     move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
-    for s in up_now {
+    for (ahead, s) in up_now.into_iter().map(|s| (false, s)).chain(coming.into_iter().map(|s| (true, s))) {
         let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage, move_stage.0, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));
+                // Its step has come: one with no clip is shown here, one with a clip by `pose`.
+                if was.ahead && !ahead {
+                    was.ahead = false;
+                    if was.clip.is_none() {
+                        c.entity(entity).try_insert(Visibility::Inherited);
+                    }
+                }
                 was.secs = s.secs.unwrap_or(0.);
                 if was.motion != s.clip && was.clip.is_some() {
                     was.motion = s.clip;
@@ -2232,7 +2250,7 @@ pub(super) fn draw(
                 let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
                 let looks = m.looks(&s.file);
-                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.), looks }, SceneRoot(scene), place, made_light::Lit(s.light)));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.), looks, ahead }, SceneRoot(scene), place, made_light::Lit(s.light), if ahead { Visibility::Hidden } else { Visibility::Inherited }));
             }
         }
     }
@@ -2890,7 +2908,7 @@ mod tests {
         let mut world = bevy::ecs::world::World::new();
         world.init_resource::<Assets<AnimationClip>>();
         world.init_resource::<Assets<super::Glow>>();
-        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }).id();
+        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default(), ahead: false }).id();
         let part = world.spawn((Mesh3d(Handle::default()), ChildOf(model))).id();
         let elsewhere = world.spawn(Mesh3d(Handle::default())).id();
         world.run_system_once(super::pose).expect("the system runs");
@@ -3012,7 +3030,7 @@ mod tests {
         world.init_resource::<Assets<super::Glow>>();
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         let graph = Assets::<AnimationGraph>::default().add(graph);
-        let model = world.spawn(super::MadeModel { handle: 0, file: "vine.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 0.25, looks: Default::default() }).id();
+        let model = world.spawn(super::MadeModel { handle: 0, file: "vine.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 0.25, looks: Default::default(), ahead: false }).id();
         world.run_system_once(super::pose).expect("the system runs");
         assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Hidden), "its nodes are not in yet");
         let part = world.spawn((AnimationPlayer::default(), ChildOf(model))).id();
@@ -3029,7 +3047,7 @@ mod tests {
         let mut world = bevy::ecs::world::World::new();
         world.insert_resource(Assets::<AnimationClip>::default());
         world.init_resource::<Assets<super::Glow>>();
-        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default() }, Visibility::default())).id();
+        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default(), ahead: false }, Visibility::default())).id();
         world.run_system_once(super::pose).expect("the system runs");
         assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Inherited));
     }
@@ -3047,7 +3065,7 @@ mod tests {
         world.init_resource::<Assets<super::Glow>>();
         let (graph, node) = AnimationGraph::from_clip(clip.clone());
         let graph = Assets::<AnimationGraph>::default().add(graph);
-        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 2., looks: Default::default() }).id();
+        let model = world.spawn(super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: Some((graph, node, clip)), secs: 2., looks: Default::default(), ahead: false }).id();
         let part = world.spawn((AnimationPlayer::default(), ChildOf(model))).id();
         world.run_system_once(super::pose).expect("the system runs");
         let at = world.get::<AnimationPlayer>(part).expect("its player").animation(node).expect("playing").seek_time();

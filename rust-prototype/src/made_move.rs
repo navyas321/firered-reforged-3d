@@ -2816,6 +2816,14 @@ impl Made {
         self.models_stood(frame, &Stood::default(), anchor)
     }
 
+    /// The frames at which model steps begin within `secs` after `frame`.
+    pub fn model_begins(&self, frame: f32, secs: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = self.steps.iter().filter(|s| s.what == "model" && s.at > frame && s.at <= frame + secs * self.rate).map(|s| s.at).collect();
+        out.sort_by(f32::total_cmp);
+        out.dedup();
+        out
+    }
+
     /// `models`, each placed one where its record's point was held (`stood`).
     pub fn models_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
         let mut out = Vec::new();
