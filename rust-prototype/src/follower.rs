@@ -815,6 +815,15 @@ mod tests {
     }
 }
 
+/// Whether the player at `pos`, turned `facing`, looks down the lane at the Pokemon at `at` that walks `gap` behind him: a big one stands
+/// more than a cell off, and in a one-wide lane turning to it is all he can do (BUG-5e1a7c9b).
+pub fn down_the_lane(at: [f32; 2], pos: [f32; 2], facing: (i32, i32), gap: f32) -> bool {
+    let (dx, dz) = (at[0].round() - pos[0].round(), at[1].round() - pos[1].round());
+    let (along, aside) = (dx * facing.0 as f32 + dz * facing.1 as f32, dx * facing.1 as f32 - dz * facing.0 as f32);
+    aside == 0. && along > 0. && along <= gap + 0.5
+}
+
+
 #[cfg(test)]
 #[path = "follower_talk_tests.rs"]
 mod talk_tests;

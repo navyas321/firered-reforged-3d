@@ -62,3 +62,19 @@ fn a_speaks_to_the_one_in_front_of_him() {
     assert!(!spoken_to([1., 0.], [2., 0.], east), "behind him");
     assert!(!spoken_to([4., 0.], [2., 0.], east), "two cells off");
 }
+
+/// A big one walks more than a cell behind him: in a one-wide lane he turns on the spot and presses A, no step taken.
+#[test]
+fn a_speaks_down_the_lane_to_a_big_one_when_he_only_turns() {
+    let west = (-1, 0);
+    let mut trail = Trail::default();
+    trail.reset("m", [0., 0.]);
+    trail.set_gap(1.8);
+    walk(&mut trail, [2., 0.]);
+    walk(&mut trail, [4., 0.]);
+    assert!(near(trail.at(), [2.2, 0.]), "{:?}", trail.at());
+    assert!(down_the_lane(trail.at(), [4., 0.], west, trail.gap()), "behind him, turned to");
+    assert!(!down_the_lane(trail.at(), [4., 0.], (1, 0), trail.gap()), "his back to it");
+    assert!(!down_the_lane(trail.at(), [4., 1.], west, trail.gap()), "in the next lane");
+    assert!(!down_the_lane([0., 0.], [4., 0.], west, trail.gap()), "farther than it ever walks behind");
+}
