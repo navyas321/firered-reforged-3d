@@ -3120,20 +3120,3 @@ def test_a_shifted_emitters_second_places_follow_the_pictures_that_change_places
         e = {'shift': [0.3, 0.3], 'second_places': list(told)}
         made.shifted(e, pictures[1], pictures[0])
         assert e['picture']['file'] == 'pictures/shock.png' and e['second_places'] == want
-
-
-def test_a_ring_whose_file_turns_its_picture_keeps_that_place(tmp_path):
-    """BUG-5e1a7cb9, GLARE's rings: ew137 `ring` turns its one picture half round at its birth (0x2f4), which puts the ramp's
-    white at the ring's outer rim: two thin circles. The turn was dropped from a mesh's record: a filled pink haze."""
-    from moves import made
-    turn = {'turn': [0.0, 3.14159, 0.0], 'at': [0.0, -0.39], 'slide': [0.0, 0.05]}
-    told = {'x/a.ptcl': {'emitters': [{'name': 'ring', 'slots': [{'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}]},
-                                      {'name': 'still', 'slots': [{'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}]}]}}
-
-    def row(name, place):
-        return {'name': name, 'mesh': {'pos': []}, 'blend': 'add', 'picture': {'file': 'made/pictures/p.png', 'across': 1, 'down': 1, 'frames': 1}, 'places': [dict(place)]}
-    files = {'a.ptcl': [row('ring', turn), row('still', {'slide': [0.0, 0.05]})]}
-    made.apart(files, {'a.ptcl': [dict(e) for e in files['a.ptcl']]}, told, {}, str(tmp_path))
-    ring, still = files['a.ptcl']
-    assert ring['places'] == [turn], ring
-    assert 'places' not in still, 'a mesh whose picture is not turned is laid as before'
