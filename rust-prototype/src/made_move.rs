@@ -4150,7 +4150,18 @@ impl Made {
             let [x, _, z] = self.leant(s, if turns { frame } else { born });
             x != 0. || z != 0.
         };
-        let turn3 = if e.draw == "flat" && !tipped {
+        // A flat card of a set laid along its way stands with it (SPIKE CANNON's arcs and star ring, BUG-5e1a7cc0).
+        let stood_up = e.draw == "flat" && e.mesh.is_none() && s.lean != 0.;
+        let turn3 = if stood_up {
+            let at = if turns { frame } else { born };
+            let [x, y, z] = self.leant(s, at);
+            let outer = [x, y + origin(at).1, z];
+            let lies = |v: [f32; 3]| match &born_card {
+                Some(born) => born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])),
+                None => tilted(tilted(v, [0., 0., turn]), [-std::f32::consts::FRAC_PI_2, 0., 0.]),
+            };
+            Some(euler_yxz(|v| tilted(lies(v), outer)))
+        } else if e.draw == "flat" && !tipped {
             born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])))).or_else(|| born_mesh.map(euler_yxz))
         } else if e.draw == "own" || tipped {
             let yaw = origin(if turns { frame } else { born }).1;
