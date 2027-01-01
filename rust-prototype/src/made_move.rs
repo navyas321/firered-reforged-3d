@@ -489,6 +489,8 @@ pub struct Emitter {
     pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
+    /// How many times as often it fires where its set leaves it behind (0: by the set's speed).
+    pub left_often: f32,
     /// With `follows`: it takes its set's place, not its turn or the set's size on its offset (the file's follow word 2).
     pub place_only: bool,
     pub blend: Blend,
@@ -1101,8 +1103,10 @@ pub struct Stood {
     toss: u32,
 }
 
-/// A set that leaves its particles behind fires this many times as often: at a ship's speed they lay a screen apart (a reading).
-const LEFT_OFTENER: f32 = 10.;
+/// A set that leaves its particles behind fires once more often for each this many metres it goes a frame in its own size, 1 to
+/// 10 times: at a ferry's speed they lay a screen apart, at a liner's creep ten times was a wall (a reading). A row may say its
+/// own (`left_often`).
+const LEFT_EACH: f32 = 0.1125;
 
 impl Stood {
     pub fn left(mut self, going: [f32; 3]) -> Stood {
@@ -3210,7 +3214,8 @@ impl Made {
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             // A set that goes and leaves its particles: none follows it, and each was born where the set was then.
             let going = stood.going;
-            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / LEFT_OFTENER, ..e.clone() }).collect::<Vec<_>>());
+            let often = (going.iter().map(|v| v * v).sum::<f32>().sqrt() / LEFT_EACH).clamp(1., 10.);
+            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / if e.left_often > 0. { e.left_often } else { often }, ..e.clone() }).collect::<Vec<_>>());
             let emitters = behind_it.as_deref().unwrap_or(emitters);
             let origin = |f: f32| {
                 let (at, yaw) = origin(f);
@@ -10230,6 +10235,18 @@ mod born_between_two_sizes_tests {
         assert!(between.iter().any(|s| (s - between[0]).abs() > 0.01 * whole), "each its own: {between:?}");
         assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
     }
+
+    /// BUG-5e1a7bb5: a set that leaves its particles fires oftener by its speed (0.1125 m a frame in its own size for each
+    /// time, 1 to 10): the SEAGALLOP's ten times stays, the S.S. ANNE's is once; a row may say its own.
+    #[test]
+    fn a_set_left_behind_fires_oftener_by_its_speed() {
+        let of = |going: f32, more: &str| {
+            let made = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":1000,"steps":[{{"at":0,"to":900,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"every":30,"duration":900,"life":600,"size":[10,10,10]{more}}}]}}}}"#)).expect("reads");
+            made.sprites_stood(299., &Stood::default().left([going, 0., 0.]), |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len()
+        };
+        assert_eq!((of(1.125, ""), of(0.041, ""), of(0.041, r#","left_often":10"#)), (100, 10, 100));
+    }
+
 }
 
 #[cfg(test)]

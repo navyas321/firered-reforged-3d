@@ -33,8 +33,8 @@ pub(super) struct ShipDraw {
     pub(super) smoke: Option<firered_native_prototype::world_effects::Placed>,
     /// Let's Go's water at the made ship while she sails, drawn the same way.
     pub(super) water: Option<firered_native_prototype::world_effects::Placed>,
-    /// What of that water stands against her plates, drawn with it.
-    pub(super) sheen: Option<firered_native_prototype::world_effects::Placed>,
+    /// Let's Go's confetti by the quay as she leaves.
+    pub(super) confetti: Option<firered_native_prototype::world_effects::Placed>,
     /// Seconds since she began to leave: her smoke and water play from there.
     pub(super) age: f32,
 }
@@ -79,7 +79,7 @@ pub(super) fn update(
     let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
     draw.smoke = None;
     draw.water = None;
-    draw.sheen = None;
+    draw.confetti = None;
     draw.age = if field.departure.active() { draw.age + time.delta_secs() } else { 0. };
     for (ship, mut t, mut visibility) in &mut zone_ships {
         let shown = !gone || field.departure.active();
@@ -89,8 +89,16 @@ pub(super) fn update(
         if shown && field.departure.active() {
             let sea = scenery.zones.get(HARBOUR).and_then(|m| firered_native_prototype::world_zone::float_level(m, t.translation.x, t.translation.z));
             let turn = t.rotation.to_euler(EulerRot::YXZ).0;
-            draw.water = Some(firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array(), turn, sea.unwrap_or(t.translation.y)));
-            draw.sheen = Some(firered_native_prototype::ss_anne_scene::sheen_effect(t.translation.to_array(), turn));
+            let sea = sea.unwrap_or(t.translation.y);
+            let k = scenery.berths.get(HARBOUR).map_or(1., |b| b.length / LENGTH);
+            let even = [ship.0 + field.departure.even_offset() / TILE as f32 * k, t.translation.y, t.translation.z];
+            let wake = firered_native_prototype::ss_anne_scene::wake_effect(even, turn, sea);
+            let mut water = firered_native_prototype::ss_anne_scene::trailing(wake, turn, k);
+            // (it begins when she begins to move, after FireRed's wait)
+            water.later = -(firered_native_prototype::ss_anne_scene::INIT_FRAMES as f32) / 60.;
+            draw.water = Some(water);
+            let rest = [ship.0, t.translation.y, t.translation.z];
+            draw.confetti = Some(firered_native_prototype::ss_anne_scene::confetti_effect(rest, turn, sea, s.game.position.1 as f32));
             draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
         }
     }

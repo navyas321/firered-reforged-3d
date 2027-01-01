@@ -65,12 +65,6 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
         .collect()
 }
 
-/// The cells of `zones/<zone>.json` where a rock stands (`rocks`), where the zone is drawn.
-pub fn rocks(folder: &Path, zone: &str, offset: Cell) -> Vec<Cell> {
-    let Ok(zone) = crate::world_zone::kept_json(&folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
-    zone["rocks"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value::<Cell>(c.clone()).ok()).map(|c| c.offset(offset)).collect()
-}
-
 /// A row's `water` (made_effects.py) where its zone is drawn; none where it says none.
 fn water_of(water: &Value, offset: Cell) -> Option<Water> {
     let list = |key: &str| water[key].as_array()?.iter().map(|v| v.as_f64().map(|v| v as f32)).collect::<Option<Vec<_>>>();
@@ -84,7 +78,7 @@ fn water_of(water: &Value, offset: Cell) -> Option<Water> {
 /// Each effect to draw with the seconds it is played at: a zone's own go on with the world's clock `secs`, those a scene plays start at
 /// 0 with their scene, `age` seconds old (BUG-5e1a7bb5: a part that fires once had long died by the time the S.S. ANNE left).
 pub fn timed<'a>(zone: impl Iterator<Item = &'a Placed>, scene: impl Iterator<Item = &'a Placed>, secs: f32, age: f32) -> impl Iterator<Item = (&'a Placed, f32)> {
-    zone.map(move |p| (p, secs + p.later)).chain(scene.map(move |p| (p, age)))
+    zone.map(move |p| (p, secs + p.later)).chain(scene.map(move |p| (p, age + p.later)))
 }
 
 /// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
@@ -104,7 +98,7 @@ pub fn read(text: &str) -> (HashMap<String, Made>, Vec<(String, String)>) {
     for (name, effect) in file["effects"].as_object().into_iter().flatten() {
         let mut effect = effect.clone();
         if name == crate::ss_anne_scene::WAKE_EFFECT {
-            crate::ss_anne_scene::sheets_drawn(&mut effect["emitters"]);
+            crate::ss_anne_scene::rows_drawn(&mut effect["emitters"]);
         }
         let made = json!({"format": 1, "move": {"rate": rate, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
             "files": {name.as_str(): effect["emitters"]}});
@@ -179,18 +173,6 @@ mod tests {
         assert_eq!(placed(&dir, "a", Cell::default())[0].name, "aa");
     }
 
-    /// A zone's rock cells are read where the zone is drawn.
-    #[test]
-    fn a_zone_s_rock_cells_are_read_where_the_zone_is_drawn() {
-        let dir = crate::TestPath::new(format!("effects-rocks-{}", crate::test_run_id()));
-        std::fs::create_dir_all(dir.join("zones")).unwrap();
-        std::fs::write(dir.join("zones/a.json"), r#"{"rocks":[[15,20],[18,21]]}"#).unwrap();
-        std::fs::write(dir.join("zones/b.json"), r#"{}"#).unwrap();
-        assert_eq!(rocks(&dir, "a", Cell(0, 0)), [Cell(15, 20), Cell(18, 21)]);
-        assert_eq!(rocks(&dir, "a", Cell(10, -5)), [Cell(25, 15), Cell(28, 16)]);
-        assert!(rocks(&dir, "b", Cell(0, 0)).is_empty() && rocks(&dir, "none", Cell(0, 0)).is_empty());
-    }
-
     fn folder(zone: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("world-effects-{}-{zone}", std::process::id()));
         std::fs::create_dir_all(dir.join("zones")).expect("folder");
@@ -215,8 +197,6 @@ mod tests {
             let crossing: Vec<bool> = crate::seagallop::wake(ship, 0., 0.).iter().flat_map(|p| drawn(p, secs)).collect();
             assert!(!crossing.is_empty() && crossing.iter().all(|stands| !stands), "at {secs}: {crossing:?}");
         }
-        let hers = drawn(&crate::ss_anne_scene::sheen_effect(ship, 0.), 1.);
-        assert_eq!(hers, [true, true], "her sheets on her own scene, the stern's left out");
     }
 
     /// The mask her sheets' program multiplies in (BUG-5e1a7bb5): born half round, a card lays its half turned third picture as it is
@@ -282,6 +262,16 @@ mod tests {
                 assert!(long[1].abs() < 0.01 && long[2].abs() > 0.99, "the stern's sheet lies level across her: {long:?}");
             }
         }
+    }
+
+    /// BUG-5e1a7bb5: a scene's placement that begins later than its scene is not drawn before then.
+    #[test]
+    fn a_scene_s_placement_begins_as_much_later_as_it_says() {
+        let made = parse(r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":600,"every":5,"count":1,"life":100,"size":[50,50,50],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#);
+        let water = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: -50. / 60., water: None, going: [0.; 3] };
+        let drawn = |age: f32| timed(std::iter::empty(), std::iter::once(&water), 9., age).map(|(p, secs)| sprites(&made["a"], secs, p).len()).sum::<usize>();
+        assert_eq!(drawn(0.8), 0);
+        assert!(drawn(1.5) > 0);
     }
 
     fn torch() -> HashMap<String, Made> {
