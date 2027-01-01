@@ -2871,3 +2871,13 @@ def test_a_flat_ring_mesh_that_stands_byte_0_faces_the_view():
 
 def test_leech_lifes_broad_ring_faces_the_view():
     assert real_emitters('ew141', 'ew141_at_end_center.ptcl')['roll']['stands'] == 'view'
+
+
+def test_a_part_born_by_its_way_says_how_many_it_has_room_for():
+    """BUG-5e1a7caf (c): the word at 0x834 (LEECH SEED 3, QUIVER DANCE 5); what a full part does is a reading from a public copy of
+    the library: the oldest ends and the new one is born (src/made_move.rs)."""
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0)], ints=[(0x834, 3)]))
+    assert e['room'] == 3
+    assert 'room' not in lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x824, 3.0)]))
+    assert 'room' not in lg_particles.emitter('made', block(ints=[(0x834, 3)]))
+

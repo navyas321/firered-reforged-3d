@@ -6059,6 +6059,24 @@ mod tests {
         assert_eq!(m.sprites(60., anchor).len(), 20);
     }
 
+    /// BUG-5e1a7caf (c), a reading from a public copy of the particle library, not Let's Go's program: when a part born by way is
+    /// full the oldest ends and the new one is born. LEECH SEED's trail has room for 3, QUIVER DANCE's for 5.
+    #[test]
+    fn a_full_part_ends_its_oldest_and_bears_the_new_one() {
+        let places = |room: &str| -> Vec<f32> {
+            let m = held_way(60, 10, 16, 180, &format!(r#","way":[0,5]{room}"#), "0,\"to\":60");
+            let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
+            at.sort_by(f32::total_cmp);
+            at
+        };
+        let all = places("");
+        for room in [3, 5] {
+            assert!(all.len() > room, "{all:?}");
+            assert_eq!(places(&format!(r#","room":{room}"#)), all[all.len() - room..], "the newest, furthest along its way");
+        }
+        assert_eq!(places(r#","room":100"#), all);
+    }
+
     /// A part with no most is as it was, and a move of thirty frames a second steps one frame.
     #[test]
     fn a_part_with_no_most_and_a_move_of_thirty_count_by_the_frame() {
