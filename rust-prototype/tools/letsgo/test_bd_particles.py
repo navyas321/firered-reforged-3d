@@ -439,9 +439,10 @@ def test_a_dissolve_on_a_sheet_lays_no_picture_on_a_card_more_often_than_the_fil
     images = {}
     part = bd_particles.read(b'prefab', images=images)[0]
     assert part['places_on_sheet'] is True
-    # BUG-5e1a7cb0 (WHIRLPOOL's hit, bundles of thin lines): the file's turn is the card's quarter already. The grid stays as the
-    # file says it; turned a second time, a card held a slice across all eight cells.
-    assert part['sheet'] == [across, down] and 'quarter' not in part and 'reversed' not in part, part
+    # BUG-5e1a7cb0 (WHIRLPOOL's hit, bundles of thin lines): the file's turn is the sheet's already. The grid stays as the file
+    # says it (swapped too, a card held a slice across all eight cells); the card still runs its across along its length, and
+    # the cells are counted as the turn lands them, not from the far end a second time.
+    assert part['sheet'] == [across, down] and 'reversed' not in part and bool(part.get('quarter')) == bool(quarter), part
     for k, name in ((1, 'cloud-read-st8,1,'), (2, 'flow-read-st8,1,')):
         assert (part['apart'] if k == 1 else part['further'])[0].startswith(name), part
         turn = part['places'][k].get('turn', [0.0, 0.0])[1]
