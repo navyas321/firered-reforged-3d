@@ -1502,6 +1502,23 @@ mod moves_stage_tests {
         assert!(ask(&mut world));
     }
 
+    /// BUG-5e1a7c4a: SUPERPOWER's ground ring was missing at its first use and there at the second: the parts were drawn ahead
+    /// only for the moves the two on the field hold. The move in hand goes first, and its look waits for its parts.
+    #[test]
+    fn the_move_in_hand_has_its_parts_drawn_first_and_is_waited_for() {
+        let (tackle, power) = ("MOVE_TACKLE".to_string(), "MOVE_SUPERPOWER".to_string());
+        let mut done = std::collections::HashSet::new();
+        let order = |done: &std::collections::HashSet<(String, bool)>, looked| warm_order(looked, [(&tackle, false)].into_iter(), done).next();
+        assert_eq!(order(&done, Some((&power, false))), Some((&power, false)), "the move in hand, though neither holds it");
+        done.insert((power.clone(), false));
+        assert_eq!(order(&done, Some((&power, false))), Some((&tackle, false)), "then theirs");
+        let mut held = HeldModels::default();
+        assert!(parts_wanting(&held, "MOVE_SUPERPOWER", false), "not yet drawn: the look waits");
+        held.2.insert((power.clone(), false));
+        assert!(!parts_wanting(&held, "MOVE_SUPERPOWER", false));
+        assert!(parts_wanting(&held, "MOVE_SUPERPOWER", true), "its charge is a look of its own");
+    }
+
     /// BUG-5e1a7c13, seen wrong on #2159: a picture of a .glb is made the render world's alone as it lands, and the extract takes it out of
     /// `Assets<Image>` (gpu_uploads.rs): asked whether it is "in" there, it never is, and the arena stayed for the whole of EARTHQUAKE.
     #[test]
