@@ -2466,6 +2466,13 @@ impl Made {
         self.steps.iter().find(|s| s.what == "move_pos" && upright(0, s.at) && upright(1, s.at) && dark(s.at)).map(|s| s.at)
     }
 
+    /// The colour that covered the whole view as the file hid the arena (a `fade_out` that ran its full way), by `frame`.
+    pub fn dark_at_the_hide(&self, frame: f32) -> Option<[f32; 4]> {
+        let hid = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0)?.at;
+        let tint = self.stage(hid, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint;
+        (tint[3] > 0.99).then_some(tint)
+    }
+
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
         let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };

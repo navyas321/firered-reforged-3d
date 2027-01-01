@@ -247,7 +247,14 @@ pub(super) struct Last {
 }
 
 /// The dark the file hid the arena under, held while its own stage is not yet in view.
-fn dark_until_the_stage(_out: &mut move_tasks::Out, _made: &firered_native_prototype::made_move::Made, _frame: f32, _arena_left: bool) {}
+fn dark_until_the_stage(out: &mut move_tasks::Out, made: &firered_native_prototype::made_move::Made, frame: f32, arena_left: bool) {
+    if arena_left || !made.stage(frame, |_, _| firered_native_prototype::made_move::Anchor { pos: [0.; 3], yaw: 0. }).own_stage {
+        return;
+    }
+    if let Some(dark) = made.dark_at_the_hide(frame) {
+        (out.tint, out.tint_on_backdrop, out.tint_falls) = (dark, false, false);
+    }
+}
 
 /// Whose own hurt clip stands down while a made move plays: its target's, where the move shows it hurt.
 fn hurt_stood_down(target: usize, shows: bool) -> [bool; move_tasks::SIDES] {
@@ -564,7 +571,13 @@ pub(super) fn update(
         let depth = (if ref_eye != ref_look && ref_eye.is_finite() && ref_look.is_finite() { (mid - ref_eye).dot((ref_look - ref_eye).normalize()) } else { (mid - g.translation).dot(g.forward().as_vec3()) }).max(0.5);
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
-    let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
+    let mut out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
+    // (made_play.rs has run: `MoveStage` says whether the stage has taken the arena's place in this picture)
+    if let Some(look) = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.) {
+        if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
+            dark_until_the_stage(&mut out, m, m.frame(look.turn, look.t), arena.as_ref().is_none_or(|gone| gone.0));
+        }
+    }
     // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
     let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
     // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone). Under one that is over the whole view
