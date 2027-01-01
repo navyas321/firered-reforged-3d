@@ -4,6 +4,7 @@
 use super::screen_layer::{layer_of, MadeScreen};
 #[cfg(test)]
 use super::screen_layer::SCREEN_LAYER;
+use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
@@ -247,6 +248,44 @@ pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, f32,
         }
     }
     views
+}
+
+/// A box wider than this is a move's ground or dome about the field, not a thing that passes through somebody.
+const PASSING_M: f32 = 8.;
+
+/// A part of a model in the world: its mesh's box (a joint or an empty node: its own point).
+fn world_box(at: &GlobalTransform, held: Option<&Aabb>) -> (Vec3, Vec3) {
+    let Some(b) = held else { return (at.translation(), at.translation()) };
+    let (centre, half) = (Vec3::from(b.center), Vec3::from(b.half_extents));
+    (0..8).map(|i| at.transform_point(centre + half * Vec3::new(if i & 1 == 0 { -1. } else { 1. }, if i & 2 == 0 { -1. } else { 1. }, if i & 4 == 0 { -1. } else { 1. })))
+        .fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)))
+}
+
+/// Whether the box from `low` to `high` passes through the body of a person standing at `feet` (his ankles and the ground
+/// under them are not it).
+fn passes_through(low: Vec3, high: Vec3, feet: Vec3) -> bool {
+    let across = Vec2::new(high.x - low.x, high.z - low.z);
+    let nearest = Vec2::new(feet.x, feet.z).clamp(Vec2::new(low.x, low.z), Vec2::new(high.x, high.z));
+    across.max_element() <= PASSING_M && nearest.distance(Vec2::new(feet.x, feet.z)) <= battle_stage::PERSON_RADIUS
+        && high.y > feet.y + 0.15 && low.y < feet.y + battle_stage::trainer_height(None)
+}
+
+/// Those a move's model has passed through while its file has the trainers away: away until it gives them back.
+#[derive(Default)]
+pub(super) struct Passed(std::collections::HashSet<Entity>);
+
+impl Passed {
+    /// Whether `who` is away this picture; `trainers`: the file shows them; `struck`: a model is in him now.
+    fn away(&mut self, who: Entity, trainers: bool, struck: impl FnOnce() -> bool) -> bool {
+        if trainers {
+            self.0.remove(&who);
+            return false;
+        }
+        if !self.0.contains(&who) && struck() {
+            self.0.insert(who);
+        }
+        self.0.contains(&who)
+    }
 }
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
@@ -1999,7 +2038,8 @@ pub(super) fn draw(
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    // The models' motions; where things stand and how large their meshes are; those watching whom a move's model has passed through.
+    (mut graphs, solid, mut passed): (ResMut<Assets<AnimationGraph>>, Query<(&GlobalTransform, Option<&Aabb>)>, Local<Passed>),
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
@@ -2015,6 +2055,7 @@ pub(super) fn draw(
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog.as_ref()) else {
         cut.clear();
+        passed.0.clear();
         for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
@@ -2109,9 +2150,20 @@ pub(super) fn draw(
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
-    for (_, mut ch) in &mut pokemon {
+    for (entity, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        let mut wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        // One of those watching whom the move's model passes through (BUG-5e1a7c9a): by what of its models is drawn.
+        if ch.stands_by() || ch.stood_for().0 == "person" {
+            wanted.2 = passed.away(entity, stage.trainers, || {
+                let Ok((stands, _)) = solid.get(entity) else { return false };
+                let feet = stands.translation();
+                models_up.iter().any(|(model, _, _)| parts.iter_descendants(model).filter_map(|e| solid.get(e).ok()).any(|(at, held)| {
+                    let (low, high) = world_box(at, held);
+                    passes_through(low, high, feet)
+                }))
+            });
+        }
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
@@ -2477,7 +2529,7 @@ pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, se
                     let turn = Vec4::new(f32::from(stands[12]) / 64., f32::from(stands[13]) / 64., f32::from(stands[14]) / 64., f32::from(u8::from(card)));
                     let [across, down] = picture.third_wraps();
                     let third_wrap = under.map_or(Vec4::ZERO, |t| Vec4::new(across, down, t.joined(), past_one(t.joined_colour(), s.screen)));
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), if emitter.whole { -1. } else { f32::from(u8::from(emitter.cover)) }, emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, s.dissolve.map_or_else(|| if worn_as[0] > 0 || emitter.ice.len() == 4 { f32::from(worn_as[1]) / 64. } else { 1. }, |d| d.1)), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), if s.dissolve.is_some() { 5. } else if emitter.ice.len() == 4 { 4. } else if light.is_some_and(|l| l.coloured) { 3.25 } else if light.is_some() { 3. } else { f32::from(combine as u8) }, if s.screen { 2. } else { 0. }, emitter.alpha_ref.map_or_else(|| f32::from(worn_as[0].max(u8::from(s.cut))), |r| -r)), lie: one, over, wrap, join: Some(joins(picture.second.as_deref().filter(|_| (s.lie.is_some() || !emitter.sphere.is_empty()) && emitter.shift.is_none()))).map(|j| Vec4::new(j.x, past_one(j.y, s.screen), j.z, j.w)).unwrap_or_default() + Vec4::new(0., 0., f32::from(u8::from(shine.is_some())), f32::from(u8::from(emitter.signed))), soft: Vec4::new(soft, f32::from(u8::from(world && soft > 0.)), s.view_fade.map_or(0., |f| f[0]), s.view_fade.map_or(0., |f| f[1])), shift: Vec4::new(push[0], push[1], f32::from(u8::from(emitter.shift.is_some())), emitter.picture_power), places: at_second(places) + Vec4::new(0., 0., sphere_place(&emitter.sphere), f32::from(u8::from(emitter.places_on_sheet))), third: if emitter.ice.len() == 4 { Vec4::new(emitter.ice[0], emitter.ice[1], emitter.ice[2], emitter.ice[3]) } else { third }, turn, third_wrap, plus: Vec4::from(s.plus), bodies: [Vec4::ZERO; 4], floors: Vec4::ZERO, kill: Vec4::new(emitter.alpha_test, f32::from(u8::from(emitter.points_added)), if emitter.whole { -1. } else { f32::from(u8::from(emitter.cover)) }, emitter.tone), norml: Vec4::new(emitter.rim[0], emitter.rim[1], f32::from(u8::from(emitter.normal)), 0.), dis: s.dissolve.map_or(Vec4::ZERO, |([j, k, m], _, own)| Vec4::new(j, k, m, own)), water_x: s.water.map_or(Vec4::ZERO, |w| w[0].into()), water_z: s.water.map_or(Vec4::ZERO, |w| w[1].into()), water_y: s.water.map_or(Vec4::ZERO, |w| w[2].into()), over_cell, lit_rim: emitter.lit_rim.map_or(Vec4::ZERO, Vec4::from) };
                     TwoColour { particle, picture: image, worn, shine, last, through: s.through, inside: emitter.inside && emitter.mesh.is_some(), near: emitter.near && emitter.mesh.is_some(), turned: emitter.mesh.is_some() && !s.screen, blend: s.blend, depth: depth.clone(), order: 0. }
             };
             let over_its_set = last.is_some();
@@ -5339,6 +5391,30 @@ mod glare_tests {
 #[cfg(test)]
 mod onlooker_view_tests {
     use super::*;
+
+    /// BUG-5e1a7c9a (D-2345): people watching stay in view through a move, but one whose body the move's own model passes through is
+    /// away while the move's file has the trainers away, and back with them (VICE GRIP's pincer through Route 1's boy).
+    #[test]
+    fn an_onlooker_a_moves_model_passes_through_is_away_while_the_trainers_are() {
+        let feet = Vec3::new(2., 0., 1.);
+        let arm = (Vec3::new(1.8, 0.5, 0.9), Vec3::new(2.4, 0.9, 1.1));
+        assert!(passes_through(arm.0, arm.1, feet));
+        let off = Vec3::X * 1.6;
+        assert!(!passes_through(arm.0 + off, arm.1 + off, feet), "a metre off his body");
+        assert!(!passes_through(arm.0 + Vec3::Y * 2., arm.1 + Vec3::Y * 2., feet), "over his head");
+        assert!(!passes_through(Vec3::new(0., -0.05, 0.), Vec3::new(4., 0.05, 2.), feet), "a patch of ground under his feet");
+        assert!(!passes_through(Vec3::new(-20., 0., -20.), Vec3::new(20., 12., 20.), feet), "a move's own dome about the whole field");
+
+        let who = Entity::from_raw_u32(7).expect("an entity");
+        // The trainers are away from 20 to 160; the model is in him from 28 to 35.
+        let mut passed = Passed::default();
+        let seen: Vec<bool> = (0..200).map(|f| !passed.away(who, !(20..160).contains(&f), || (28..35).contains(&f))).collect();
+        assert!(seen[10] && !seen[30] && !seen[100] && seen[160] && seen[190], "{:?}", [10, 30, 100, 160, 190].map(|f| seen[f]));
+        let mut clear = Passed::default();
+        assert!((0..200).all(|f| !clear.away(who, !(20..160).contains(&f), || false)), "one a metre off is never hidden");
+        let mut wordless = Passed::default();
+        assert!((0..200).all(|f| !wordless.away(who, true, || (28..35).contains(&f))), "a move without the word hides nobody");
+    }
 
     /// BUG-5e1a7c0a: the cameras a made move cuts to are asked of those who watch: the foe's shot lies at the foe, from either side.
     #[test]

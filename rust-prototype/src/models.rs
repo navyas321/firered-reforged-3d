@@ -1348,14 +1348,15 @@ impl Scenery {
     fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
         self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
     }
-    /// How high the top of the seat under the sitter `id` of `map` stands over its floor, read from the made models once.
-    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32) -> Option<Seat> {
+    /// The seat of the sitter `id` of `map` at (x, z), read once from the made models of the zone that draws his cell (`made`, and the
+    /// cell there: a place laid in one of Let's Go's zones has no file under its own name, and its sitters found no seat, BUG-5e1a7c80).
+    fn seat_of(&self, map: &str, id: u16, x: f32, z: f32, made: (&str, firered_native_prototype::Cell)) -> Option<Seat> {
         let folder = self.zone_folder.as_deref()?;
         let mut kept = self.seat_tops.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *kept.entry((map.to_string(), id)).or_insert_with(|| {
-            let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(map.to_string(), Default::default())]);
+            let faces = firered_native_prototype::world_zone::solid_triangles(folder, &[(made.0.to_string(), Default::default())]);
             let floor = self.ground(true, map, x, z);
-            seat_at(&faces, x, z, floor)
+            seat_at(&faces, made.1.0 as f32, made.1.1 as f32, floor)
         })
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2698,7 +2699,7 @@ fn seat_top(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<f32> 
         let u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / across;
         let v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / across;
         (u >= 0. && v >= 0. && u + v <= 1.).then(|| u * a[1] + v * b[1] + (1. - u - v) * c[1] - floor)
-    }).filter(|h| (0.2..=0.65).contains(h)).reduce(f32::max)
+    }).filter(|h| (0.2..=0.5).contains(h)).reduce(f32::max)      // (higher is a table's top, not a seat's)
 }
 /// Where the middle of the seat under a point lies from that point (cells, east and south): of the faces within half a cell that lie
 /// at the seat's top (`top`, over `floor`), each counted by its size; none where the point's own seat has no such face.
@@ -2729,15 +2730,23 @@ fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> 
     Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
 }
 /// The seat of one who sits at (x, z): under him, else a quarter cell beside, south first, where his point lies on the seat's own back
-/// (the fan club's man stood inside a deep sofa and showed a fifth of himself); `middle` is from (x, z).
+/// (the fan club's man stood inside a deep sofa and showed a fifth of himself), else half a cell round him, where the drawn chair
+/// stands off his cell (BUG-5e1a7c80); `middle` is from (x, z).
 fn seat_at(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32) -> Option<Seat> {
-    [(0., 0.), (0., 0.25), (0., -0.25), (0.25, 0.), (-0.25, 0.)].into_iter().find_map(|(east, south)| {
+    [(0., 0.), (0., 0.25), (0., -0.25), (0.25, 0.), (-0.25, 0.), (0.25, 0.25), (-0.25, 0.25), (0.25, -0.25), (-0.25, -0.25),
+        (0., 0.5), (0., -0.5), (0.5, 0.), (-0.5, 0.), (0.5, 0.5), (-0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)].into_iter().find_map(|(east, south)| {
         let (px, pz) = (x + east, z + south);
         seat_top(faces, px, pz, floor).map(|top| {
             let middle = seat_middle(faces, px, pz, floor, top).map_or((east, south), |m| (east + m.0, south + m.1));
             Seat { top, front: seat_front(faces, px, pz, floor, top), middle: Some(middle) }
         })
     })
+}
+/// The drawn seat of the sitter `id` of `map` at `at`: looked for in the zone that draws his cell.
+fn drawn_seat(scenery: &Scenery, laid: Option<&firered_native_prototype::world_layer::Laid>, map: &str, id: u16, at: [f32; 2]) -> Option<Seat> {
+    let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
+    let made = laid.map_or((map, cell), |l| l.file_at(map, cell));
+    scenery.seat_of(map, id, at[0], at[1], made)
 }
 /// How far a sitter is raised from where his loop holds him: by what his seat's top stands over Let's Go's, and by how much higher or
 /// lower than the common one his own loop sits (`waist` 0: a model made before the importer said it).
@@ -3858,9 +3867,9 @@ pub(super) fn update(
                         let sits = thing.is_none() && p.character_animation && gltfs.get(&catalog.gltf(&root.key)).is_some_and(|g| g.named_animations.contains_key("Sit"));
                         // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
                         let standing = field.actors.standing(id);
-                        let seat = (sits && p.letsgo_scenery).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
                         // (a made room's floor is the sitter's own: the layer says who sits, and nothing lowers him)
                         let laid_seats = s.world.laid.as_deref().is_some_and(|l| l.sits(&s.game.map, id));
+                        let seat = (sits && p.letsgo_scenery && !laid_seats).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
                         root.seated = is_seated(seat, sits && laid_seats, standing);
                         transform.translation.y -= seat.unwrap_or(0.);
                         // (one the layer seats is kept on his seat, facing as it does; without the chair loop he stands beside it; a Pokemon
@@ -3870,10 +3879,15 @@ pub(super) fn update(
                             let map = s.world.map(&s.game.map);
                             let way = map.npcs.iter().find(|n| n.local_id == id).map_or((0, 1), |n| faced(&n.movement));
                             match seating(thing.is_some(), sits) {
-                                Seating::OnTop => transform.translation.y += scenery.seat_of(&s.game.map, id, at[0], at[1]).map_or(0., |s| s.top),
+                                Seating::OnTop => transform.translation.y += drawn_seat(&scenery, s.world.laid.as_deref(), &s.game.map, id, at).map_or(0., |s| s.top),
                                 Seating::Sit => {
-                                    let seat = scenery.seat_of(&s.game.map, id, at[0], at[1]);
-                                    transform.translation.y += sit_lift(seat.map(|s| s.top), catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    let seat = drawn_seat(&scenery, s.world.laid.as_deref(), &s.game.map, id, at);
+                                    // (no drawn seat within reach: he stands)
+                                    if seat.is_none() && scenery.zone_folder.is_some() {
+                                        root.seated = false;
+                                    } else {
+                                        transform.translation.y += sit_lift(seat.map(|s| s.top), catalog.0.get(&root.key).map_or(0., |m| m.sit_waist_m));
+                                    }
                                     // (his back to the chair's back; a seat without one: as FireRed has him)
                                     seat_way = Some(seat.and_then(|s| s.front).unwrap_or(way));
                                     // (and over its seat, not beside it in the cell)
@@ -6952,3 +6966,7 @@ mod ring_tests {
         assert!(rings(&mut app).is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "seat_drawn_test.rs"]
+mod seat_drawn_test;

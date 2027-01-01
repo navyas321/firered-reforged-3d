@@ -155,6 +155,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // y 3: a lit mesh. What it wears is its light tables, read by how its face stands to the sun (1 facing it, 0 turned away),
     // not a picture laid on it.
     var table = vec2<f32>(0.0);
+    var mixed = vec3<f32>(0.0);
     if (p.added.y > 2.5 && p.added.y < 3.5) {
         var sun = vec3<f32>(0.0, 1.0, 0.0);
         if (lights.n_directional_lights > 0u) {
@@ -177,7 +178,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             facet = normalize(t_way * size * s.g + b_way * size * s.b + facet * s.r);
         }
         let across = 0.5 + 0.5 * dot(facet, sun);
-        table = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0).rg;
+        let read = textureSampleLevel(worn, worn_sampler, vec2<f32>(across, 0.5), 0.0);
+        table = read.rg;
+        mixed = vec3<f32>(table.x);
+        // A coloured ramp (added.y 3.25): three mixes, and what is added in alpha.
+        if (p.added.y > 3.1) {
+            mixed = read.rgb;
+            table = vec2<f32>(read.r, read.a);
+        }
         two = vec4<f32>(1.0);
     }
     // z 1: the first picture is placed by the sphere map (`ball`), then laid by its own numbers as any other.
@@ -262,10 +270,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = mix(p.second.rgb * 0.75, p.first.rgb, one.rgb) + two.rgb * p.second.a + p.second.rgb * rim;
         t.a = one.a;
     } else if (p.added.y > 2.5) {
-        colour = mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y);
+        colour = mix(p.second.rgb, p.first.rgb, mixed) * t.rgb + vec3<f32>(table.y);
         if (p.norml.z > 0.5) {
             // (the first picture is the normal map, no colour of its own)
-            colour = mix(p.second.rgb, p.first.rgb, table.x) + vec3<f32>(table.y);
+            colour = mix(p.second.rgb, p.first.rgb, mixed) + vec3<f32>(table.y);
             let squarely = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
             colour += vec3<f32>(textureSampleLevel(shine, shine_sampler, own_place, 0.0).r * smoothstep(p.norml.x, p.norml.y, 1.0 - squarely));
         } else if (p.join.z > 0.5) {
@@ -1644,7 +1652,9 @@ mod tests {
         let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-3, "{a} for {b}");
         near(lit_mesh_colour(first, second, picture, numbers(255)), Vec3::new(1.05, 0.75, 0.015));
         near(lit_mesh_colour(first, second, picture, numbers(0)), Vec3::new(0.98, 0.35, 0.));
-        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y)"));
+        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, mixed) * t.rgb + vec3<f32>(table.y)"));
+        // BUG-5e1a7c35: a coloured ramp (added.y 3.25) mixes channel by channel, and what is added is in its alpha.
+        assert!(WGSL.contains("mixed = vec3<f32>(table.x);") && WGSL.contains("mixed = read.rgb;") && WGSL.contains("table = vec2<f32>(read.r, read.a);"));
     }
 
     #[test]
