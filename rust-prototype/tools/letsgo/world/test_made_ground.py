@@ -2392,7 +2392,7 @@ def test_icefall_s_growth_has_a_ragged_strip_on_the_floor_beside_it():
     zone = dict(zone='icefall_cave_1f', kind='cave', width=4, height=1, cells=['...#'], walls=['   r'], floor=['cmm '], floor_kinds={'c': 'cave', 'm': 'growth'},
                 heights=[[0, 0, 0, 0]])
     faces = made_ground.faces(zone, {'r': 1.0})
-    wide = made_ice.FROST
+    wide = made_ice.GROWTH
     spans = sorted((min(p[0] for p in q), max(p[0] for p in q)) for q in faces['growth_edge'])
     assert spans == [(1 - wide, 1)], spans
 

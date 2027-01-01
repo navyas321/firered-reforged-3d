@@ -224,3 +224,17 @@ def test_the_cave_floor_is_a_grey_blue_ice_not_violet():
     """BUG-5e1a7c4b: (188,190,226) read strong violet under the cave's light; FireRed's floor is a pale grey-blue with a breath of lilac."""
     r, g, b = made_ice.floor_picture().convert('RGB').resize((1, 1)).getpixel((0, 0))
     assert b > g > r and b - r <= 34 and g - r >= 8, (r, g, b)
+
+
+def test_the_growth_s_edge_reaches_out_in_round_blobs_as_fire_red_s():
+    """BUG-5e1a7cbe: a tooth of a sixteenth of a cell read as a straight line from play's eye. FireRed's edge is blobs: along each side
+    the growth reaches from under 0.15 of a cell to over 0.28, changing smoothly, never past the strip it is drawn on."""
+    alpha = np.array(made_ice.growth_edge_picture().getchannel('A')) > 127
+    size = made_ice.SIZE
+    for turn in range(4):
+        side = np.rot90(alpha, turn)      # depth from the top edge, along it
+        deep = np.array([int(np.argmin(column)) for column in side[:size // 2].T])[size // 4:3 * size // 4] / size
+        assert deep.min() < 0.17 and deep.max() > 0.28 and deep.max() <= made_ice.GROWTH, (turn, deep.min(), deep.max())
+        assert np.abs(np.diff(deep)).mean() * size < 2.5, 'round, not teeth'
+    assert not alpha[size // 2, size // 2]
+
