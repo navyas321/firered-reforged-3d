@@ -6127,6 +6127,19 @@ mod tests {
         assert!((at(&both, 9.)[0].abs() - 0.1).abs() < 1e-4, "born off to one side it stays there, followed set or not: {:?}", at(&both, 9.));
     }
 
+    /// BUG-5e1a7c4a: the model steps that begin within the next fifth of a second, by the frame each begins at.
+    #[test]
+    fn a_model_about_to_begin_is_said_ahead_of_its_step() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":20,"to":85,"do":"model","handle":50,"file":"whip"}]},
+              "files":{},"models":{"whip":"models/whip.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.model_begins(7., 0.2).is_empty());
+        assert_eq!(m.model_begins(8., 0.2), vec![20.]);
+        assert!(m.model_begins(20., 0.2).is_empty(), "its step has come");
+    }
+
     #[test]
     fn a_shaken_effect_model_goes_from_side_to_side_by_the_files_amplitude_over_its_frames() {
         let m = Made::parse(

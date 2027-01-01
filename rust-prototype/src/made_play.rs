@@ -2983,6 +2983,20 @@ mod tests {
         assert_eq!(wide, [1., 2., 4.]);
     }
 
+    /// BUG-5e1a7c4a: VINE WHIP's first two pictures were lost: a model spawned as its step begins is drawn a picture or two later.
+    /// It is spawned a little ahead, and stays unseen until its step.
+    #[test]
+    fn a_model_spawned_ahead_of_its_step_is_not_seen() {
+        use bevy::prelude::*;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(Assets::<AnimationClip>::default());
+        world.init_resource::<Assets<super::Glow>>();
+        let model = world.spawn((super::MadeModel { handle: 0, file: "box.glb".into(), motion: 0, clip: None, secs: 0., looks: Default::default(), ahead: true }, Visibility::default())).id();
+        world.run_system_once(super::pose).expect("the system runs");
+        assert_eq!(world.get::<Visibility>(model), Some(&Visibility::Hidden));
+    }
+
     /// BUG-5e1a7b7e: the scene's nodes come after the pass that spawns the model, and the model showed one picture at its rest
     /// pose (VINE WHIP's vine a stiff stick). It shows in the pass that first poses it, never ahead of it.
     #[test]
