@@ -1247,6 +1247,8 @@ const STAGE_AHEAD_SECS: f32 = 0.3;
 pub struct Stage {
     /// The move hides the arena and shows ground of its own (`own_ground`): the arena is taken away, and no black veil is laid.
     pub own_stage: bool,
+    /// The user rides past the foe (`one_ground_line`): the file's shot holds him, whatever he fills of it.
+    pub rides: bool,
     /// The move has the background hidden: the arena is taken away, so none of its floor shows through the black (CELEBRATE).
     pub arena_gone: bool,
     /// The veil behind the Pokemon that stays while a fade lies over the whole view: without it daylight shows through the fade.
@@ -2560,7 +2562,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true };
+        let mut out = Stage { own_stage: false, arena_gone: false, under: [0.; 4], tint: [0.; 4], on_backdrop: false, falls: false, wash: [[1., 1., 1., 0.]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, trainer_seen: [true; 2], boxes: [true; 2], other_boxes: true, others: true, rides: false };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         // The colour a screen step names, at the thickest it runs: whether a tint falls from the sky goes by this, never by
         // where its ramp has got to (BUG-5e1a7c8e: a black-blue on its way to 0.7 was drawn on the sky alone until it passed 0.5).
@@ -2574,6 +2576,7 @@ impl Made {
         // two stand on one ground line, the user under the foe, and the user rises past it (Let's Go's film, 620.0 to 621.0). Our
         // two spots are 5.4 m apart, and the eye placed beside the foe had the user behind it. No other made move says both.
         let ride_from = self.one_ground_line();
+        out.rides = ride_from.is_some_and(|at| frame >= at);
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
         for s in self.steps.iter().filter(|s| s.at <= frame) {

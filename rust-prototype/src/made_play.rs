@@ -1132,6 +1132,11 @@ fn carried_off(bodies: &[(Option<usize>, Stand)], own: &[battle_stage::Own], sid
     }).collect()
 }
 
+/// Whether the body `b` is a user the move is carrying in a ride (`Stage::rides`): part of the file's picture.
+fn rides_by(rides: bool, offset: [[f32; 3]; 2], b: Option<usize>, sides: [usize; 2]) -> bool {
+    rides && b == Some(sides[0]) && offset[0] != [0.; 3]
+}
+
 /// What a move's cut gets: asked once, when the cut is made. `clip`: the step's views (`judged`: one from the battle's own view, two
 /// between two shots), `pair` the file's other camera's, `own` whom the shot is placed by and `named` the one or two it is placed by.
 #[allow(clippy::too_many_arguments)]
@@ -2276,7 +2281,7 @@ pub(super) fn draw(
         if let (Some(stage), Some(shot)) = (standing.as_deref(), at.to.filter(|s| !s.own)) {
             let named = if shot.who < 2 { [sides[shot.who]; 2] } else { sides };
             // (a body the move has carried off counts where it is, never at its empty spot: BUG-5e1a7c38)
-            let here = carried_off(&stage.bodies, &stage.own, sides, moved_by, |b, t| hidden_from_shot(b, t, sides, named, unseen, visible, others_seen));
+            let here = carried_off(&stage.bodies, &stage.own, sides, moved_by, |b, t| hidden_from_shot(b, t, sides, named, unseen, visible, others_seen) || rides_by(stage.rides, moved_by, b, sides));
             let of = |b: usize| here.iter().find(|(n, _)| *n == Some(b)).map(|(_, s)| *s);
             if let (Some(a), Some(b)) = (of(named[0]), of(named[1])) {
                 let own = Stand { feet: (a.feet + b.feet) / 2., height: a.height.max(b.height), radius: a.radius.max(b.radius) };
