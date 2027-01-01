@@ -138,6 +138,26 @@ def test_after_the_last_step_no_boulder_tree_or_guard_closes_a_way_firered_leave
     assert not reach.ways_closed(maps, zones, layers)
 
 
+def test_a_strip_walked_into_over_a_ledge_and_left_by_none_is_a_pocket():
+    door = [{"at": [0, 0], "map": "town", "to": [0, 0]}]
+    gym = place("gym", ["...."], warps=door, map_type="MAP_TYPE_INDOOR")
+    town = place("town", ["."], warps=[{"at": [0, 0], "map": "gym", "to": [0, 0]}], map_type="MAP_TYPE_TOWN")
+    maps = {"gym": gym, "town": town}
+    layers = [{"firered": "gym", "zone": "g", "cells": {"warp:0,0": [0, 0]}}, {"firered": "town", "zone": "t", "cells": {"warp:0,0": [0, 0]}}]
+    zones = {"g": dict(zone([".>.."]), zone="g"), "t": dict(zone(["."]), zone="t")}
+    assert reach.pocketed(maps, zones, layers) == [[("g", (2, 0)), ("g", (3, 0))]]
+    zones["g"]["cells"] = [".<.."]
+    assert reach.pocketed(maps, zones, layers) == [], "jumped towards the door, it is left again (and not entered)"
+    zones["g"]["cells"] = [".>..", "...."]
+    assert reach.pocketed(maps, zones, layers) == [], "a way round"
+
+
+@pytest.mark.skipif(not WORLD, reason="FIRERED_MADE_WORLD names no made world")
+def test_every_cell_walked_to_from_a_door_has_a_way_back_to_one():
+    _, maps, zones, layers = things.read(WORLD, os.path.join(WORLD, "..", "..", "..", "data"))
+    assert not reach.pocketed(maps, zones, layers)
+
+
 def shut_in(zones, layers, small=6):
     """[(zone, the landing)]: a door's landing whose floor, every shut gate standing, is `small` cells or fewer with a gate cell beside it: who
     arrives there is shut in (Victory Road 2F's ladder). `zones`: name -> made zone file."""
