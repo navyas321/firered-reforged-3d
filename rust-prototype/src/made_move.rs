@@ -3904,7 +3904,8 @@ impl Made {
             let born_as: [f32; 3] = std::array::from_fn(|a| at_keys(&e.size_over, born - (s.at - s.ahead), a + 1, e.size[a]));
             let flickered = e.flicker.as_ref().map_or(1., |f| f.at(age, r(43)));
             let swells = if e.flicker.as_ref().is_some_and(|f| f.size) { flickered } else { 1. };
-            let grown = |a: usize| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown_at = |a: usize, t: f32| born_as[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * born_size * now[a] * UNIT * sized * swells;
+            let grown = |a: usize| grown_at(a, t);
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -4191,10 +4192,19 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width * (1. - trail.width_random * r(41));
+            // The strip's program takes a width for each point (FOUND, BUG-5e1a7bf6). A READING: the game writes there the width
+            // its particle had when it was at that point, so a growing particle's strip is narrower at the foot than at the head.
+            let grows = e.grow.windows(2).any(|k| k[0][1] != k[1][1]);
+            let strip_wide: Vec<f32> = (0..STRIP).filter(|_| grows).map(|k| {
+                let u = k as f32 / (STRIP - 1) as f32;
+                let when = (frame - u * trail.life * life).min(born + life).max(born);
+                let then = (t - (frame - when) / life.max(f32::EPSILON)).clamp(0., 1.);
+                grown_at(0, then) * trail.width * (1. - trail.width_random * r(41))
+            }).collect();
             // The strip's points hold its own keys; where it takes its particle's colour, the sprite keeps it, so that a picture mixing two
             // colours mixes the particle's two and not the second with white (BUG-5e1a7bf6: a black first colour made black needles).
             let rgba = if trail.inherit { sprite.rgba } else { [1.; 4] };
-            out.push(Sprite { strip, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
+            out.push(Sprite { strip, strip_wide, size: [wide, wide], rgba, along: None, across: None, turn3: None, cut: false, erode: None, dissolve: None, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && (e.endless || age < life) {
@@ -4481,6 +4491,22 @@ mod tests {
         assert!(strip.strip.windows(2).all(|p| p[0].0[1] > p[1].0[1]), "{:?}", strip.strip.iter().map(|p| p.0[1]).collect::<Vec<_>>());
         assert!(strip.strip_wide.iter().any(|w| (w - strip.strip_wide[0]).abs() > 1e-4), "each as wide as its own particle");
         assert!(of(r#","trail":{"life":1,"width":1,"join":"particles"}"#).sprites(1., anchor).is_empty(), "one particle makes no line");
+    }
+
+    /// BUG-5e1a7bf6: the strip's own program takes a width for each point. A READING, said by no program: the game writes there
+    /// the width the particle had when it was at that point. SUPERPOWER's Electric_Cylinder at age 16: 12 cm at the foot, 60 at
+    /// the head; a strip whose particle does not grow keeps its one width.
+    #[test]
+    fn a_strip_s_points_are_as_wide_as_the_particle_was_there() {
+        let of = |grow: &str| brilliant(&format!(r#"{{"count":1,"life":16,"size":[60,60,60]{grow},"direction":[0,0,1],"push":0.5,"draw":"none",
+            "trail":{{"life":1,"width":1,"world":true,"dies":true,"inherit":true}}}}"#));
+        let strip = of(r#","grow":[[0,0.2,0.2,0.2],[1,1,1,1]]"#).sprites(15.999, anchor).remove(0);
+        let wide: Vec<f32> = strip.strip_wide.iter().map(|w| w / super::UNIT).collect();
+        assert_eq!(wide.len(), strip.strip.len());
+        assert!((wide[0] - 60.).abs() < 0.1 && (wide[wide.len() - 1] - 12.).abs() < 0.1, "head to foot: {wide:?}");
+        assert!(wide.windows(2).all(|w| w[0] > w[1]), "{wide:?}");
+        let still = of("").sprites(15.999, anchor).remove(0);
+        assert!(still.strip_wide.is_empty() && (still.size[0] / super::UNIT - 60.).abs() < 0.1, "{:?}", still.strip_wide);
     }
 
     #[test]

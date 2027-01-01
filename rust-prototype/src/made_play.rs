@@ -1895,6 +1895,7 @@ fn in_view(s: &mut made_move::Sprite, fov: f32, aspect: f32, depth: f32) {
     let place = |p: [f32; 3]| [p[0] * by, p[1] * by, depth];
     s.pos = place(s.pos);
     s.size = s.size.map(|v| v * by);
+    s.strip_wide.iter_mut().for_each(|w| *w *= by);
     s.deep *= by;
     s.strip.iter_mut().for_each(|point| point.0 = place(point.0));
 }
@@ -1941,6 +1942,7 @@ fn paste(s: &mut made_move::Sprite, lens: f32) {
     s.along.iter_mut().for_each(across);
     s.strip.iter_mut().for_each(|point| across(&mut point.0));
     s.size = s.size.map(|v| v * k);
+    s.strip_wide.iter_mut().for_each(|w| *w *= k);
     s.deep *= k;
 }
 
