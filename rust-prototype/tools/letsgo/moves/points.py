@@ -156,9 +156,25 @@ def _times(a, b):
             aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
 
 
+def numbered(nodes):
+    """The nodes of a made model in the order its file numbers them: the root 0, the skeleton's 'Origin' 1, then down the tree
+    (a mesh is no point). What the model lists under the root ahead of Origin (a dummy, the export's own nodes) is not counted.
+    Without an Origin: the .glb's own order (BUG-5e1a7cc2, by the files of moves 208, 226, 246, 311, 501)."""
+    under = nodes[0].get('children', [])
+    first = next((k for k, i in enumerate(under) if nodes[i].get('name', '').split(':')[-1] == 'Origin'), None)
+    if first is None:
+        return list(range(len(nodes)))
+    order, ahead = [0], under[first:][::-1]
+    while ahead:
+        i = ahead.pop()
+        if 'mesh' not in nodes[i]:
+            order.append(i)
+            ahead += nodes[i].get('children', [])[::-1]
+    return order
+
+
 def bake_glb(move, models):
-    """`bake` for Brilliant Diamond: its follow steps name a node of the made model by its number ('#N': its place in the model's
-    own order, the order of the .glb's first nodes). `models` is {a model step's file: its .glb's bytes}. The point is where the
+    """`bake` for Brilliant Diamond: its follow steps name a node of the made model by its number ('#N': `numbered`'s place N). `models` is {a model step's file: its .glb's bytes}. The point is where the
     node is drawn, in the game's units (100 to a metre)."""
     for step in move['steps']:
         name = step.get('point_of', '')
@@ -168,7 +184,8 @@ def bake_glb(move, models):
         if not held or held[-1]['file'] not in models:
             continue
         j, chunk = br.parse_glb(models[held[-1]['file']])
-        index = int(name[1:])
+        order, number = numbered(j['nodes']), int(name[1:])
+        index = order[number] if number < len(order) else len(j['nodes'])
         parent = {kid: i for i, n in enumerate(j['nodes']) for kid in n.get('children', ())}
         if index >= len(j['nodes']) or 'mesh' in j['nodes'][index]:
             continue
