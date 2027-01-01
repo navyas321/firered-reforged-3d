@@ -4820,6 +4820,14 @@ def test_a_flight_that_climbs_a_whole_cell_in_one_wears_a_stair_as_high():
     assert abs(piece['at'][1] - (0.31 + make_zone.STAIR_PROUD)) < 1e-6 and piece['at'][1] + 0.5 * piece['scale'][1] >= 1.31
 
 
+def test_a_cave_s_flight_has_steps_as_one_under_the_sky_does():
+    """BUG-5e1a7cbd: Mt. Ember's cave stairs read as a flat ramp: the stone steps were laid in the open and on summits alone."""
+    zone = dict(zone='path', kind='cave', cells=['.', '.', '.'], heights=[[81], [56], [31]], floor=['g', 's', 'g'], floor_kinds={'g': 'rock', 's': 'stairs'})
+    dress = dict(floor={'ground': 'pieces/g.glb'}, stairs={part: ('pieces/s.glb', 0.0) for part in ('narrow_left', 'narrow_right')})
+    steps = [r for r in make_zone.dressed(zone, dress, ground=False) if r['model'] == 'pieces/s.glb']
+    assert len(steps) == 2 and all(0 < r['at'][0] < 1 and r['at'][2] == 1.5 for r in steps), steps
+
+
 def test_memorial_pillar_keeps_its_pillar_in_its_cells_with_sand_round_it(tmp_path, monkeypatch):
     """The pillar asked its stone by the material name's beginning (`searock`) where this rule took whole names only: no piece, and its cells
     stood empty on the sand. A made-up Memorial Pillar: path cells all round the pillar's own, and a source whose stone is `searock02_com`."""
