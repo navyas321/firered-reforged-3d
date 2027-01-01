@@ -25,7 +25,6 @@ def lay(place, zone, plan):
     if kept is None:
         return None
     nurse, spot = kept
-    x = spot["cell"][0]
     at = tuple(spot["cell"])
     held = next((k for k, c in plan.cells.items() if c == at and k != nurse), None)
     if held and nurse in plan.cells:
@@ -35,11 +34,18 @@ def lay(place, zone, plan):
         else:
             plan.spot_of.pop(held, None)
     plan.cells[nurse], plan.spot_of[nurse] = at, spot["id"]
-    east, row = x, at[1]
+    pc = beside_desk(zone, spot)
+    return {"cell": pc[0], "from": pc[1]} if pc else None
+
+
+def beside_desk(zone, spot):
+    """(the PC's cell, the cell it is used from) east of the counter the nurse of `spot` stands behind; None where that is no floor."""
+    x, row = spot["cell"]
+    east = x
     while (east + 1, row) not in zone["walked"] and east < x + 8:
         east += 1
-    cell = (east + 1, row - 1)
-    return {"cell": cell, "from": (cell[0], row)} if cell in zone["walked"] and (cell[0], row) in zone["walked"] else None
+    cell, used_from = (east + 1, row - 1), (east + 1, row)
+    return (cell, used_from) if cell in zone["walked"] and used_from in zone["walked"] else None
 
 
 def healer(place, spots, cells, walked):
