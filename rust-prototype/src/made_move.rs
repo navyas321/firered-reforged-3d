@@ -8016,6 +8016,14 @@ mod tests {
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
     }
 
+    /// BUG-5e1a7c4e: ease 2 runs fast first, ease 1 slow first.
+    #[test]
+    fn ease_2_runs_fast_first_and_ease_1_slow_first() {
+        for (ease, k, done) in [(2, 0.5, 0.75), (1, 0.5, 0.25), (2, 0.25, 0.4375), (1, 0.25, 0.0625), (3, 0.5, 0.5), (2, 1., 1.), (1, 0., 0.)] {
+            assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}");
+        }
+    }
+
     #[test]
     fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
         let at = |ease, k| super::eased(ease, k);
