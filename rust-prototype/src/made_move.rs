@@ -2881,11 +2881,7 @@ impl Made {
             let lens = !self.steps.iter().any(|p| p.handle == s.handle && matches!(p.what.as_str(), "model_place" | "model_spot" | "model_follow"))
                 && self.steps.iter().any(|p| p.what == "particle_follow_model" && p.model == s.handle as i32 && self.steps.iter().any(|q| q.what == "particle" && q.handle == p.handle && q.draw_type == 1));
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-            let (mut pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
-            // A shaken model goes from side to side of its place, as a shaken particle does.
-            for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
-                pos = Anchor { pos, yaw }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
-            }
+            let (pos, mut yaw) = if lens { self.placed("model", s.handle, frame, &Stood::default(), &middle) } else { self.placed("model", s.handle, frame, stood, &anchor) };
             // Turned to face a Pokemon: the way is taken once, from where the model stood at that step, and stands in place of
             // the facing of its place.
             let mut tip = 0.;
@@ -2908,16 +2904,7 @@ impl Made {
                 });
             }
             let [x, y, z] = turn.map(f32::to_radians);
-            // A model sized by its foe: it and its way about its place's point, in the foe's measure (as the camera is).
-            let mut fit = 1.;
-            if let Some(p) = held("model_place").filter(|_| s.tall > 0.) {
-                fit = s.of_body * body_size(&anchor, p.who) / s.tall;
-                let base = anchor(p.who.min(1), p.node).pos;
-                pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
-            }
-            if let Some(p) = held("model_place").filter(|p| p.who == 1) {
-                pos[1] += self.carried(p.at);
-            }
+            let (pos, fit) = self.drawn(s, pos, yaw, frame, &anchor);
             out.push(Model {
                 handle: s.handle,
                 file: file.clone(),
@@ -2934,6 +2921,38 @@ impl Made {
             });
         }
         out
+    }
+
+    /// Where the model of the step `s` is drawn from its place `pos` (faced `yaw`): shaken, sized by its foe and lifted with it;
+    /// and how many times its own size the foe's made it (1: none).
+    fn drawn(&self, s: &Step, mut pos: [f32; 3], yaw: f32, frame: f32, anchor: &dyn Fn(usize, u32) -> Anchor) -> ([f32; 3], f32) {
+        // A shaken model goes from side to side of its place, as a shaken particle does. A swing timed by the file keeps one
+        // facing all along, the foe's (BUG-5e1a7c98; A READING, by Let's Go's BONEMERANG: out at the right, back at the left over
+        // the user, while its places are told by the foe and then by the user).
+        for q in self.steps.iter().filter(|q| q.what == "model_shake" && q.handle == s.handle && q.at <= frame && frame < q.to) {
+            let facing = if q.sdec != 0. || q.edec != 0. { anchor(1, 0).yaw } else { yaw };
+            pos = Anchor { pos, yaw: facing }.place(swing(q.axis, swung(q, frame), [1., 0., 0.]));
+        }
+        let placed = self.steps.iter().rev().find(|p| p.what == "model_place" && p.handle == s.handle && p.at <= frame);
+        // A model sized by its foe: it and its way about its place's point, in the foe's measure (as the camera is).
+        let mut fit = 1.;
+        if let Some(p) = placed.filter(|_| s.tall > 0.) {
+            fit = s.of_body * body_size(anchor, p.who) / s.tall;
+            let base = anchor(p.who.min(1), p.node).pos;
+            pos = std::array::from_fn(|i| base[i] + (pos[i] - base[i]) * fit);
+        }
+        if let Some(p) = placed.filter(|p| p.who == 1) {
+            pos[1] += self.carried(p.at);
+        }
+        (pos, fit)
+    }
+
+    /// A leader as a follower meets it at `frame`: where it is DRAWN, its facing, and the times its own size it is drawn at.
+    fn led(&self, handle: u32, frame: f32, stood: &Stood, anchor: &dyn Fn(usize, u32) -> Anchor) -> ([f32; 3], f32, f32) {
+        let (pos, yaw) = self.placed("model", handle, frame, stood, anchor);
+        let Some(s) = self.steps.iter().rev().find(|s| s.what == "model" && s.handle == handle && s.at <= frame) else { return (pos, yaw, 1.) };
+        let (pos, fit) = self.drawn(s, pos, yaw, frame, anchor);
+        (pos, yaw, fit * self.sized_by("model_place", handle, frame, stood, anchor))
     }
 
     /// Where a particle's or a model's handle stands at a frame: each step that places or moves it takes it from where it stood.
@@ -3006,8 +3025,8 @@ impl Made {
                 Some("_follow_model") if s.model < 0 => {
                     let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
                     let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
-                    let (at, facing) = self.placed("model", p.model as u32, s.at, stood, anchor);
-                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at))
+                    let (at, facing, grown) = self.led(p.model as u32, s.at, stood, anchor);
+                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at, grown))
                 }
                 _ => continue,
             };
@@ -3019,8 +3038,8 @@ impl Made {
         }
         // A particle or a model that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
-            let (at, facing) = self.placed("model", p.model as u32, frame, stood, anchor);
-            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
+            let (at, facing, grown) = self.led(p.model as u32, frame, stood, anchor);
+            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame, grown)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
     }
@@ -3037,11 +3056,11 @@ impl Made {
     }
 
     /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
-    /// point, as large as the model is then made.
-    fn beside(&self, p: &Step, frame: f32, scaled: f32) -> [f32; 3] {
+    /// point, as large as the model is then drawn.
+    fn beside(&self, p: &Step, frame: f32, scaled: f32, grown: f32) -> [f32; 3] {
         let Some(point) = p.point.get((frame - p.at).max(0.) as usize).or(p.point.last()) else { return p.offset };
         let size = self.along("model_scale", p.model as u32, scaled, |q| q.scale.unwrap_or([1.; 3]), [1.; 3]);
-        std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
+        std::array::from_fn(|a| p.offset[a] + point[a] * size[a] * grown)
     }
 
     /// The step by which the particle or model `handle` goes with a model at `frame`.
@@ -4336,6 +4355,10 @@ const PUSH_BACK: f32 = 0.18;
 fn screen_value(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
 }
+
+#[cfg(test)]
+#[path = "follower_drawn_test.rs"]
+mod follower_drawn_test;
 
 #[cfg(test)]
 #[path = "mesh_start_tests.rs"]
