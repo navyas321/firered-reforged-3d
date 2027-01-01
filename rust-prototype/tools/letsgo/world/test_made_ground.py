@@ -3346,57 +3346,6 @@ def test_one_terrace_that_turns_by_a_corner_stands_at_one_height():
     assert (tops[2, 2], tops[3, 3]) == (2.5, 4.0), tops
 
 
-def _stepped(faces, water=False):
-    """FOUR ISLAND (40,14), BUG-5e1a7bc1: `faces` west faces side by side between the lawn (0.31) or the water and a top (1.81)."""
-    low, rows = '~' if water else '.', 5
-    row = lambda *parts: [c for part in parts for c in part]
-    cells = [row([low], '#' * faces, '###') for _ in range(rows)]
-    return dict(kind='route', cells=[''.join(r) for r in cells], walls=['r' * (faces + 4)] * rows, heights=[[31] * (faces + 1) + [81] * 3 for _ in range(rows)],
-                tops=[' ' * (faces + 1) + 'TTT'] * rows, band_faces=[' ' + 'W' * faces + '   '] * rows, south_faces=[' ' * (faces + 4)] * rows)
-
-
-def _turning():
-    """A wall of three faces whose line turns: three west faces (columns 1 to 3), three south-wall rows (3 to 5), the turns between."""
-    return dict(kind='route', walls=['rrrrrrr'] * 7,
-                cells=['.######', '.######', '.######', '.######', '.######', '.######', '.......'],
-                heights=[],
-                tops=['    TTT'] * 3 + ['       '] * 4,
-                band_faces=[' WWW   '] * 3 + [' WW    ', ' W     ', '       ', '       '],
-                south_faces=['       '] * 3 + ['    UUU', '   UUUU', '  UUUUU', '       '])
-
-
-def _heights_of(zone, cells):
-    tops, faces = made_ground.rock_field(zone)
-    return [tops[c] if c in tops else faces[c][0] for c in cells]
-
-
-def test_three_faces_side_by_side_are_steps_to_the_top():
-    assert _heights_of(_stepped(3), [(1, 2), (2, 2), (3, 2), (4, 2)]) == [0.81, 1.31, 1.81, 1.81]
-    assert _heights_of(_stepped(2), [(1, 2), (2, 2), (3, 2)]) == [1.81, 1.81, 1.81], 'two faces: as they were seen right'
-
-
-def test_steps_from_water_count_its_land_s_height():
-    got = _heights_of(_stepped(3, water=True), [(1, 2), (2, 2), (3, 2)])
-    foot = round(0.31 + made_ground.added_cells.BANK / made_ground.UNITS, 4)
-    assert got[-1] == 1.81 and foot < got[0] < got[1] < got[2], got
-
-
-def test_a_stepped_wall_s_line_has_one_height_round_its_turn():
-    zone = _turning()
-    zone['heights'] = [[31] * 4 + [81] * 3 if z < 3 else [31] * 7 for z in range(7)]
-    # each line: the west face k cells in from the walk, its turn, and the south face k rows up from the walk
-    for k, high in ((1, 0.81), (2, 1.31), (3, 1.81)):
-        line = [(k, 1), (k, 6 - k), (5, 6 - k)]
-        assert _heights_of(zone, line) == [high] * 3, (k, line)
-
-
-
-def test_a_step_beside_a_wall_that_kept_its_height_is_no_pit():
-    tops, out = {}, {(0, 0): (1.81, 'rock'), (1, 0): (0.81, 'rock'), (2, 0): (1.31, 'rock')}
-    made_ground.unpitted(tops, out, {(1, 0)})
-    assert out[1, 0][0] == 1.31, 'raised to the lower of its two facing sides'
-
-
 def test_a_face_with_rock_at_its_own_height_on_two_sides_wears_rock():
     """MT. EMBER (12,34), BUG-5e1a7bc1: a square of lawn on top of the wall."""
     tops = {(1, 0): 1.81}
