@@ -73,3 +73,43 @@ def test_a_brilliant_diamond_follower_takes_the_place_of_the_node_its_number_nam
     move_points.bake_glb(move, {'m': bd_model.glb(nodes, [], tracks=clip)})
     assert move['steps'][1]['point'] == [[-50.0, 100.0, 200.0], [-50.0, 150.0, 200.0], [-50.0, 150.0, 200.0]]
     assert 'point' not in move['steps'][2]
+
+
+def _node(name, parent=None, t=(0.0, 0.0, 0.0)):
+    return dict(name=name, parent=parent, t=t, q=(0.0, 0.0, 0.0, 1.0), s=(1.0, 1.0, 1.0))
+
+
+def _followed(nodes, names, meshes=()):
+    """Where each numbered point of a made model stands."""
+    move = {'rate': 30, 'steps': [{'at': 0, 'to': 0, 'do': 'model', 'handle': 9, 'file': 'm'}]
+            + [{'at': 0, 'to': 0, 'do': 'particle_follow_model', 'handle': k, 'model': 9, 'point_of': '#%d' % n} for k, n in enumerate(names)]}
+    move_points.bake_glb(move, {'m': bd_model.glb(nodes, list(meshes))})
+    return [s.get('point', [None])[0] for s in move['steps'][1:]]
+
+
+def test_a_points_number_counts_from_the_skeleton_root_0_origin_1_then_down_the_tree():
+    """BUG-5e1a7cc2, WEATHER BALL's ew311_rotLoc: a dummy and the export's nodes are not counted, so 3, 5, 7, 9 are the four arms out
+    from their pivots, a quarter turn apart."""
+    nodes = [_node('x_rotLoc'), _node('x_rotLoc:dummy', 0), _node('x_rotLoc:Origin', 0)]
+    for arm, at in zip('abcd', ((0.0, 0.0, 0.5), (0.5, 0.0, 0.0), (0.0, 0.0, -0.5), (-0.5, 0.0, 0.0))):
+        nodes += [_node('x_rotLoc:pivot_' + arm, 2), _node('x_rotLoc:' + arm, len(nodes), at)]
+    nodes += [_node('ExportOptionsRoot', 0)]
+    got = _followed(nodes, [3, 5, 7, 9])
+    assert [[abs(v) for v in p] for p in got] == [[0, 0, 50], [50, 0, 0], [0, 0, 50], [50, 0, 0]]
+    assert len({tuple(p) for p in got}) == 4
+
+
+def test_a_points_number_passes_over_a_mesh_and_counts_down_each_branch_first():
+    """246's rocks: each rock, then what hangs on it (a mesh is no point), then the next rock."""
+    nodes = [_node('x'), _node('x:ExportOptionsRoot', 0), _node('x:Origin', 0)]
+    for rock, at in enumerate((1.0, 2.0, 3.0, 4.0)):
+        nodes += [_node('x:rock%d' % rock, 2, (0.0, at, 0.0)), _node('x:huta%d' % rock, len(nodes), (0.0, 0.0, 0.0))]
+    mesh = dict(name='m', node=3, pos=[(0, 0, 0), (1, 0, 0), (0, 1, 0)], uv=[(0, 0)] * 3, tris=[(0, 1, 2)], png=None, bones=None)
+    assert [p[1] for p in _followed(nodes, [2, 4, 6, 8], [mesh])] == [100.0, 200.0, 300.0, 400.0]
+
+
+def test_a_points_number_is_the_nodes_own_where_the_model_has_no_origin_and_where_origin_comes_first():
+    nodes = [_node('x'), _node('x:rot', 0, (0.0, 1.0, 0.0)), _node('x:effpoint1', 1, (0.0, 1.0, 0.0))]
+    assert _followed(nodes, [1, 2]) == [[0.0, 100.0, 0.0], [0.0, 200.0, 0.0]]
+    nodes = [_node('x'), _node('x:Origin', 0), _node('x:rot', 1, (0.0, 1.0, 0.0)), _node('x:effpoint1', 2, (0.0, 1.0, 0.0))]
+    assert _followed(nodes, [3]) == [[0.0, 200.0, 0.0]]

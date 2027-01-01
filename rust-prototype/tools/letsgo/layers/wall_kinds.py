@@ -159,6 +159,44 @@ def face_rows(place, cells):
     return [''.join('U' if c == '#' and key(z * width + x) in FACE_PICTURES else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
 
 
+# FireRed's rock is a contour map (BUG-5e1a7bc1, design/rock-steps-joints-1231.md): which sides of each rock tile bear a drawn line, by the
+# side's place on a number pad ('4' west, '8' north, '7' north-west); '5' a top or an inner turn, which bears none. The cell stands on the
+# line's high side. Read from which tiles stand beside which, over the places Let's Go lacks.
+def _lines():
+    tiles = {'primary/general': {'4': (0x70, 0x73, 0x88, 0xa0, 0xa1, 0x1f5, 0x20f), '6': (0x72, 0x75, 0x8a, 0xa2, 0x1f6), '2': (0x79, 0x7c),
+                                 '1': (0x78, 0x7b, 0x90, 0xa8), '3': (0x7a, 0x7d, 0x92, 0xaa), '8': (0x69, 0x6c, 0x81, 0x99, 0x10f, 0x27b),
+                                 '7': (0x68, 0x6b, 0x80, 0x98, 0x117, 0x27a), '9': (0x6a, 0x6d, 0x82, 0x9a, 0x11f, 0x27c),
+                                 '5': (0x71, 0xb2, 0xb3, 0xba, 0xbb)},
+             'secondary/sevii_islands_123': {'4': (0x336, 0x34e, 0x350, 0x353, 0x354), '6': (0x337, 0x34f, 0x352, 0x355), '2': (0x359, 0x35c),
+                                             '1': (0x33e, 0x345, 0x358, 0x35b), '3': (0x33f, 0x347, 0x35a, 0x35d), '8': (0x36b, 0x371),
+                                             '7': (0x35e, 0x370), '9': (0x36c, 0x372), '5': (0x351, 0x334, 0x335, 0x33c, 0x33d)},
+             'secondary/sevii_islands_45': {'8': (0x305,)}}
+    return {(tileset, metatile): code for tileset, codes in tiles.items() for code, metatiles in codes.items() for metatile in metatiles}
+
+
+LINES = _lines()
+# two lines that run into one rim: BB beside BB, or BA beside BA. The outer tile (the west BB, the east BA) is its own line's alone
+RIM_PAIRS = {('primary/general', 0xbb): (1, 'b'), ('primary/general', 0xba): (-1, 'a')}
+
+
+def line_rows(place, cells):
+    """Rows like the zone's `cells`: LINES' code on a shut cell of one of FireRed's rock tiles, 'b' or 'a' on the outer tile of a rim pair,
+    else ' '."""
+    tilesets, width = place.get('tilesets') or (), len(cells[0])
+
+    def key(x, z):
+        tile = place['cells'][z * width + x] & METATILE
+        return (tilesets[tile >= SECONDARY], tile) if len(tilesets) > (tile >= SECONDARY) else None
+
+    def code(x, z):
+        tile = key(x, z)
+        step, outer = RIM_PAIRS.get(tile, (0, None))
+        if outer and 0 <= x + step < width and cells[z][x + step] == '#' and key(x + step, z) == tile:
+            return outer
+        return LINES.get(tile, ' ')
+    return [''.join(code(x, z) if c == '#' else ' ' for x, c in enumerate(row)) for z, row in enumerate(cells)]
+
+
 # FireRed's rim rock over water, looked at in FireRed's pictures: the pale top of a mass at its north edge, and its two cut corners
 RIM_PICTURES = {('primary/general', m) for m in (0x10f, 0x117, 0x11f)}
 

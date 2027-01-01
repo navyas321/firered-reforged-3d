@@ -3,6 +3,8 @@ picture runs on over four cells, a frost strip where it meets what is not ice, a
 so the pictures are the same every run. No file of the game's is read."""
 import os
 import random
+
+import numpy as np
 import tempfile
 
 from PIL import Image, ImageChops, ImageDraw
@@ -10,6 +12,7 @@ from PIL import Image, ImageChops, ImageDraw
 REPEAT = 0.25      # the sheet's picture over a cell: one picture over four
 FROST = 0.14       # cells: how wide the strip along the ice's edge
 SIZE = 256
+GROWTH = 0.4       # cells: how wide the strip the growth's blobs reach into (FireRed's edge wanders by about half a tile)
 SNOWED = 'icefall_cave_'      # the places FireRed draws icy: snow on their high ground, a pale ice floor below (BUG-5e1a7c4b)
 # Let's Go's own numbers for the rim light of Lorelei's room's pillars, and the emission its cave crystals are drawn with
 RIM = dict(RimLight_Min=0.37, RimLight_Max=0.67, RimLight_Strength=0.4)
@@ -92,10 +95,26 @@ def growth_picture():
 
 
 def growth_edge_picture():
-    """A cell's frame in the growth's own picture, ragged toward the middle and clear inside, as frost_picture(): the strip the growth
-    throws onto the floor beside it."""
+    """A cell's frame in the growth's own picture, round blobs toward the middle and clear inside: the strip the growth throws onto the
+    floor beside it, each side reading its own edge (BUG-5e1a7cbe)."""
     out = growth_picture()
-    out.putalpha(frost_picture().getchannel('A'))
+    rng = random.Random(31)
+    t = (np.arange(SIZE) + 0.5) / SIZE
+    # how far each side's growth reaches at each place along it: a large and a small round blob to the cell, which run on past its end
+    reach = []
+    for side in range(4):
+        deep = np.full(SIZE, 0.09)
+        for middle, half, most in ((0.3, 0.24, GROWTH - 0.03), (0.74, 0.2, 0.25)):
+            middle += rng.uniform(-0.04, 0.04)
+            away = (t - middle + 0.5) % 1 - 0.5
+            deep = np.maximum(deep, most * np.sqrt(np.clip(1 - (away / half) ** 2, 0, 1)))
+        reach.append(deep)
+    y, x = np.mgrid[0:SIZE, 0:SIZE]
+    from_edge = np.stack([t[y], 1 - t[y], t[x], 1 - t[x]])      # top, bottom, left, right
+    near = from_edge.argmin(0)      # a corner is shared along its diagonal: each side reads its own blobs
+    deep = np.stack([reach[0][x], reach[1][x], reach[2][y], reach[3][y]])
+    alpha = Image.fromarray(((from_edge.min(0) < np.take_along_axis(deep, near[None], 0)[0]) * 255).astype(np.uint8), 'L')
+    out.putalpha(alpha)
     return out
 
 
