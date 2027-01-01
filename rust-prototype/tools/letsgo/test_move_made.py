@@ -113,6 +113,47 @@ def test_a_brilliant_diamond_moves_effect_models_are_written_beside_it_and_one_t
     assert (tmp_path / 'made' / 'models' / 'bd-made.glb').read_bytes() == b'model'
 
 
+def test_a_two_turn_move_of_brilliant_diamond_takes_its_strike_from_the_attack_file(tmp_path):
+    """BUG-5e1a7cb4 (DIVE's second turn played the diving in again): Diamond holds such a move as two sequences, `ew<n>` its first
+    turn and `ew<n>_attack` its strike, as Let's Go does; the maker read the first alone. A delayed strike (FUTURE SIGHT, DOOM
+    DESIRE) is no second turn: its cast stays the move's file."""
+    command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},
+               'IsActive': True, 'StartFrame': 2, 'EndFrame': 20, 'group': 1}
+    names = ['ew291', 'ew291_attack', 'ew340', 'ew340_attack', 'ew353', 'ew353_attack', 'ew248', 'ew248_attack', 'ew264', 'ew264_charge', 'ew005']
+    assert made.bd_strikes(names) == {291, 340}
+    asked = []
+
+    def sequence(name):
+        asked.append(name)
+        return [command]
+
+    assert made.make_bd(sequence, lambda stem, images: [], str(tmp_path), moves=(291, 5), strikes={291}) == [291, 5]
+    assert asked == ['ew291_attack', 291, 5]
+    assert sorted(p.name for p in (tmp_path / 'made').glob('*.json')) == ['291.json', '291_charge.json', '5.json']
+    # (one turn alone would play the charge as the hit: neither is kept)
+    def lost(name):
+        if name == 'ew291_attack':
+            raise OSError('no file')
+        return [command]
+
+    assert made.make_bd(lost, lambda stem, images: [], str(tmp_path / 'b'), moves=(291,), strikes={291}) == []
+    assert not list((tmp_path / 'b').glob('made/*.json'))
+
+
+def test_setup_reads_the_attack_file_of_a_two_turn_move(monkeypatch):
+    held = ['ew291', 'ew291_attack', 'ew2910']
+
+    class Game:
+        files = {made.SEQUENCES + '/' + n for n in held}
+
+        def list(self, prefix):
+            return sorted(p for p in self.files if p.startswith(prefix))
+
+    monkeypatch.setattr(made, 'listed', lambda game: (291,))
+    want = made.needed_bd(Game())
+    assert made.SEQUENCES + '/ew291_attack' in want and made.SEQUENCES + '/ew291' in want
+
+
 def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_that_does_not_read_is_left_out(tmp_path):
     from PIL import Image
     command = {'Macro': {'Name': 'ParticleCreate', 'Values': [{'Name': 'file', 'Values': ['a/made.ptcl']}]},
