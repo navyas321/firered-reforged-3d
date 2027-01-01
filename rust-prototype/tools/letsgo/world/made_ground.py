@@ -613,6 +613,68 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         faces[cell] = (high, 'rock')
 
 
+STEPS_FROM = 3      # faces side by side: as many and more are steps; two stand as one side, as they were seen right
+
+
+def stepped_walls(tops, face, marks, faced, level):
+    """{face cell: height} of the walls FireRed draws as steps (FOUR ISLAND, BUG-5e1a7bc1): STEPS_FROM or more faces of one side in a row,
+    between a walk or water (`level`: its height, None for neither) and a top, each rise their share in half courses, the last to the top.
+    West and east faces are the rows of `marks` (band_faces). A wall's line has one height round its turn: what is stepped runs on along
+    its own side, through the turn cell, and along the south-wall rows (`faced`, south_faces) of that same line. No other south wall is
+    stepped."""
+    side = lambda x, z: marks[z][x] if marks and marks[z][x] in 'WE' else 'U' if faced and faced[z][x] == 'U' else ' '
+    out = {}
+    for (tx, tz), top in tops.items():
+        for dx, dz, mark in ((-1, 0, 'W'), (1, 0, 'E')):
+            run, (x, z) = [], (tx + dx, tz + dz)
+            while (x, z) in face and side(x, z) == mark:
+                run.append((x, z))
+                x, z = x + dx, z + dz
+            low = level(x, z)
+            if len(run) < STEPS_FROM or low is None or low >= top:
+                continue
+            count = len(run)
+            for k, cell in enumerate(reversed(run), 1):
+                out[cell] = top if k == count else round(low + round((top - low) * k / count * 2) / 2, 4)
+    def wide(x, z):      # the faces of this row, turns counted: a line runs on into a wall of that many only (two stand as one side)
+        count = 1
+        for d in (-1, 1):
+            a = x + d
+            while (a, z) in face:
+                count, a = count + 1, a + d
+        return count >= STEPS_FROM
+
+    # along each side, and the turn cells: a face of no side takes what stands stepped in its column or its row
+    along = dict(W=((0, -1), (0, 1)), E=((0, -1), (0, 1)), U=((-1, 0), (1, 0)))
+    grew = bool(out)
+    while grew:
+        grew = False
+        for x, z in sorted(face - out.keys()):
+            mine = side(x, z)
+            if mine in ('W', 'E') and not wide(x, z):
+                continue
+            if mine == ' ':      # the turn: the west or east wall of its line, north or south of it
+                found = [out[n] for n in ((x, z - 1), (x, z + 1)) if n in out and side(*n) in ('W', 'E')]
+            else:      # its own side on; a south row also from the turn at its end
+                found = [out[n] for way in along[mine] if (n := (x + way[0], z + way[1])) in out and side(*n) in ((mine, ' ') if mine == 'U' else (mine,))]
+            if found:
+                out[x, z], grew = min(found), True
+    return out
+
+
+def unpitted(tops, out, cells):
+    """No cell of `cells` lies lower than the rock on two facing sides: a step beside a shorter row that kept its height would be a pit. Each
+    is raised to the lower of the two."""
+    high = lambda c: tops[c] if c in tops else out[c][0] if c in out else None
+    grew = True
+    while grew:
+        grew = False
+        for x, z in sorted(cells):
+            for p, q in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
+                if (x, z) in out and high(p) is not None and high(q) is not None and min(high(p), high(q)) > out[x, z][0] + 0.01:
+                    out[x, z], grew = (min(high(p), high(q)), out[x, z][1]), True
+
+
 def worn_rock(tops, out):
     """A face cell with rock at its own height on two sides or more is top of the wall to look at: it wears rock, not the ground it
     continues (BUG-5e1a7bc1: a square of lawn lay on top of the wall). The rock beside is what wears rock, a top or a face, as it stood
@@ -734,6 +796,13 @@ def rock_field(zone, way=None):
             out.update(ring)
             todo -= set(ring)
     filled(tops, out, near)
+    # walls drawn as steps, each line one height
+    stepped = stepped_walls(tops, face - lot, marks, faced, lambda x, z: water(x, z) if water(x, z) is not None else
+                    round(heights[z][x] / 100, 4) if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] not in '#~ ' else None)
+    for cell, high in stepped.items():
+        if cell in out:
+            out[cell] = (high, out[cell][1])
+    unpitted(tops, out, stepped)
     # a ledge's corner stands as cornered() raised it: the nearest walk, the lawn below, left it low, and the side run was cut there
     for x, z in (*zone.get('corners', ()), *zone.get('upper', ())):      # and so does the column behind a ledge's face (added_cells)
         if (x, z) in out and heights[z][x] / 100 > out[x, z][0]:
