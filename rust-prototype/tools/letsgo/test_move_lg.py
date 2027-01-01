@@ -295,3 +295,10 @@ def test_a_travelling_place_takes_its_easing_from_word_11():
         return (1, 5, f(0), f(10), f(0), 100, flip, 0, 1, 1, 0, easing, 1, 1, 1)
     steps = lg.read(timeline(record(1, 30, 12, 0x3a, place(0, 9)), record(31, 60, 12, 0x3a, place(1, 0)), record(61, 90, 13, 0x51, place(1, 8))), 7)['steps']
     assert [s['ease'] for s in steps] == [9, 0, 8]
+
+
+def test_a_bodys_spot_says_whether_it_is_from_where_the_body_stands():
+    # FLY's two (BUG-5e1a7bb2): up to a place at 0; at 44 one metre up and two back from where he hangs, which ends on word 4 set.
+    move = lg.read(timeline(record(0, 10, 0, 0x02, (0, f(0), f(600), f(0), 0, 0, 0, 11, 0, 0, 0)),
+                            record(44, 108, 0, 0x02, (0, f(0), f(100), f(-200), 1, 1, 1, 11, 0, 0, 0))), 19)
+    assert [(s['at'], s['relative']) for s in move['steps']] == [(0, 0), (44, 1)]

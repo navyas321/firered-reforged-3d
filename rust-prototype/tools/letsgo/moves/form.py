@@ -49,7 +49,7 @@ KINDS = [
     K('move_to', 0x03, 'PokemonMoveRelativePoke', [who(0, 'moveTrg'), ('toward', 'i', 1, 'posTrg'), ('node', 'i', 2, 'node'),
                                                   ('offset', '3', 3, 'ofs'), ('rate', 'i', 6, 'rate'), ease(11),
                                                   ('axes', '3', 12, 'enableElem')]),
-    K('move_pos', 0x02, 'PokemonMovePosition', [who(), ('pos', '3', 1, 'pos'), ease(7)]),
+    K('move_pos', 0x02, 'PokemonMovePosition', [who(), ('pos', '3', 1, 'pos'), ('relative', 'i', 4, 'relative'), ease(7)]),
     K('move_back', 0x05, 'PokemonMoveReset', [who(), ease(1)]),
     K('move_back_all', 0x06, 'PokemonMoveResetAll', [ease(0)], True),
     K('turn_to', 0x09, 'PokemonRotatePoke', [who(0, 'trgPoke'), ('toward', 'i', 1, 'dirPoke'), ease(4)]),
