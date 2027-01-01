@@ -575,7 +575,7 @@ pub(super) fn update(
     // (made_play.rs has run: `MoveStage` says whether the stage has taken the arena's place in this picture)
     if let Some(look) = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.) {
         if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
-            dark_until_the_stage(&mut out, m, m.frame(look.turn, look.t), arena.as_ref().is_none_or(|gone| gone.0));
+            dark_until_the_stage(&mut out, m, m.frame(look.turn, look.t), away);
         }
     }
     // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
