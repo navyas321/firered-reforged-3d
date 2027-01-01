@@ -33,6 +33,12 @@ def test_the_dissolve_program_is_the_sum_of_the_design():
     assert not any('a[0x8%s]' % k in text for k in '048'), 'no read of the particle colour varyings'
 
 
+def test_a_float_move_that_rounds_down_is_listed_as_floor():
+    # (words 345 and 356 of the dissolve: the rounding field, bits 39 to 42, is 9. BUG-5e1a7c4e)
+    line = bpp.listing([0x5cac148000e70a0b], first=345)[0]
+    assert 'floor' in line and '.sat' in line, line
+
+
 def test_a_variant_is_picked_by_the_largest_keyword_set_it_holds():
     variants = [({'A'}, 1), ({'A', 'B'}, 2), ({'A', 'B', 'PROCEDURAL_INSTANCING_ON'}, 3), ({'A', 'C'}, 4)]
     assert bpp.picked(variants, ['A', 'B']) == 3

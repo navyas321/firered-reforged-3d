@@ -28,7 +28,7 @@ pub(super) const SCENE_COLOUR: Handle<Image> = uuid_handle!("9d4a1c70-2b6e-4f19-
 pub(super) const BENT_LAYER: usize = 40;
 
 /// The scene camera's order; the Diamond parts' camera (screen_layer.rs) comes next and the second camera after it, ahead of the feedback's composing camera (0, feedback.rs).
-pub(super) const SCENE_ORDER: isize = -3;
+pub(super) const SCENE_ORDER: isize = -4;
 
 /// The second camera.
 #[derive(Component, Clone, Copy, ExtractComponent)]
@@ -40,7 +40,7 @@ pub(super) fn second_camera(target: Handle<Image>) -> impl Bundle {
     (
         BendsScene,
         Camera3d { depth_load_op: Camera3dDepthLoadOp::Load, ..default() },
-        Camera { target: RenderTarget::Image(target.into()), order: SCENE_ORDER + 2, clear_color: ClearColorConfig::None, is_active: false, ..default() },
+        Camera { target: RenderTarget::Image(target.into()), order: SCENE_ORDER + 3, clear_color: ClearColorConfig::None, is_active: false, ..default() },
         Projection::default(),
         Msaa::Off,
         Tonemapping::None,

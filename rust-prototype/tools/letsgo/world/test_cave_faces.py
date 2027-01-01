@@ -197,8 +197,30 @@ def test_a_low_cave_side_wears_its_course_cut_from_the_crest():
                 assert {v for y, v in line if y - line[0][0] < 1e-3} == {0.5} and {v for y, v in line if line[-1][0] - y < 1e-3} == {1.0}, q
 
 
+def _under_rock(shapes, m):
+    """Whether the point `m` lies under a coursed side or a top (where a ground runs in under the rock, its edge ends there)."""
+    import test_made_ground
+    rock = test_made_ground.triangles({r: v for r, v in shapes.items() if r == 'lid' or r.startswith(made_ground.COURSED)})
+    for a, b, c in rock:
+        area = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])
+        if abs(area) > 1e-9:
+            u = ((m[0] - a[0]) * (c[2] - a[2]) - (m[2] - a[2]) * (c[0] - a[0])) / area
+            v = ((b[0] - a[0]) * (m[2] - a[2]) - (b[2] - a[2]) * (m[0] - a[0])) / area
+            if min(u, v, 1 - u - v) >= -1e-3 and a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]) >= m[1] - 0.01:
+                return True
+        else:      # an upright side: the point on its line in plan, the side reaching its height
+            for p, q in ((a, b), (b, c), (a, c)):
+                d = q[0] - p[0], q[2] - p[2]
+                n = d[0] ** 2 + d[1] ** 2
+                t = ((m[0] - p[0]) * d[0] + (m[2] - p[2]) * d[1]) / n if n > 1e-12 else 0.0
+                if 0 <= t <= 1 and math.hypot(m[0] - p[0] - t * d[0], m[2] - p[2] - t * d[1]) < 2e-3 and max(a[1], b[1], c[1]) >= m[1] - 0.01:
+                    return True
+    return False
+
+
 def test_every_edge_of_a_cave_s_coursed_rock_is_shared(monkeypatch):
-    """test_made_ground's own made fields, seen with the rock row, which writes the sides the first one never asks."""
+    """test_made_ground's own made fields, seen with the rock row, which writes the sides the first one never asks. An edge is shared, or
+    it lies wholly under a coursed side or a top (a higher ground that runs in under the rock ends inside it, BUG-5e1a7c83)."""
     import test_made_ground
     chance = random.Random(1225)
     bad = []
@@ -220,7 +242,8 @@ def test_every_edge_of_a_cave_s_coursed_rock_is_shared(monkeypatch):
                 into.append(one)
         zone = dict(zone='z', kind='cave', width=6, height=6, cells=cells, walls=walls, heights=heights)
         monkeypatch.setattr(made_ground, 'surface', lambda z, t, half=half: dict(half))
-        left = test_made_ground.holes(zone, (0.76, 0.76, 5.24, 5.24), ROW)
+        shapes = made_ground.faces(zone, {'r': 1.0}, ROW)
+        left = [m for m in test_made_ground.unshared(test_made_ground.triangles(shapes), (0.76, 0.76, 5.24, 5.24)) if not _under_rock(shapes, m)]
         if left:
             bad.append((n, left[:3]))
     assert not bad, (len(bad), bad[:4])

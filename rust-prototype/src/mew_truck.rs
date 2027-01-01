@@ -57,10 +57,11 @@ pub fn stand(lo: [f32; 3], hi: [f32; 3], at: [f32; 2], facing: (i32, i32)) -> (f
 
 /// The switch let into the road where the truck stood: its plate, then its cap, each (middle, size, colour), in metres about the object's
 /// cell (design/mew-truck-reveal-design-1231.md): flat, so the truck's body passes over it and its tyre rolls off it; red until pressed,
-/// then green and level with the plate.
+/// then green and all but level with the plate.
 pub fn switch(pressed: bool) -> [([f32; 3], [f32; 3], [f32; 3]); 2] {
     let part = |across: f32, top: f32, colour| ([0., top / 2., 0.], [across, top, across], colour);
-    let (top, colour) = if pressed { (0.006, [0.25, 0.80, 0.30]) } else { (0.012, [0.85, 0.15, 0.12]) };
+    // (pressed, a little over the plate still: in its plane dark streaks cut the green disc, BUG-5e1a7c71)
+    let (top, colour) = if pressed { (0.009, [0.25, 0.80, 0.30]) } else { (0.012, [0.85, 0.15, 0.12]) };
     [part(0.56, 0.006, [0.30, 0.31, 0.33]), part(0.24, top, colour)]
 }
 
@@ -68,6 +69,70 @@ pub fn switch(pressed: bool) -> [([f32; 3], [f32; 3], [f32; 3]); 2] {
 pub const HANDS: f32 = 0.25;
 /// The share of the push's time the strain takes.
 const GIVES: f32 = 0.4;
+
+/// One wheel of a model: its triangles, the middle of its axle and its radius.
+pub type Wheel = (Vec<u32>, [f32; 3], f32);
+
+/// A truck's mesh parted (x along it, y up): the body's triangles, and the wheels: the pieces joined to nothing else that reach the
+/// ground and are as tall as they are long. Corners written apart at one place join.
+pub fn wheels(positions: &[[f32; 3]], indices: &[u32]) -> (Vec<u32>, Vec<Wheel>) {
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    let mut places = std::collections::HashMap::new();
+    let mut up = Vec::new();
+    let corner: Vec<usize> = positions.iter().map(|p| {
+        let next = places.len();
+        let id = *places.entry(p.map(|v| (v * 1000.).round() as i64)).or_insert(next);
+        if id == next {
+            up.push(next);
+        }
+        id
+    }).collect();
+    for t in indices.chunks_exact(3) {
+        for other in [t[1], t[2]] {
+            let (a, b) = (root(&mut up, corner[t[0] as usize]), root(&mut up, corner[other as usize]));
+            up[a] = b;
+        }
+    }
+    // The pieces in the order the mesh lists them, each with its box.
+    let mut pieces: Vec<(usize, Vec<u32>, [f32; 3], [f32; 3])> = Vec::new();
+    for t in indices.chunks_exact(3) {
+        let of = root(&mut up, corner[t[0] as usize]);
+        let at = pieces.iter().position(|p| p.0 == of).unwrap_or_else(|| {
+            pieces.push((of, Vec::new(), [f32::MAX; 3], [f32::MIN; 3]));
+            pieces.len() - 1
+        });
+        let piece = &mut pieces[at];
+        for &i in t {
+            piece.1.push(i);
+            for axis in 0..3 {
+                piece.2[axis] = piece.2[axis].min(positions[i as usize][axis]);
+                piece.3[axis] = piece.3[axis].max(positions[i as usize][axis]);
+            }
+        }
+    }
+    let ground = pieces.iter().map(|p| p.2[1]).fold(f32::MAX, f32::min);
+    let (mut body, mut found) = (Vec::new(), Vec::new());
+    for (_, triangles, lo, hi) in pieces {
+        let (long, tall) = (hi[0] - lo[0], hi[1] - lo[1]);
+        if lo[1] < ground + 0.05 && tall > 0. && (long - tall).abs() < 0.1 * tall {
+            found.push((triangles, [(lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2., (lo[2] + hi[2]) / 2.], tall / 2.));
+        } else {
+            body.extend(triangles);
+        }
+    }
+    (body, found)
+}
+
+/// The turn (radians) of a wheel of `radius` for `way` rolled, both in one measure.
+pub fn wheel_turn(way: f32, radius: f32) -> f32 {
+    way / radius
+}
 
 /// The truck that was pushed and stands still is taken off the map and MOVED_FLAG is set; true when that happened now.
 pub fn settle(actors: &mut Actors, state: &mut State) -> bool {
@@ -322,7 +387,7 @@ mod tests {
         truck.at = at;
         let map = world.maps.iter_mut().find(|m| m.id == DOCK).unwrap();
         let width = map.width();
-        for (cell, shut) in [(at, false), (north, false), (Cell(20, 11), false), (Cell(19, 10), false), (east, true)] {
+        for (cell, shut) in [(at, false), (north, false), (Cell(20, 11), false), (Cell(19, 10), false), (Cell(19, 9), false), (east, true)] {
             map.cells[cell.1 as usize * width + cell.0 as usize] = 3 << 12 | if shut { 1 << 10 } else { 0 };
         }
         let mut state = State::new(&core, 5, 6);
@@ -340,6 +405,36 @@ mod tests {
         };
         assert_eq!(push(Cell(20, 11), NORTH), None, "not north, open as the floor is");
         assert_eq!(push(Cell(19, 10), EAST), Some((at, EAST)), "east, onto its own shut ground");
+        // It is drawn two rows wide, the second north of its object's: the middle of its back is the seam between the two.
+        assert_eq!(push(Cell(19, 9), EAST), Some((at, EAST)), "the other half of its back takes the push too");
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::{wheel_turn, wheels};
+
+    /// BUG-5e1a7c71, the owner: "the truck slides away": its wheels stood still while it rolled.
+    #[test]
+    fn a_wheel_turns_by_the_way_rolled_over_its_radius() {
+        assert!((wheel_turn(1.0, 0.25) - 4.0).abs() < 1e-6 && (wheel_turn(0.5, 0.25) - 2.0).abs() < 1e-6 && wheel_turn(0., 0.25) == 0.);
+    }
+
+    /// The harbour's truck is one mesh: its wheels are the pieces joined to nothing else that stand on the ground, as tall as long.
+    #[test]
+    fn the_wheels_are_parted_from_the_body_by_their_axles() {
+        // A square of `side` standing in x and y, two triangles whose corners are written apart (as a model's seams are).
+        let square = |x: f32, y: f32, z: f32, w: f32, h: f32| [[x, y, z], [x + w, y, z], [x + w, y + h, z], [x, y, z], [x + w, y + h, z], [x, y + h, z]];
+        // Two wheels, a body over the ground, a mud flap on the ground taller than long.
+        let positions: Vec<[f32; 3]> = [square(1.0, 0.0, 0.0, 0.6, 0.6), square(3.0, 0.0, 0.0, 0.6, 0.6), square(0.5, 0.7, 0.0, 4.0, 1.0), square(5.0, 0.0, 0.0, 0.1, 0.5)].concat();
+        let indices: Vec<u32> = (0..positions.len() as u32).collect();
+        let (body, got) = wheels(&positions, &indices);
+        assert_eq!(body, (12..24).collect::<Vec<u32>>());
+        assert_eq!(got.len(), 2);
+        for (wheel, x, from) in [(&got[0], 1.3, 0), (&got[1], 3.3, 6)] {
+            assert_eq!(wheel.0, (from..from + 6).collect::<Vec<u32>>());
+            assert!((wheel.1[0] - x).abs() < 1e-6 && (wheel.1[1] - 0.3).abs() < 1e-6 && (wheel.2 - 0.3).abs() < 1e-6, "{wheel:?}");
+        }
     }
 }
 
@@ -364,7 +459,8 @@ mod switch_tests {
     #[test]
     fn the_switch_goes_in_when_pressed() {
         let ([plate, out], [_, sunk]) = (switch(false), switch(true));
-        assert!((top(plate) - 0.006).abs() < 1e-6 && (top(out) - 0.012).abs() < 1e-6 && (top(sunk) - 0.006).abs() < 1e-6);
+        assert!((top(plate) - 0.006).abs() < 1e-6 && (top(out) - 0.012).abs() < 1e-6 && (top(sunk) - 0.009).abs() < 1e-6);
+        assert!(top(sunk) > top(plate) + 0.002, "over the plate: in its plane dark streaks cut the green disc");
         assert_eq!((out.2, sunk.2), ([0.85, 0.15, 0.12], [0.25, 0.80, 0.30]));
         assert_eq!((plate.1[0], out.1[0]), (0.56, 0.24));
         for cap in [out, sunk] {

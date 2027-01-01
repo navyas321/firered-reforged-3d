@@ -1,6 +1,7 @@
 """A Brilliant Diamond particle system read into the move form's emitter record (FORM.md, "Particle files"): Unity's ParticleSystem,
 every field named. Times in frames at 30 a second, lengths in the game's units (100 to a Unity unit, as Let's Go's)."""
 import math
+import zlib
 
 RATE = 30
 UNIT = 100
@@ -1816,6 +1817,127 @@ def stand(e, chain):
     return e
 
 
+def animated(bundles):
+    """(the clip of an enabled Animator (its controller's first), {a binding's path hash: the game object under the Animator's},
+    its sample times a frame) for each Animator that has one."""
+    import bdsp_clips
+    places = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    named = {o.path_id: bundles.typetree(o).get('m_Name', '') for o in bundles.of_type('GameObject')}
+    by_go = {t['m_GameObject']['m_PathID']: t for t in places.values()}
+    over = {go: places[t['m_Father']['m_PathID']]['m_GameObject']['m_PathID'] for go, t in by_go.items() if t['m_Father']['m_PathID'] in places}
+    for o in bundles.of_type('Animator'):
+        held = bundles.typetree(o)
+        controller = held.get('m_Enabled') and bundles.ref(o, held['m_Controller'])
+        clips = controller and bundles.typetree(controller).get('m_AnimationClips')
+        found = clips and bundles.ref(controller, clips[0])
+        if not found:
+            continue
+        clip, top = bdsp_clips.Clip(bundles.typetree(found)), held['m_GameObject']['m_PathID']
+        under = {}
+        for go in by_go:
+            path, up = [], go
+            while up is not None and up != top:
+                path.insert(0, named.get(up, ''))
+                up = over.get(up)
+            if up == top:
+                under[bdsp_clips.crc_path('/'.join(path))] = go
+        times = [min(clip.stop, clip.start + f / RATE) for f in range(int(math.ceil((clip.stop - clip.start) * RATE - 1e-6)) + 1)]
+        yield clip, under, times
+
+
+def carried_by_clips(bundles):
+    """{game object's id: (its parent's id, [(x, y, z) a frame])}: how far an Animator's clip has carried an object from where it
+    rests, in its parent's space and Unity's metres (BUG-5e1a7c35: EARTH POWER's slabs sink so)."""
+    places = {o.path_id: bundles.typetree(o) for o in bundles.of_type('Transform')}
+    by_go = {t['m_GameObject']['m_PathID']: t for t in places.values()}
+    over = {go: places[t['m_Father']['m_PathID']]['m_GameObject']['m_PathID'] for go, t in by_go.items() if t['m_Father']['m_PathID'] in places}
+    out = {}
+    for clip, under, times in animated(bundles):
+        samples = [clip.sample(t) for t in times]
+        for hashed, go in under.items():
+            if not all('pos' in s.get(hashed, {}) for s in samples):
+                continue
+            rest = by_go[go]['m_LocalPosition']
+            moved = [tuple(s[hashed]['pos'][i] - rest[a] for i, a in enumerate('xyz')) for s in samples]
+            if any(abs(v) > 1e-4 for d in moved for v in d):
+                out[go] = over.get(go), moved
+    return out
+
+
+# An Animator's curve on a birth shape (a ParticleSystem's, class 198) is bound by the property's name.
+SHAPE_SCALE = {zlib.crc32(('ShapeModule.m_Scale.' + a).encode()): a for a in 'xyz'}
+SHAPE_RADIUS = zlib.crc32(b'ShapeModule.radius.value')
+
+
+def shaped_by_clips(bundles):
+    """{game object's id: {'x' | 'y' | 'z' | 'radius': [a number a frame]}}: the birth shape's scale and radius where an Animator's
+    clip puts them (BUG-5e1a7ca4). A property the clip holds at the shape's own number is left out."""
+    shapes = {}
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        shapes[t['m_GameObject']['m_PathID']] = t.get('ShapeModule') or {}
+    out = {}
+    for clip, under, times in animated(bundles):
+        for hashed, kind, curve, _count in clip.bindings:
+            go, shape = under.get(hashed), shapes.get(under.get(hashed))
+            if not shape or not shape.get('enabled') or not kind.startswith('other:198/'):
+                continue
+            attribute = int(kind.split('/')[1])
+            if attribute in SHAPE_SCALE:
+                name = SHAPE_SCALE[attribute]
+                rest = shape['m_Scale'][name]
+            elif attribute == SHAPE_RADIUS:
+                name, rest = 'radius', shape['radius']['value']
+            else:
+                continue
+            values = [clip.value(curve, t) for t in times]
+            if any(abs(v - rest) > 1e-4 for v in values):
+                out.setdefault(go, {})[name] = values
+    return out
+
+
+def at_one(t, grown):
+    """The emitter's tree with each property `grown` holds read as one."""
+    shape = dict(t['ShapeModule'], m_Scale={a: 1.0 if a in grown else v for a, v in t['ShapeModule']['m_Scale'].items()})
+    if 'radius' in grown:
+        shape['radius'] = dict(shape['radius'], value=1.0)
+    return dict(t, ShapeModule=shape)
+
+
+def grow(e, grown, shape):
+    """`e`, read `at_one`, with `radius_over`: what the clip makes of its birth shape, a key a frame since the effect began."""
+    box = shape.get('type') in (5, 15, 16)      # a box is the unit cube by the scale, its radius no part of it
+    frames = max(len(v) for v in grown.values())
+
+    def at(name, frame, rest=1.0):
+        return grown[name][min(frame, len(grown[name]) - 1)] if name in grown else rest
+
+    e['radius_over'] = []
+    for frame in range(frames):
+        wide = 1.0 if box else at('radius', frame)
+        scale = [at(a, frame) for a in 'xyz']
+        if box:
+            scale = [abs(v) if a in grown else v for a, v in zip('xyz', scale)]
+        e['radius_over'].append([frame] + [round(v * wide, 4) + 0.0 for v in scale])
+
+
+def carried(e, moved, parent):
+    """`e` (standing at its one resting place) with a key a frame of where the clip has `moved` its object, through its parents' turn and
+    scale (`parent`, a `chains` row or none). The player counts a `path` from the emitter's start: its delay is taken off."""
+    _place, turn, scale = parent or ((0, 0, 0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    rest = e.get('path', [[0, 0.0, 0.0, 0.0]])
+    if len(rest) != 1:
+        return
+    delay = e.get('delay', 0)
+    keys = []
+    for frame, d in enumerate(moved):
+        if frame >= delay:
+            v = _turned_by(turn, [d[i] * scale[i] for i in range(3)])
+            keys.append([_n(frame - delay)] + [round(b + c * UNIT * m, 4) + 0.0 for b, c, m in zip(rest[0][1:], v, (-1, 1, 1))])
+    if keys:
+        e['path'] = keys
+
+
 def switched_off(bundles):
     """The game objects that are switched off (`m_IsActive`), themselves or by one they hang under."""
     on = {o.path_id: bundles.typetree(o).get('m_IsActive', True) for o in bundles.of_type('GameObject')}
@@ -1972,16 +2094,22 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     turns = {go: (t['_UvRotation'][0]['x'], *scale_said(t['_UvScale0'][0]))
              for go, t in controllers.items() if go not in pushes}
     out, off = [], switched_off(bundles)
+    swelled = shaped_by_clips(bundles)
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         if t['m_GameObject']['m_PathID'] in off or t['m_GameObject']['m_PathID'] in flow_only:            # Unity draws nothing of a switched-off object
             continue
         go = names.get(t['m_GameObject']['m_PathID'])
         floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
+        grown = swelled.get(t['m_GameObject']['m_PathID'])
+        if grown:
+            shape, t = t['ShapeModule'], at_one(t, grown)
         made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, turns.get(t['m_GameObject']['m_PathID']))
         points = shape_points(bundles, o, t.get('ShapeModule') or {}) if made.get('shape') == 'mesh' else None
         if points:                          # born at its vertices (moves/FORM.md, `points`)
             made.update(shape='points', points=points, radius=[1.0, 1.0, 1.0])
+        if grown and made.get('shape'):
+            grow(made, grown, shape)
         if grids is not None:
             grid_said(grids, raw, t, renderer)
             if raw and renderer and renderer.get('m_RenderMode') != 1:
@@ -2067,6 +2195,13 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
     for i, _t, made in out:
         if at[i] in where and 'born_of' not in made:           # a child is born at its parent's particles
             stand(made, where[at[i]])
+    moved = carried_by_clips(bundles)
+    if moved:
+        stands = chains(bundles)
+        for i, _t, made in out:
+            if at[i] in moved and 'born_of' not in made:
+                parent, deltas = moved[at[i]]
+                carried(made, deltas, stands.get(parent))
     return fired
 
 
