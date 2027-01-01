@@ -8809,3 +8809,28 @@ def test_a_cliff_s_sloped_stone_course_wears_the_cliff_picture_where_the_file_la
         prim, = j['meshes'][0]['primitives']
         laid = rows(prim['attributes']['TEXCOORD_0'])[0]
         assert (laid != (0.25, 0.75)) == (want == 'stones'), (side_set, level, laid)
+
+
+@pytest.mark.parametrize('name, floor, top, face', [
+    ('navel_rock_1f', (170, 170, 170), (215, 215, 213), (167, 167, 159)),
+    ('dotted_hole_b1f', (188, 203, 196), (252, 252, 249), (196, 196, 186)),      # over FireRed's own floor: FireRed's own tiles
+    ('navel_rock_1f', (196, 188, 203), None, None),      # a floor of another hue: the rock keeps its own, the floor gives its light alone
+])
+def test_an_added_cave_s_walls_take_the_floor_s_light_and_keep_fire_red_s_hue(tmp_path, name, floor, top, face):
+    """BUG-5e1a7c4c: FireRed's neutral rock divided by its blue-green floor and laid on our grey one stood pink in 19 NAVEL ROCK caves."""
+    def seen(row):
+        data = (tmp_path / row['model']).read_bytes()
+        j = json.loads(data[20:][:struct.unpack_from('<I', data, 12)[0]])
+        texture = j['materials'][0]['extras']['lg_world']['maps'][0]['texture']
+        with open(tmp_path / 'pieces' / j['images'][j['textures'][texture]['source']]['uri'], 'rb') as f:
+            pixels = make_zone.mips.rgba(f.read())
+        return [int(round(float(pixels[..., c].mean()))) for c in range(3)]
+
+    rows = [sand_glb(tmp_path, 'top', 'GroundTex01', 'grd001', 100, None), sand_glb(tmp_path, 'face', 'CliffTex01', 'cliff001', 150, 'wall')]
+    out = make_zone.cave_colours(str(tmp_path), dict(zone=name, kind='cave'), rows, [float(make_zone.in_light(v)) for v in floor])
+    if top:
+        assert seen(out[0]) == pytest.approx(top, abs=2) and seen(out[1]) == pytest.approx(face, abs=2), (seen(out[0]), seen(out[1]))
+    else:
+        for row in out:
+            r, g, b = seen(row)
+            assert abs(r - g) <= 1 and 0 <= g - b <= 12, ('neutral rock stays neutral', r, g, b)

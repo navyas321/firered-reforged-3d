@@ -745,5 +745,7 @@ def test_an_added_cave_s_second_dress_walls_take_fire_red_s_colours_over_the_set
         pixels = sinnoh_dress.make_zone.mips.rgba(f.read())
     with open(sinnoh_dress.make_zone.DRESS, encoding='utf-8') as f:
         want = json.load(f)['cave_colours']['altering_cave']['face']
-    got = [float(sinnoh_dress.make_zone.in_light(pixels[..., c]).mean() / sinnoh_dress.make_zone.in_light(v)) for c, v in enumerate((130, 110, 80))]
+    # the floor gives its light alone, the wall keeps FireRed's own hue (a brown floor tinted the walls colour by colour, BUG-5e1a7c4c)
+    light = sum(w * float(sinnoh_dress.make_zone.in_light(v)) for w, v in zip((0.2126, 0.7152, 0.0722), (130, 110, 80)))
+    got = [float(sinnoh_dress.make_zone.in_light(pixels[..., c]).mean()) / light for c in range(3)]
     assert got == pytest.approx(want, abs=0.1), got
