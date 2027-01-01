@@ -2050,6 +2050,26 @@ def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
     assert read('repeat') == [253, 253, 0, 253, 253]
 
 
+def test_a_coloured_light_ramp_keeps_its_three_mixes(tmp_path):
+    """BUG-5e1a7c35 (EARTH POWER's slabs): Brilliant Diamond's `fxpt_0_lt801_n` is a coloured ramp, dark rock lit red-brown and
+    yellow, and the program reads it channel by channel. Such a light picture holds the three mixes, and what is added in alpha."""
+    from PIL import Image
+    ramp = Image.new('RGBA', (256, 1))
+    ramp.putdata([(x, x // 2, x // 4, 255) for x in range(256)])
+    ramp.save(tmp_path / 'ramp.png')
+    Image.new('RGBA', (256, 1), (100, 0, 0, 255)).save(tmp_path / 'fxpt_cmn_lt001_m.png')
+    got = made.light_picture({'file': 'ramp.png'}, {'file': 'fxpt_cmn_lt001_m.png'}, [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / got['file']) as img:
+        assert img.mode == 'RGBA' and img.getpixel((200, 0)) == (200, 100, 50, 50)
+    assert got['coloured']
+    # (a ramp of red alone is a number: as it was)
+    Image.new('RGBA', (256, 1), (90, 0, 0, 255)).save(tmp_path / 'red.png')
+    plain = made.light_picture({'file': 'red.png'}, None, [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / plain['file']) as img:
+        assert img.mode == 'RGB' and img.getpixel((200, 0)) == (90, 0, 0)
+    assert 'coloured' not in plain
+
+
 def test_the_sounds_companion_record_draws_nothing():
     # 0x79 stands only beside a sound's cue, on its frame and track (18 of 18 in Let's Go's timelines): no picture, no place.
     move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x79', 'count': 1, 'frames': [58]}]}

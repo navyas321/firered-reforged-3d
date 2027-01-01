@@ -1534,7 +1534,9 @@ mod tests {
         let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-3, "{a} for {b}");
         near(lit_mesh_colour(first, second, picture, numbers(255)), Vec3::new(1.05, 0.75, 0.015));
         near(lit_mesh_colour(first, second, picture, numbers(0)), Vec3::new(0.98, 0.35, 0.));
-        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, table.x) * t.rgb + vec3<f32>(table.y)"));
+        assert!(WGSL.contains("mix(p.second.rgb, p.first.rgb, mixed) * t.rgb + vec3<f32>(table.y)"));
+        // BUG-5e1a7c35: a coloured ramp (added.y 3.25) mixes channel by channel, and what is added is in its alpha.
+        assert!(WGSL.contains("mixed = vec3<f32>(table.x);") && WGSL.contains("mixed = read.rgb;") && WGSL.contains("table = vec2<f32>(read.r, read.a);"));
     }
 
     #[test]
