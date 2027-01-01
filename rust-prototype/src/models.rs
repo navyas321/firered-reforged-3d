@@ -2727,10 +2727,30 @@ fn seat_front(faces: &[[[f32; 3]; 3]], x: f32, z: f32, floor: f32, top: f32) -> 
             (dx, dz, all) = (dx + cx - x, dz + cz - z, all + 1.);
         }
     }
-    if all == 0. || (dx / all).abs().max((dz / all).abs()) < 0.15 {
-        return None;
+    let (mut way, mut far) = ((dx / all, dz / all), 0.15);
+    if all == 0. || way.0.abs().max(way.1.abs()) < far {
+        // Counted about the point, a neighbour's small things hide the back: by size, about the seat's own middle (BUG-5e1a7c80).
+        let (mx, mz) = seat_middle(faces, x, z, floor, top).map_or((x, z), |m| (x + m.0, z + m.1));
+        (way, far) = (back_by_size(faces, mx, mz, floor + top + 0.35)?, 0.1);
+        if way.0.abs().max(way.1.abs()) < far {
+            return None;
+        }
     }
-    Some(if dx.abs() > dz.abs() { (-dx.signum() as i32, 0) } else { (0, -dz.signum() as i32) })
+    Some(if way.0.abs() > way.1.abs() { (-way.0.signum() as i32, 0) } else { (0, -way.1.signum() as i32) })
+}
+/// Where the faces standing over `over` within 0.4 of a seat's middle lie from it, each counted by its size; none where they are
+/// too little to be a back.
+fn back_by_size(faces: &[[[f32; 3]; 3]], x: f32, z: f32, over: f32) -> Option<(f32, f32)> {
+    let (mut dx, mut dz, mut all) = (0., 0., 0.);
+    for [a, b, c] in faces {
+        let [cx, cy, cz] = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.);
+        if cy >= over && cy <= over + 0.65 && (cx - x).abs() <= 0.4 && (cz - z).abs() <= 0.4 {
+            let [u, v] = [b, c].map(|p| [0, 1, 2].map(|i| p[i] - a[i]));
+            let size = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].iter().map(|n| n * n).sum::<f32>().sqrt();
+            (dx, dz, all) = (dx + (cx - x) * size, dz + (cz - z) * size, all + size);
+        }
+    }
+    (all >= 0.2).then(|| (dx / all, dz / all))
 }
 /// The seat of one who sits at (x, z): under him, else a quarter cell beside, south first, where his point lies on the seat's own back
 /// (the fan club's man stood inside a deep sofa and showed a fifth of himself), else half a cell round him, where the drawn chair
