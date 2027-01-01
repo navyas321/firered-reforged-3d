@@ -4661,7 +4661,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("gone");
         let mut names: Vec<_> = found.keys().copied().collect();
         names.sort_unstable();
-        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_RAIN_CONTINUES", "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SUN_CONTINUES", "B_ANIM_WEATHER_END"]);
+        assert_eq!(names, ["B_ANIM_HAIL_CONTINUES", "B_ANIM_HAIL_STARTS", "B_ANIM_RAIN_CONTINUES", "B_ANIM_RAIN_STARTS",
+            "B_ANIM_SANDSTORM_CONTINUES", "B_ANIM_SANDSTORM_STARTS", "B_ANIM_SUN_CONTINUES", "B_ANIM_SUN_STARTS", "B_ANIM_WEATHER_END"]);
     }
 
     /// A move that brings its own sounds gives each at its step's time, by the folder they lie in; one that lacks a wave
@@ -6449,6 +6450,21 @@ mod tests {
         .expect("the made-up move reads");
         let shot = m.camera(10.).to.expect("a camera");
         assert_eq!((shot.who, shot.eye, shot.look, shot.fov), (1, [100., 50., 0.], [0., 10., 0.], 40.));
+    }
+
+    /// BUG-5e1a7caa: Brilliant Diamond's place of the camera with no shot ahead of it stands by itself, a view of the field told
+    /// from its middle, until the next camera word (SUNNY DAY, SANDSTORM: the far, high view of a weather).
+    #[test]
+    fn a_camera_place_with_no_shot_ahead_of_it_stands_by_itself() {
+        let text = r#"{"format":1,"move":{"game":"bdsp","rate":30,"end":90,"steps":[{"at":0,"to":0,"do":"camera_reset"},
+            {"at":0,"to":0,"do":"camera_pos","pos":[550,250,650],"look":[0,100,0],"fov":30,"relative":0},
+            {"at":0,"to":0,"do":"camera_pos","pos":[680,300,730],"look":[0,100,0],"fov":30,"relative":0},
+            {"at":70,"to":70,"do":"camera_reset"}]},"files":{}}"#;
+        let m = Made::parse(text).expect("the made-up move reads");
+        let shot = m.camera(10.).to.expect("a camera");
+        assert_eq!((shot.who, shot.own, shot.eye, shot.look, shot.fov), (2, false, [680., 300., 730.], [0., 100., 0.], 30.));
+        assert_eq!(m.camera(10.).lift, [0.; 2]);
+        assert_eq!(m.camera(80.).to, None);
     }
 
     /// With no shot of its own yet, a place beside the camera is beside the battle's own: the step's offsets, and the battle's
@@ -8941,6 +8957,19 @@ mod tests {
         assert!((rain[0] - laid(0.6)).abs() < 1e-4 && (rain[1] - laid(0.3)).abs() < 1e-4 && rain[2] == 1., "{rain:?}");
         assert_eq!(read("B_ANIM_SANDSTORM_CONTINUES"), [0., 0., 1.]);
         assert_eq!(read("MOVE_SANDSTORM")[2], 0., "a move keeps its own file");
+        // BUG-5e1a7cab: a weather's start keeps its file's dark, each of the four, and takes no boxes away.
+        for start in ["B_ANIM_RAIN_STARTS", "B_ANIM_HAIL_STARTS", "B_ANIM_SANDSTORM_STARTS", "B_ANIM_SUN_STARTS"] {
+            assert_eq!(read(start), rain, "{start}");
+        }
+        assert_eq!(read("B_ANIM_HAIL_CONTINUES"), rain);
+        // FireRed's General_Sun brightens at a turn's end (toward white, 6 of 16) and never darkens.
+        let sun = |f: f32| {
+            let mut made = Made::parse(text).expect("reads");
+            as_fire_red_has_it("B_ANIM_SUN_CONTINUES", &mut made);
+            made.stage(f, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint
+        };
+        assert_eq!(sun(40.), [1., 1., 1., 0.375]);
+        assert_eq!(sun(75.), [1., 1., 1., 0.1875]);
     }
 
     /// D-2340: the particle step's own draw type says where a screen card stands (1 over the Pokemon, 2 behind them); the
