@@ -1550,14 +1550,18 @@ mod moves_stage_tests {
         assert!((unseen.translation - camera.translation).normalize().dot(*camera.forward()) > 0.999, "in the view, where it is made ready");
     }
 
-    /// A stage that cannot be made whole (a picture that never comes) still takes the arena off at the end of its waiting.
+    /// design/earthquake-dark-hold-1231.md C: a stage that cannot be made whole lets the arena go 0.5 s of the move's own clock after
+    /// the hide, however many pictures that is (EARTHQUAKE hid at step 20 of 60 a second; BULLDOZE at 6 of 30).
     #[test]
-    fn a_stage_that_never_stands_lets_the_arena_go_after_120_pictures_a_choice() {
-        let (mut held, mut waited) = (None, 0);
-        let leaves = (0..STAGE_WAITS + 1).map(|_| arena_leaves(true, false, &mut waited, &mut held, 1)).collect::<Vec<_>>();
-        assert_eq!((leaves.iter().position(|l| *l), leaves.last()), (Some(STAGE_WAITS as usize - 1), Some(&true)));
-        assert!(!arena_leaves(false, false, &mut waited, &mut held, 1), "the file brings the arena back");
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
+    fn a_stage_that_never_stands_lets_the_arena_go_after_half_a_second_of_the_move() {
+        for (rate, hide, stays, goes) in [(60, 20, 49., 50.), (30, 6, 20., 21.)] {
+            let m = made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":{rate},"end":90,"steps":[{{"at":{hide},"to":{hide},"do":"background","visible":0}}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+            let mut held = None;
+            assert!(!arena_leaves(true, false, m.secs_since_the_hide(stays), &mut held, 1), "{rate}");
+            assert!(arena_leaves(true, false, m.secs_since_the_hide(goes), &mut held, 1), "{rate}");
+            assert!(!arena_leaves(false, false, m.secs_since_the_hide(goes), &mut held, 1), "the file brings the arena back");
+            assert!(!arena_leaves(true, false, 0., &mut held, 2), "the next look waits again");
+        }
     }
 
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
@@ -1577,12 +1581,12 @@ mod moves_stage_tests {
 
     #[test]
     fn the_arena_stays_until_the_moves_stage_can_stand() {
-        let (mut held, mut waited) = (None, 0);
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 1), "the floor is not there yet");
-        assert!(arena_leaves(true, true, &mut waited, &mut held, 1), "it is");
-        assert!(arena_leaves(true, false, &mut waited, &mut held, 1), "a part that comes later");
-        assert!(!arena_leaves(false, true, &mut waited, &mut held, 1), "the file brings the arena back");
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
+        let mut held = None;
+        assert!(!arena_leaves(true, false, 0., &mut held, 1), "the floor is not there yet");
+        assert!(arena_leaves(true, true, 0., &mut held, 1), "it is");
+        assert!(arena_leaves(true, false, 0., &mut held, 1), "a part that comes later");
+        assert!(!arena_leaves(false, true, 0., &mut held, 1), "the file brings the arena back");
+        assert!(!arena_leaves(true, false, 0., &mut held, 2), "the next look waits again");
     }
 
     /// EARTHQUAKE still began with five pictures of bare blue: the floor's meshes were in the world and not yet on the screen (its
