@@ -346,6 +346,9 @@ def emitter(name, block, every=True):
         # TAKE DOWN's hoops, WATER GUN's tail and EMBER.
         if _f(block, 0x82c) > 0:
             e['way'] = [round(_f(block, 0x828), 3), round(_f(block, 0x82c), 3)]
+        # Its room, the most particles it holds at once (BUG-5e1a7caf (c): LEECH SEED 3, QUIVER DANCE 5).
+        if _i(block, 0x834) > 0:
+            e['room'] = _i(block, 0x834)
     for key, where, wide in (('colour', COLOUR, 3), ('alpha', ALPHA, 1), ('colour_2', COLOUR_2, 3), ('alpha_2', ALPHA_2, 1), ('grow', GROW, 3)):
         keys = _keys(block, where, wide)
         if keys:

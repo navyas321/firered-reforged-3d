@@ -596,6 +596,9 @@ pub struct Emitter {
     pub per_unit: f32,
     /// Let's Go: the least and the most way counted in one frame (the file's units; no most: all of it).
     pub way: [f32; 2],
+    /// Let's Go, born by way: the most particles it holds at once (0: not said). A full part ends its oldest and bears the new
+    /// one: a reading from a public copy of the particle library, not Let's Go's own program.
+    pub room: u32,
     pub more_bursts: Vec<[f32; 2]>,
     #[serde(rename = "loop")]
     pub again: bool,
@@ -1920,6 +1923,10 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
             fired += 1;
         }
         (before, was, gone) = (now, there, gone + way);
+    }
+    // (a full part's new particle takes the oldest's place: the newest `room` are left)
+    if e.room > 0 {
+        out.retain(|&(n, _)| n - 90_000 + e.room >= fired);
     }
     out
 }
