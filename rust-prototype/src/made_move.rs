@@ -2200,8 +2200,10 @@ impl Made {
                 "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
-                // reading: the axes taken are the user's); a place instead of it says nothing we can place.
+                // reading: the axes taken are the user's). A place instead of it stands by itself in Brilliant Diamond's files,
+                // told from the field's middle as a particle set's is (BUG-5e1a7caa); Let's Go's says nothing we can place.
                 "camera_pos" => match now.to {
+                    None if self.screen && s.relative == 0 => Some(Shot { who: 2, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
                     Some(was) => {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
