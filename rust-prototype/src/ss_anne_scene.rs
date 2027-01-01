@@ -399,7 +399,7 @@ mod tests {
             let (mut cover, mut seen) = (0., 0);
             for s in crate::world_effects::sprites(&made[WAKE_EFFECT], secs, &place) {
                 let e = &made[WAKE_EFFECT].files[&s.file][s.emitter];
-                if e.name != "water_back" {
+                if e.life != 200. {   // her trail: the one part that lives 200 frames
                     continue;
                 }
                 assert!(e.draw == "flat" && e.soft.is_none(), "{} {:?}", e.draw, e.soft);
@@ -421,7 +421,7 @@ mod tests {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
         let made = file_s_rows();
         let splashes: Vec<_> = crate::world_effects::sprites(&made[WAKE_EFFECT], 6., &sailing(ship, sea)).into_iter()
-            .filter(|s| made[WAKE_EFFECT].files[&s.file][s.emitter].name == "water_R__Copy1").collect();
+            .filter(|s| made[WAKE_EFFECT].files[&s.file][s.emitter].every == 10.).collect();   // her splashes: the one part born every 10 frames
         assert!((50..=90).contains(&splashes.len()), "{}", splashes.len());
         assert!(splashes.iter().all(|s| (s.pos[2] - ship[2]).abs() >= 4.9), "{:?}", splashes.iter().map(|s| s.pos[2] - ship[2]).fold(9., f32::min));
     }
