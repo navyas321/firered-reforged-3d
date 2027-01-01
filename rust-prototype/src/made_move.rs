@@ -1209,6 +1209,8 @@ pub struct Shot {
     /// `eye` and `look` are offsets from the battle's own view, in that view's axes (x to its right, y up, z away from what it looks
     /// at); `who` and `node` say nothing.
     pub own: bool,
+    /// The frame the shot was cut at (`Made::carried_along`).
+    pub since: f32,
     /// The frame of this shot where a place record names the same Pokemon and point in it: the two hang on the one place taken
     /// then (D-2347, `made_play::hung`).
     pub twin: Option<f32>,
@@ -2148,8 +2150,8 @@ impl Made {
     /// Each camera the file places by a Pokemon or a standing place, with the other camera of its pair.
     pub fn cuts(&self) -> Vec<(Shot, Option<Shot>)> {
         let of = |s: &Step| match s.what.as_str() {
-            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
-            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+            "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: self.twin(s) }),
+            "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
             _ => None,
         };
         self.steps.iter().filter_map(|s| Some((of(s)?, self.pair.iter().find(|o| o.what == s.what && o.at == s.at).and_then(&of)))).collect()
@@ -2158,6 +2160,22 @@ impl Made {
     /// The frame of the shot `s` where a place record names the same Pokemon and point in it (`Shot::twin`).
     fn twin(&self, s: &Step) -> Option<f32> {
         self.steps.iter().any(|p| p.what.ends_with("_place") && (p.who, p.node, p.at) == (s.who, s.node, s.at)).then_some(s.at)
+    }
+
+    /// The metres along the ground from its spot to where the move has put `who` when the shot by it was cut: a shot with no
+    /// place record of its own goes from there (BUG-5e1a7cb1; its height is `carried`'s). None for a point sized by a body,
+    /// another body than the shot's, or one put back.
+    pub fn carried_along(&self, shot: Option<Shot>, who: usize, node: u32, anchor: impl Fn(usize, u32) -> Anchor) -> [f32; 3] {
+        let Some(shot) = shot.filter(|s| !s.own && s.twin.is_none() && s.who == who && who < 2) else { return [0.; 3] };
+        if node & (SIZE | SHOT) != 0 {
+            return [0.; 3];
+        }
+        let last = self.steps.iter().filter(|s| s.at <= shot.since && (s.what == "move_back_all" || s.who.min(1) == who && matches!(s.what.as_str(), "move_pos" | "move_to" | "move_back"))).max_by(|a, b| a.at.total_cmp(&b.at));
+        if !last.is_some_and(|s| matches!(s.what.as_str(), "move_pos" | "move_to")) {
+            return [0.; 3];
+        }
+        let by = self.stage(shot.since, anchor).offset[who];
+        [by[0], 0., by[2]]
     }
 
     /// The metres the target stands raised at `frame` while the move lets it off the ground: a view or a model placed by it then is
@@ -2202,20 +2220,20 @@ impl Made {
                 continue;
             }
             let to = match s.what.as_str() {
-                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: self.twin(s) }),
+                "camera_to" => Some(Shot { who: s.who, node: if s.by_size != 0 { s.node | SIZE } else { s.node }, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: self.twin(s) }),
                 // From a standing place: the user's (0), the target's (1), between them (2), by the place's own node.
-                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+                "camera_spot" => Some(Shot { who: s.spot.min(2) as usize, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
                 "camera_reset" => None,
                 // Beside (or instead of) the camera before it. With none before it, a place beside is beside the battle's own (a
                 // reading: the axes taken are the user's). A place instead of it stands by itself in Brilliant Diamond's files,
                 // told from the field's middle as a particle set's is (BUG-5e1a7caa); Let's Go's says nothing we can place.
                 "camera_pos" => match now.to {
-                    None if self.screen && s.relative == 0 => Some(Shot { who: 2, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, twin: None }),
+                    None if self.screen && s.relative == 0 => Some(Shot { who: 2, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: false, since: s.at, twin: None }),
                     Some(was) => {
                         let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
                         Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
                     }
-                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, twin: None }),
+                    None if s.relative != 0 => Some(Shot { who: 0, node: 0, eye: s.pos, look: s.look, fov: s.fov, own: true, since: s.at, twin: None }),
                     None => continue,
                 },
                 _ => continue,
