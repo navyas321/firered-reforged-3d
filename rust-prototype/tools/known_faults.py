@@ -17,7 +17,7 @@ README = ROOT / 'README.md'
 KINDS = ('fault', 'not-built', 'left-out')
 KIND_TITLE = {'fault': 'Faults we know of', 'not-built': 'Not built yet'}
 HEADING = "**What doesn't work yet?**"
-TAIL = 'Seen something wrong? [Report it](SUPPORT.md): press F8 in the game.'
+TAIL = 'Press F8 in the game to [report it](SUPPORT.md).'
 FORBIDDEN = ('BL-', 'BUG-', 'PR #', 'LG-', 'D-', 'MO-')   # no internal ids in public wording
 
 
