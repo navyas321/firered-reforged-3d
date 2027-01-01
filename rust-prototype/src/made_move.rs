@@ -4443,6 +4443,22 @@ mod mesh_start_tests;
 
 #[cfg(test)]
 mod tests {
+    /// BUG-5e1a7c38: WATERFALL's user rises past the foe, through the file's own shot of it: from the ride's frame the stage
+    /// says so.
+    #[test]
+    fn waterfall_s_ride_is_said_by_the_stage() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":160,"steps":[{"at":20,"to":20,"do":"background","visible":0},
+              {"at":25,"to":25,"do":"move_pos","who":0,"pos":[0,-200,0]},{"at":25,"to":25,"do":"float","who":0,"on":1},
+              {"at":25,"to":25,"do":"move_pos","who":1,"pos":[0,500,0]},{"at":25,"to":25,"do":"float","who":1,"on":1},
+              {"at":26,"to":122,"do":"move_to","who":0,"toward":0,"node":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let anchor = |who: usize, _: u32| Anchor { pos: [0., 0., if who == 0 { 1.6 } else { -3.8 }], yaw: 0. };
+        assert!(!m.stage(24., anchor).rides, "not yet");
+        assert!(m.stage(60., anchor).rides);
+    }
+
     /// BUG-5e1a7c38 (design/waterfall-black-design-1231.md): 127's own rows, `endless` as the reader gives it. The rock and the three
     /// sheets of water are fired once at step 25 with a life of 100 and stand to the white of a set that runs to 160.
     #[test]

@@ -1620,6 +1620,17 @@ mod moves_stage_tests {
         assert_eq!(take([Vec3::ZERO; 2]), Taken::Turned(8.), "no line: the smallest turn, either way");
     }
 
+    /// BUG-5e1a7c38: the user the file carries past the foe is the file's own picture (Let's Go's has both large in it): he
+    /// refuses no shot. Standing on his spot, or in a move with no ride, he is a body like any other.
+    #[test]
+    fn a_rider_the_move_carries_refuses_no_shot() {
+        let lifted = [[0., 3., -5.4], [0., 5., 0.]];
+        assert!(rides_by(true, lifted, Some(1), [1, 0]), "the user, carried");
+        assert!(!rides_by(true, lifted, Some(0), [1, 0]), "the foe is the shot's subject");
+        assert!(!rides_by(true, [[0.; 3]; 2], Some(1), [1, 0]), "on his spot");
+        assert!(!rides_by(false, lifted, Some(1), [1, 0]), "no ride: counted where carried");
+    }
+
     /// BUG-5e1a7cb3 (design/fire-blast-cross-1231.md): FIRE BLAST's file hides its user at 90 and puts the eye where he stands. Counted
     /// there, he turned the shots of the burst (90) and of the cross (94) 48 and 40 degrees aside, and both looked half as wide.
     #[test]
