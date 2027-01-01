@@ -7257,6 +7257,9 @@ mod tests {
         let (still, drifting) = (made(""), made(r#"{"at":20,"to":40,"do":"particle_drift","handle":1,"rise":50},"#));
         let up = |frame: f32| drifting.sprites(frame, anchor)[0].pos[1] - still.sprites(frame, anchor)[0].pos[1];
         assert!(up(10.).abs() < 1e-6 && (up(30.) - 0.25).abs() < 1e-5 && (up(60.) - 0.5).abs() < 1e-5, "{} {} {}", up(10.), up(30.), up(60.));
+        let fast = made(r#"{"at":20,"to":40,"do":"particle_drift","handle":1,"rise":50,"ease":8},"#);
+        let up = |frame: f32| fast.sprites(frame, anchor)[0].pos[1] - still.sprites(frame, anchor)[0].pos[1];
+        assert!((up(30.) - 0.4375).abs() < 1e-5, "by its ease number: {}", up(30.));
     }
 
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
@@ -9701,6 +9704,36 @@ mod by_size_tests {
             r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}},{steps}]}},"files":{{"f":[{{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100]}}]}}}}"#
         );
         Made::parse(&text).expect("the made-up move reads")
+    }
+
+    /// BUG-5e1a7bb2 (design/move-easings-1231.md): a set's and a model's own steps run by their ease numbers too, not evenly. Each
+    /// goes from 0 (or 1) over frames 0 to 20 by ease 8; half way it is seven eighths there.
+    #[test]
+    fn a_sets_and_a_models_own_steps_run_by_their_ease_numbers() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":40,"steps":[
+                {"at":0,"to":40,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":40,"do":"model","handle":2,"file":"m"},
+                {"at":0,"to":0,"do":"particle_spot","handle":1,"spot":0,"pos":[0,0,0]},
+                {"at":0,"to":20,"do":"particle_spot","handle":1,"spot":0,"pos":[0,800,0],"ease":8},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"particle_scale","handle":1,"scale":[3,3,3],"ease":8},
+                {"at":0,"to":20,"do":"particle_turn_offset","handle":1,"rot":[0,80,0],"ease":8},
+                {"at":0,"to":20,"do":"particle_colour","handle":1,"colour":[0,0,0],"alpha":0,"ease":8},
+                {"at":0,"to":0,"do":"model_scale","handle":2,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"model_scale","handle":2,"scale":[3,3,3],"ease":8},
+                {"at":0,"to":20,"do":"model_turn","handle":2,"rot":[0,80,0],"ease":8}]},
+              "files":{"f":[{"count":1,"every":10,"duration":1,"life":100,"size":[50,50,50]}]},"models":{"m":"m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 1e-4, "{what}: {a} is not {b}");
+        let at = |frame| m.placed("particle", 1, frame, &Stood::default(), &anchor).0[1];
+        near(at(10.) - at(0.), (at(20.) - at(0.)) * 0.875, "the set's place");
+        near(m.set_scale(1, 10.)[0], 2.75, "the set's scale");
+        near(m.turn_offset(1, 10.)[1], 70f32.to_radians(), "the set's turn");
+        near(m.multiplied("particle_colour", Some(1), 10.)[3], 0.125, "the set's colour");
+        near(m.along("model_scale", 2, 10., |p| p.scale.unwrap_or([1.; 3]), [1.; 3])[0], 2.75, "the model's scale");
+        near(m.models(10., anchor)[0].rot[1] - m.models(0., anchor)[0].rot[1], 70f32.to_radians(), "the model's turn");
     }
 
     /// BUG-5e1a7ba6: the stat fall's set on SNORLAX, drawn 1.35 times Let's Go's, and on RATTATA, 0.93 times.
