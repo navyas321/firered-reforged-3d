@@ -3345,3 +3345,12 @@ def test_one_terrace_that_turns_by_a_corner_stands_at_one_height():
     tops = made_ground.own_tops(*_turning_terrace(foot=False))      # no walk at its foot: as its own walk says
     assert (tops[2, 2], tops[3, 3]) == (2.5, 4.0), tops
 
+
+def test_a_face_with_rock_at_its_own_height_on_two_sides_wears_rock():
+    """MT. EMBER (12,34), BUG-5e1a7bc1: a square of lawn on top of the wall."""
+    tops = {(1, 0): 1.81}
+    out = {(0, 0): (1.81, 'rock'), (1, 1): (1.81, 'ground'), (2, 1): (1.81, 'rock'), (5, 5): (1.81, 'sand'), (6, 5): (1.81, 'rock'),
+           (5, 6): (0.81, 'rock')}
+    made_ground.worn_rock(tops, out)
+    assert out[1, 1] == (1.81, 'rock'), 'a top north of it and rock east'
+    assert out[5, 5] == (1.81, 'sand'), 'one side only: it continues its ground'

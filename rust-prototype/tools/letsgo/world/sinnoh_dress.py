@@ -206,6 +206,24 @@ def plan_dict(plan):
                 walls=[''.join('r' if c == '#' else ' ' for c in row) for row in plan['laid']])
 
 
+def floored_apart(zone, first):
+    """The shut cells the first dress floored at another height than the zone file's own for the cell (`first`: outdoor_floor()): the low
+    floor filled in beside a cave's stair, level there or sloped. Opened as a floor cell it was laid at the file's height, a step with no front over the walk floor
+    (BUG-5e1a7c83); left shut, the first dress's own faces floor it."""
+    cells, heights = zone.get('cells', ()), zone.get('heights')
+    out = set()
+    for t in first if heights else ():
+        x, z = (math.floor(sum(p[i] for p in t) / 3) for i in (0, 2))
+        if not (0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'):
+            continue
+        if abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) < 1e-6:
+            continue                              # upright: a face, no floor
+        under = heights[z][x] / make_zone.UNITS - min(p[1] for p in t)
+        if under > 0.05 or (under < -0.05 and max(p[1] for p in t) - min(p[1] for p in t) < 1e-3):
+            out.add((x, z))
+    return out
+
+
 def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print, apart=None):
     """Grade B: the set's floor picture under the plan's own open cells, the made ice where it is ice, the set's props on a room's free cells. No
     wall and no top (D-1665: those are the first dress's). `floored`: the cells the first dress floored (floored_by): each keeps a floor,
@@ -216,6 +234,8 @@ def tiled(zone, pieces, mesh_of, floored=(), things=(), first=(), log=print, apa
     worn = {'floor': floor_of(zone, pieces, mesh_of)}
     cells = zone['cells']
     zone_given = zone
+    if zone.get('kind') == 'cave':
+        floored = set(floored) - floored_apart(zone, first)
     plan = laid_plan(zone, floored, things)
     zone, outdoor, floor = plan['zone'], plan['outdoor'], plan['floor']
     cells, shut = zone['cells'], plan['shut']

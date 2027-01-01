@@ -613,6 +613,17 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         faces[cell] = (high, 'rock')
 
 
+def worn_rock(tops, out):
+    """A face cell with rock at its own height on two sides or more is top of the wall to look at: it wears rock, not the ground it
+    continues (BUG-5e1a7bc1: a square of lawn lay on top of the wall). The rock beside is what wears rock, a top or a face, as it stood
+    before any cell here was turned."""
+    rock = {**{c: h for c, h in tops.items()}, **{c: h for c, (h, ground) in out.items() if ground == 'rock'}}
+    for (x, z), (own, ground) in list(out.items()):
+        beside = (rock.get(n) for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))
+        if ground not in ('rock', 'lid') and sum(h is not None and abs(h - own) < 0.01 for h in beside) >= 2:
+            out[x, z] = (own, 'rock')
+
+
 def rock_field(zone, way=None):
     """({top cell: its height}, {face cell: (its height, the ground it wears)}) of a town's or a route's rock. A cell of the zone's `tops` is a
     top: flat, all that touch at one height, a course over the highest walk nearest any of them (a rock cell's own height). Every other rock
@@ -751,6 +762,7 @@ def rock_field(zone, way=None):
     clear_of_walks(zone, cells, heights, tops, out)
     mouth_open(zone, heights, tops, out)
     flight_sides(zone, heights, tops, out)
+    worn_rock(tops, out)
     held = kept_cells(zone, cells, heights, out) | gate_rock | {tuple(c) for c in (*zone.get('corners', ()), *zone.get('upper', ()))}
     held |= {(x, v) for x, z in (tuple(m) for m in zone.get('mouths', ())) for v in (z - 1, z - 2)}
     filled_last(cells, tops, out, near, held)
@@ -1225,7 +1237,7 @@ def surface(zone, tops):
                     for i in (2 * x, 2 * x + 1):
                         out[i, 2 * z] = out[i, 2 * z + 1] = (tops_[x, z], 'rock') if (x, z) in tops_ else faced[x, z]
                     continue
-                top = tops.get(letter, 0) * (course((x, z)) * fall((x, z)) if cave and letter == 'r' else 1)
+                top = 0 if ledge_turn(zone, x, z) else tops.get(letter, 0) * (course((x, z)) * fall((x, z)) if cave and letter == 'r' else 1)
                 if any(0 <= n < len(cells) and 0 <= m < len(cells[n]) and cells[n][m] == '~' and heights[z][x] - heights[n][m] >= BANK * 100
                                               for m, n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))):
                     top = 0      # a bank a step above the water is that cell's face already: no block stands on it
@@ -1263,10 +1275,19 @@ def surface(zone, tops):
     return half
 
 
+def ledge_turn(zone, x, z):
+    """Whether (x, z) is the lone shut cell of a cave where two ledge runs meet: the ledge's own turn, floor at its height and no rock
+    (D-2364 rule B; DOTTED HOLE 1F (11,7))."""
+    cells = zone['cells']
+    at = lambda a, b: cells[b][a] if 0 <= b < len(cells) and 0 <= a < len(cells[b]) else ' '
+    return (zone.get('kind') == 'cave' and at(x, z) == '#' and any(at(x, z + d) in '<>' for d in (-1, 1)) and any(at(x + d, z) in '^v' for d in (-1, 1))
+            and not any(at(x + a, z + b) == '#' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))))
+
+
 def rock_at(zone, x, z):
     """Whether (x, z) is a shut cell of a cave's own rock."""
     cells, walls = zone['cells'], zone.get('walls')
-    return 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and (not walls or walls[z][x] in 'r ')
+    return 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and (not walls or walls[z][x] in 'r ') and not ledge_turn(zone, x, z)
 
 
 def notch_top(zone, half, notch):

@@ -1,0 +1,7 @@
+{
+  "id": "moves-shape-clips-spin",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond move's birth shape also moves and spins as its own animation clip says",
+  "gains": "Parts born of a moving or turning shape follow it in Hypnosis, Aeroblast and seven more moves",
+  "at": "2.3.4"
+}

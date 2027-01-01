@@ -251,6 +251,19 @@ def test_adding_by_the_backs_alpha_is_adding_over_a_solid_back():
     assert bd_particles.BLENDS[(1, 7, 0)] == bd_particles.BLENDS[(1, 1, 0)]
 
 
+def test_a_cards_offset_toward_the_eye_is_turned_to_our_axis():
+    """BUG-5e1a7cb8: Unity's card z looks away from the eye, ours at it. SPARK's hit (51.18 wide, offset -0.5) stands before BIDOOF
+    and hides it in Diamond's film at 1161.90. A mesh's offset is not judged and stays; a card without an offset says none."""
+    from test_move_particles import system
+
+    def made_of(mode, z):
+        return bd_particles.emitter('made', system(), renderer={'m_RenderMode': mode, 'm_Pivot': {'x': 0.1, 'y': 0.25, 'z': z}}).get('pivot')
+
+    assert made_of(0, -0.5) == [0.1, 0.25, 0.5] and made_of(0, 1.5) == [0.1, 0.25, -1.5] and made_of(1, -0.5)[2] == 0.5
+    assert made_of(4, -0.5) == [0.1, 0.25, -0.5]
+    assert 'pivot' not in bd_particles.emitter('made', system(), renderer={'m_RenderMode': 0})
+
+
 def test_a_card_its_file_turns_over_at_birth_hangs_the_other_way_from_its_pivot():
     """A half turn about x at birth turns a card over: its pivot's up is down (RETALIATE: the two black bars before the lens, one
     pivot, one turned over, close from the top and the bottom alike)."""
