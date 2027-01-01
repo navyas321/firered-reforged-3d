@@ -7244,6 +7244,24 @@ mod tests {
         assert!((m.sprites(40., anchor)[0].pos[2] - -1.).abs() < 1e-3, "a metre short of the target, its tip on it");
     }
 
+    /// SPIKE CANNON's arcs and star ring (BUG-5e1a7cc0): flat cards in the set that is laid along its way stand with it, facing
+    /// along the flight; left level they showed as nothing.
+    #[test]
+    fn a_flat_card_of_a_set_laid_along_its_way_stands_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+              {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100],"draw":"flat","follows":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let s = m.sprites(8., anchor).remove(0);
+        let [x, y, z] = s.turn3.expect("a card turned as its set is");
+        let faces = tilted(tilted(tilted([0., 0., 1.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+        assert!(faces[2].abs() > 0.99, "the card faces along the way, not up: {faces:?}");
+    }
+
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
     #[test]
     fn a_particle_told_to_turn_itself_faces_the_way_it_travels() {
