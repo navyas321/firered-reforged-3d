@@ -151,6 +151,13 @@ def test_a_particle_started_on_the_screen_says_so():
     assert 'draw_type' not in of('0')
 
 
+def test_a_set_to_be_taken_away_at_its_steps_end_says_so():
+    """design/flame-wheel-hub-white-1231.md 2a (BUG-5e1a7c56, D-2371): ParticleCreate's deleteType 1."""
+    of = lambda **kind: bd.convert([command(8, 'ParticleCreate', group=3, end=52, file='made_ringfire.ptcl', **kind)], 7)['steps'][0]
+    assert of(deleteType='1')['delete'] == 1
+    assert 'delete' not in of(deleteType='0') and 'delete' not in of()
+
+
 def test_the_stencil_commands_are_steps_that_say_on_or_off():
     move = bd.convert([command(0, 'EffStencilBufferEnable'), command(52, 'EffStencilBufferDisable')], 7)
     assert [(s['at'], s['do'], s['on']) for s in move['steps']] == [(0, 'stencil', 1), (52, 'stencil', 0)] and move['unread'] == []
