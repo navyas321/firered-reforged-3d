@@ -6029,6 +6029,26 @@ mod tests {
         assert_eq!(chance.sprites(20., anchor).iter().map(|s| s.emitter).collect::<Vec<_>>(), [0]);
     }
 
+    /// design/flame-wheel-hub-white-1231.md 2a (BUG-5e1a7c56, D-2371): a set whose step says `delete` is gone after the step's end,
+    /// a follower and a particle in the world alike; without the word it lives out.
+    #[test]
+    fn a_diamond_set_to_be_deleted_ends_with_its_step() {
+        for follows in ["true", "false"] {
+            let of = |word: &str| {
+                let mut m = Made::parse(&format!(
+                    r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":40,"steps":[{{"at":0,"to":10,"do":"particle","handle":1,"file":"f"{word}}}]}},
+                      "files":{{"f":[{{"count":1,"start":5,"life":20,"size":[5,5,5],"follows":{follows}}}]}}}}"#
+                ))
+                .expect("the made-up move reads");
+                m.outlives = true;
+                m
+            };
+            let (kept, deleted) = (of(""), of(r#","delete":1"#));
+            assert_eq!([10., 15.].map(|f| kept.sprites(f, anchor).len()), [1, 1], "follows {follows}");
+            assert_eq!([10., 15.].map(|f| deleted.sprites(f, anchor).len()), [1, 0], "follows {follows}");
+        }
+    }
+
     /// A set turned about z rolls with it what stands off its point (a path, a shape) and a card of its own plane: CRUNCH's rows of
     /// teeth slope. About the upright it goes on turning as before.
     #[test]
