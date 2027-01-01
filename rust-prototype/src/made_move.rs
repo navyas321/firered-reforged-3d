@@ -2534,6 +2534,12 @@ impl Made {
             .flat_map(|s| self.models_stood(s.at, stood, &anchor).into_iter().filter(|m| m.handle == s.handle)).collect()
     }
 
+    /// Seconds of the move's own clock since the file last hid the arena; 0 where it has not, or has brought it back.
+    pub fn secs_since_the_hide(&self, frame: f32) -> f32 {
+        let hid = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0);
+        hid.map_or(0., |s| (frame - s.at) / self.rate)
+    }
+
     /// Whether the arena is hidden now and the move puts ground of its own there before it brings the arena back.
     pub fn hidden_for_its_ground(&self, frame: f32) -> bool {
         let Some(hid) = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0) else { return false };

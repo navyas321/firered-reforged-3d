@@ -1084,14 +1084,14 @@ fn dressed(root: Entity, looks: &HashMap<String, Look>, children: &Query<&Childr
     })
 }
 
-/// A stage that is not whole after this many pictures takes the arena off all the same (about two seconds: a choice, no file says it).
-const STAGE_WAITS: u32 = 120;
+/// A stage that is not whole this long after the hide, by the move's own clock, takes the arena off all the same (a choice, no file
+/// says it: EARTHQUAKE's first hit sounds 1.25 s after its hide).
+const STAGE_WAIT_SECS: f32 = 0.5;
 
 /// Whether the arena has gone for a move's own stage.
-fn arena_leaves(gone: bool, parts_in: bool, waited: &mut u32, held: &mut Option<u32>, serial: u32) -> bool {
+fn arena_leaves(gone: bool, parts_in: bool, since_hide: f32, held: &mut Option<u32>, serial: u32) -> bool {
     // (the file hides it in the frame it names its stage's models, which are read from disk after that: BUG-c6de142b)
-    *waited = if gone && !parts_in && *held != Some(serial) { waited.saturating_add(1) } else { 0 };
-    let leaves = gone && (parts_in || *held == Some(serial) || *waited >= STAGE_WAITS);
+    let leaves = gone && (parts_in || *held == Some(serial) || since_hide >= STAGE_WAIT_SECS);
     *held = leaves.then_some(serial);
     leaves
 }
@@ -2109,7 +2109,7 @@ pub(super) fn draw(
     // The models' motions; where things stand and how large their meshes are; those watching whom a move's model has passed through.
     (mut graphs, solid, mut passed): (ResMut<Assets<AnimationGraph>>, Query<(&GlobalTransform, Option<&Aabb>)>, Local<Passed>),
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
+    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -2348,7 +2348,7 @@ pub(super) fn draw(
     };
     let in_the_world = up_now.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
-    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
+    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, m.secs_since_the_hide(frame), &mut left, look.serial);
     for (ahead, s) in up_now.into_iter().map(|s| (false, s)).chain(coming.into_iter().map(|s| (true, s))) {
         let unseen = !ahead && early_handles.contains(&s.handle);
         let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage || unseen, move_stage.0 && !unseen, &camera.0);
