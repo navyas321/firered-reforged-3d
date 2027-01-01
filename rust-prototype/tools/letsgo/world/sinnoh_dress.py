@@ -208,15 +208,19 @@ def plan_dict(plan):
 
 def floored_apart(zone, first):
     """The shut cells the first dress floored at another height than the zone file's own for the cell (`first`: outdoor_floor()): the low
-    floor filled in beside a cave's stair. Opened as a floor cell it was laid at the file's height, a step with no front over the walk floor
+    floor filled in beside a cave's stair, level there or sloped. Opened as a floor cell it was laid at the file's height, a step with no front over the walk floor
     (BUG-5e1a7c83); left shut, the first dress's own faces floor it."""
     cells, heights = zone.get('cells', ()), zone.get('heights')
     out = set()
     for t in first if heights else ():
-        if max(p[1] for p in t) - min(p[1] for p in t) < 1e-3:
-            x, z = (math.floor(sum(p[i] for p in t) / 3) for i in (0, 2))
-            if 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#' and abs(t[0][1] - heights[z][x] / make_zone.UNITS) > 0.05:
-                out.add((x, z))
+        x, z = (math.floor(sum(p[i] for p in t) / 3) for i in (0, 2))
+        if not (0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '#'):
+            continue
+        if abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[2][0] - t[0][0]) * (t[1][2] - t[0][2])) < 1e-6:
+            continue                              # upright: a face, no floor
+        under = heights[z][x] / make_zone.UNITS - min(p[1] for p in t)
+        if under > 0.05 or (under < -0.05 and max(p[1] for p in t) - min(p[1] for p in t) < 1e-3):
+            out.add((x, z))
     return out
 
 
