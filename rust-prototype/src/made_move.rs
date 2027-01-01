@@ -598,6 +598,9 @@ pub struct Emitter {
     pub per_unit: f32,
     /// Let's Go: the least and the most way counted in one frame (the file's units; no most: all of it).
     pub way: [f32; 2],
+    /// Let's Go, born by way: the most particles it holds at once (0: not said). A full part ends its oldest and bears the new
+    /// one: a reading from a public copy of the particle library, not Let's Go's own program.
+    pub room: u32,
     pub more_bursts: Vec<[f32; 2]>,
     #[serde(rename = "loop")]
     pub again: bool,
@@ -1928,6 +1931,10 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
             fired += 1;
         }
         (before, was, gone) = (now, there, gone + way);
+    }
+    // (a full part's new particle takes the oldest's place: the newest `room` are left)
+    if e.room > 0 {
+        out.retain(|&(n, _)| n - 90_000 + e.room >= fired);
     }
     out
 }
@@ -6090,6 +6097,24 @@ mod tests {
     fn the_way_is_counted_on_the_games_pictures_from_an_odd_start() {
         let m = held_way(60, 35, 57, 600, r#","way":[0,5]"#, "33,\"to\":62");
         assert_eq!(m.sprites(60., anchor).len(), 20);
+    }
+
+    /// BUG-5e1a7caf (c), a reading from a public copy of the particle library, not Let's Go's program: when a part born by way is
+    /// full the oldest ends and the new one is born. LEECH SEED's trail has room for 3, QUIVER DANCE's for 5.
+    #[test]
+    fn a_full_part_ends_its_oldest_and_bears_the_new_one() {
+        let places = |room: &str| -> Vec<f32> {
+            let m = held_way(60, 10, 16, 180, &format!(r#","way":[0,5]{room}"#), "0,\"to\":60");
+            let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
+            at.sort_by(f32::total_cmp);
+            at
+        };
+        let all = places("");
+        for room in [3, 5] {
+            assert!(all.len() > room, "{all:?}");
+            assert_eq!(places(&format!(r#","room":{room}"#)), all[all.len() - room..], "the newest, furthest along its way");
+        }
+        assert_eq!(places(r#","room":100"#), all);
     }
 
     /// A part with no most is as it was, and a move of thirty frames a second steps one frame.
