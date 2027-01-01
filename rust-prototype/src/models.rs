@@ -6994,3 +6994,7 @@ mod seat_drawn_test;
 #[cfg(test)]
 #[path = "sitter_hips_test.rs"]
 mod sitter_hips_test;
+
+#[cfg(test)]
+#[path = "models_sitter_back_test.rs"]
+mod sitter_back_test;
