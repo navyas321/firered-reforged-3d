@@ -33,7 +33,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 A fix release for a corner of CELADON's Gym that held RED for good, with a few more mends. The main changes since the last release:
 
 - In the lower right of CELADON's Gym, a ledge let RED hop into a corner he could never leave. The ledge now faces the other way: nobody gets stuck, and anyone standing in there can hop out.
-- People in some houses, in the Pokémon Fan Club and in CELADON's restaurant no longer sit beside their chairs on thin air.
+- The guests of CELADON's restaurant and the man in a VERMILION house sit on their chairs, no longer on thin air beside them.
 - TANOBY KEY's sand covers its floor again.
 - The truck by the S.S. ANNE rolls on turning wheels when you push it.
 - In some Pokémon Centers two visitors had swapped places; each stands where FireRed has them.
