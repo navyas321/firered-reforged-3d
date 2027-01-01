@@ -28,4 +28,12 @@ Your saves and settings are kept. The places have moved, so a save from before 2
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. **SEND IT** opens the project's report page with everything filled in, so you only press Submit (you need a GitHub account). [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in <version>: A way out of a corner in Celadon Gym
+
+A fix release for a corner of CELADON's Gym that held RED for good, with a few more mends. The main changes since the last release:
+
+- In the lower right of CELADON's Gym, a ledge let RED hop into a corner he could never leave. The ledge now faces the other way: nobody gets stuck, and anyone standing in there can hop out.
+- People in some houses, in the Pokémon Fan Club and in CELADON's restaurant no longer sit beside their chairs on thin air.
+- TANOBY KEY's sand covers its floor again.
+- The truck by the S.S. ANNE rolls on turning wheels when you push it.
+- In some Pokémon Centers two visitors had swapped places; each stands where FireRed has them.
