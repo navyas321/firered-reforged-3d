@@ -613,6 +613,120 @@ def clear_of_walks(zone, cells, heights, tops, faces):
         faces[cell] = (high, 'rock')
 
 
+# The sides of a rock cell that bear one of FireRed's lines, by its `rock_lines` code (`layers/wall_kinds.py`); 'a' and 'b' are the outer
+# tiles of two lines that run into one rim, which bear none of their own.
+LINE_SIDES = {'4': 'W', '6': 'E', '2': 'S', '8': 'N', '1': 'SW', '3': 'SE', '7': 'NW', '9': 'NE', '5': '', 'a': '', 'b': ''}
+TERRACE = 0.5      # cells: a terrace stands half a course over the highest thing at the foot of its lines
+LINED = 4      # a mass of fewer lines from its foot to its top keeps its heights
+
+
+def rock_terraces(zone, now=None):
+    """{rock cell: its height}: FireRed's rock read as a contour map (BUG-5e1a7bc1, design/rock-steps-joints-1231.md). Rock cells that touch
+    with no line between are one terrace, with one height: half a course over the highest thing at the foot of its lines, walk or lower
+    terrace (over water, no lower than the water's land). A walk level with it (a side that bears no line, or beside a cell with none) gives it
+    that walk's height, and where the foot stands higher only the cells that touch that walk keep it. A walk at a line's end and stairs give
+    nothing. Only the masses of LINED lines or more whose order holds; a cell of no known tile is in none. `now`: {cell: height} as the rock
+    stands without this, which the order of a cell given no height of its own is asked by."""
+    marks = zone.get('rock_lines')
+    rock = rocks(zone) if marks else set()
+    if not rock:
+        return {}
+    cells, heights = zone['cells'], zone['heights']
+    stairs = flights(zone)
+    sides = {c: LINE_SIDES[marks[c[1]][c[0]]] for c in rock if marks[c[1]][c[0]] in LINE_SIDES}
+    outer = {c for c in sides if marks[c[1]][c[0]] in 'ab'}
+    inside = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z])
+    walked = lambda c: inside(*c) and cells[c[1]][c[0]] not in '#~ ' and c not in stairs
+    watered = lambda c: inside(*c) and cells[c[1]][c[0]] == '~'
+    beside = ((1, 0, 'E', 'W'), (-1, 0, 'W', 'E'), (0, 1, 'S', 'N'), (0, -1, 'N', 'S'))
+
+    def rise(a, b):      # the lines crossed from `a` to `b`, its east or south neighbour: up 1, down -1
+        if a in outer and b not in outer:
+            return 1
+        if b in outer and a[1] == b[1] and a not in outer:
+            return -1
+        s, t = sides[a], sides[b]
+        return ('W' in t) - ('E' in s) if a[1] == b[1] else ('N' in t) - ('S' in s)
+    terrace, terraces = {}, []
+    for first in sorted(sides):
+        if first in terrace:
+            continue
+        terrace[first] = n = len(terraces)
+        terraces.append([first])
+        todo = [first]
+        while todo:
+            x, z = cell = todo.pop()
+            for dx, dz, _, _ in beside:
+                q = (x + dx, z + dz)
+                if q in sides and q not in terrace and (rise(cell, q) if dx + dz > 0 else rise(q, cell)) == 0:
+                    terrace[q] = n
+                    terraces[n].append(q)
+                    todo.append(q)
+    over = [set() for _ in terraces]      # the terraces each stands over, one line down
+    foot, level, held = [[] for _ in terraces], [[] for _ in terraces], {}
+    footed = [False] * len(terraces)
+    for c in sides:
+        x, z = c
+        for q in ((x + 1, z), (x, z + 1)):
+            if q in sides and (k := rise(c, q)):
+                low, high = (c, q) if k > 0 else (q, c)
+                if terrace[low] != terrace[high]:
+                    over[terrace[high]].add(terrace[low])
+        for dx, dz, side, back in beside:
+            q = (x + dx, z + dz)
+            if side in sides[c] and inside(*q) and cells[q[1]][q[0]] not in '# ':
+                footed[terrace[c]] = True
+            if walked(q):
+                walk = heights[q[1]][q[0]] / 100
+                if side in sides[c]:
+                    foot[terrace[c]].append(walk)
+                elif not sides[c] or back in sides[c]:      # a walk at a line's end says nothing
+                    level[terrace[c]].append(walk)
+                    held[c] = max(walk, held.get(c, walk))
+            elif watered(q):
+                foot[terrace[c]].append(heights[q[1]][q[0]] / 100 + added_cells.BANK / UNITS - TERRACE)
+    high = [max([f + TERRACE for f in foot[n]] + ([max(level[n])] if level[n] else []), default=None) for n in range(len(terraces))]
+    for _ in terraces:      # each stands over the ones below it, as far up as the order runs (a ring of lines stops here)
+        changed = False
+        for n, under in enumerate(over):
+            least = max((high[k] + TERRACE for k in under if high[k] is not None), default=None)
+            if least is not None and (high[n] is None or least > high[n] + EDGE):
+                high[n], changed = least, True
+        if not changed:
+            break
+    new = {c: round(held[c] if c in held else high[terrace[c]], 4) for c in sides if c in held or high[terrace[c]] is not None}
+    below, above = [int(f) for f in footed], [0] * len(terraces)      # lines from the foot up to each, and over each to the top
+    for _ in terraces:
+        changed = False
+        for b, under in enumerate(over):
+            for a in under:
+                if below[a] and below[b] < below[a] + 1 <= len(terraces):
+                    below[b], changed = below[a] + 1, True
+                if above[a] < above[b] + 1 <= len(terraces):
+                    above[a], changed = above[b] + 1, True
+        if not changed:
+            break
+    out = {}
+    for mass in components(rock):
+        lined = [terrace[c] for c in mass if c in terrace]
+        if max((below[n] + above[n] for n in lined if below[n]), default=0) < LINED:
+            continue
+        stands = {**(now or {}), **new}
+        backward = lineless = 0
+        for x, z in mass:
+            for q in ((x + 1, z), (x, z + 1)):
+                if (x, z) not in sides or q not in sides or (x, z) not in stands or q not in stands:
+                    continue
+                s, t = sides[x, z], sides[q]
+                drawn = ('W' in t) - ('E' in s) if q[1] == z else ('N' in t) - ('S' in s)
+                climbed = stands[q] - stands[x, z]
+                lineless += not drawn and abs(climbed) > 0.01
+                backward += bool(drawn) and abs(climbed) > 0.01 and climbed * drawn < 0
+        if backward <= 4 and lineless * 20 <= len(mass):
+            out.update({c: new[c] for c in mass if c in new})
+    return out
+
+
 def worn_rock(tops, out):
     """A face cell with rock at its own height on two sides or more is top of the wall to look at: it wears rock, not the ground it
     continues (BUG-5e1a7bc1: a square of lawn lay on top of the wall). The rock beside is what wears rock, a top or a face, as it stood

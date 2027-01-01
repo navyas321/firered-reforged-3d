@@ -189,6 +189,9 @@ def added(world, data, say):
             faces = wall_kinds.face_rows(maps[name], zone['cells'])
             if any('U' in row for row in faces):      # a south wall is told by its tile
                 zone['south_faces'] = faces
+            lines = wall_kinds.line_rows(maps[name], zone['cells'])
+            if any(row.strip() for row in lines):      # FireRed's drawn lines in its rock: a terrace between two (made_ground.rock_terraces)
+                zone['rock_lines'] = lines
             rim = wall_kinds.rim_rows(maps[name], zone['cells'])
             if any('R' in row for row in rim):      # FireRed's rim rock over water wears rock (made_ground.rock_field)
                 zone['rim_rock'] = rim
