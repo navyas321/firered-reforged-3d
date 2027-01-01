@@ -316,9 +316,9 @@ def part_picture(image, sx, sy, across, down, turn, wrap):
 
 def component_applies(mode, turn, sx, sy):
     """Whether the component's scale (and turn) is laid on the emitter's picture: cards, stretched cards and meshes (Unity's render
-    modes 0, 1 and 4), unturned; a card (mode 0) also where it is turned by quarters."""
+    modes 0, 1 and 4), unturned; a card (mode 0) or a mesh (mode 4) also where it is turned by quarters."""
     quarter = abs(turn - round(turn / (math.pi / 2)) * math.pi / 2) < 0.02
-    return mode in (0, 1, 4) and (not turn or mode == 0 and quarter) and sx != 0 and sy != 0
+    return mode in (0, 1, 4) and (not turn or mode in (0, 4) and quarter) and sx != 0 and sy != 0
 
 
 # Keywords the game's shader holds no variant of (`no_variant`): the material says them and nothing is drawn differently.
@@ -830,6 +830,7 @@ def primitive_alpha(e, floats, unread):
             return
     elif expression == 1 and flat(1.0):
         e['solid'] = True               # one more on the finished alpha: never under one
+        e['one_alpha'] = True           # (nor under an alpha test)
         return
     elif flat(0.0):
         return
@@ -1007,6 +1008,10 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
          'life': round(life * RATE), 'life_random': life_random,
          'size': [_n(s * UNIT) for s, _ in sizes], 'size_random': [r for _, r in sizes],
          'speed': _n(_ends(start['startSpeed'])[0] * UNIT / RATE), 'follows': t['moveWithTransform'] == 0, 'unread': unread}
+    # A part left in the world takes this share of its system's own speed at birth (BUG-5e1a7c56: FLAME WHEEL's clumps).
+    inherit = t.get('InheritVelocityModule') or {}
+    if inherit.get('enabled') and t['moveWithTransform'] == 1 and _ends(inherit['m_Curve'])[0]:
+        e['carry'] = _n(_ends(inherit['m_Curve'])[0])
     if born_by:
         e['size_birth'] = born_by['keys']
     if 'low' in born_by:
@@ -1023,7 +1028,7 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
     if bursts:
         first = bursts[0]
         e['count'] = _n(first['countCurve']['scalar'])
-        e['every'] = round(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
+        e['every'] = _n(first['repeatInterval'] * RATE) if first['cycleCount'] != 1 else 0
         if len(bursts) > 1:
             e['more_bursts'] = [[round(b['time'] * RATE), _n(b['countCurve']['scalar'])] for b in bursts[1:]]
     rate = out['rateOverTime']['scalar'] if out.get('enabled') else 0
@@ -1061,6 +1066,9 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             # (an alpha test cuts a card that takes its place or adds whole, as Unity's does: without it each showed its square)
             if pair[0] == 1 and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
                 e['alpha_ref'] = _n(material['_AlphaRef'])
+                # (one and zero: the colour as it is, not times its alpha; BUG-5e1a7c4e)
+                if pair == (1, 0, 0):
+                    e['whole'] = True
         elif pair == (5, 0, 0) and material.get('_AlphaTest') == 7 and material.get('_AlphaRef', 0) > 0:
             # Nothing of what is behind, behind an alpha test (Unity's 7: kept at or above the reference): the kept texels take
             # its place, the colour times the alpha, and write depth as solid things do.
@@ -1233,6 +1241,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
         if shape.get('type') == 18 or e['shape'] in ('line_y', 'block_z'):
             turn = shape.get('m_Rotation') or {}
             tilt = [_n(turn.get(a, 0.0) * 3.14159265 / 180) for a in 'xyz']
+            if any(tilt):
+                e['tilt'] = tilt
+        # A sphere sized unevenly is turned as its shape is (BUG-5e1a7c55, PERISH SONG's notes: long ahead of the user, not
+        # up through him); one alike in every way is the same however it is turned. y and z mirrored, as every turn is.
+        if e['shape'] in ('sphere', 'ball') and max(e['radius']) - min(e['radius']) > 0.05:
+            turn = shape.get('m_Rotation') or {}
+            tilt = [_n(turn.get(a, 0.0) * m * 3.14159265 / 180) + 0.0 for a, m in zip('xyz', (1, -1, -1))]
             if any(tilt):
                 e['tilt'] = tilt
         if e['shape'] == 'donut':
@@ -1928,8 +1943,7 @@ SHAPE_SPIN = {zlib.crc32(('ShapeModule.m_Rotation.' + a).encode()): i for i, a i
 def swayed_by_clips(bundles):
     """{game object's id: what an Animator's clip does to an emitter beside its way and its shape's size (BUG-5e1a7ca4)}:
     `place`, its birth shape's way from where it rests, Unity's units a frame; `spin`, {axis: degrees a frame} of the shape;
-    `turn`, (axis, degrees a frame) of its own object where that is about one axis from no turn at rest (a turn about more than
-    one is not read); `size`, its own object's scale over the resting one, a frame."""
+    `turn`, {axis: degrees a frame} of its own object from no turn at rest (about more than one axis: a mesh's alone); `size`, its own object's scale over the resting one, a frame."""
     shapes, places = {}, {}
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
@@ -1954,8 +1968,8 @@ def swayed_by_clips(bundles):
                             out.setdefault(go, {}).setdefault(key, {})[axis] = [v[0] - (rest if key == 'place' else 0.0) for v in values]
             elif kind == 'euler' and abs(places[go]['m_LocalRotation']['w']) > 0.99996:
                 axes = [a for a in range(3) if any(abs(v[a]) > 1e-4 for v in values)]
-                if len(axes) == 1:
-                    out.setdefault(go, {})['turn'] = axes[0], [v[axes[0]] for v in values]
+                if axes:
+                    out.setdefault(go, {})['turn'] = {a: [v[a] for v in values] for a in axes}
             elif kind == 'scale':
                 rest = [places[go]['m_LocalScale'][a] or 1.0 for a in 'xyz']
                 grown = [[v[a] / rest[a] for a in range(3)] for v in values]
@@ -1979,9 +1993,9 @@ def sway(e, got, shape, own):
         if keys:
             e['path'] = keys
     turning = dict(got.get('spin', {}))
-    if 'turn' in got:
-        axis, degrees = got['turn']
-        turning[axis] = degrees
+    # (a mesh's angles are composed in the file's own order; a place's turned by the frame are not, so more than one axis is a mesh's)
+    if len(got.get('turn', ())) == 1 or e.get('draw') == 'mesh':
+        turning.update(got.get('turn', {}))
     if turning:
         # (a line's, a box's and a cone's resting turn is in `tilt` already: emitter)
         laid = e.get('shape') in ('line_y', 'block_z', 'cone') or shape.get('type') == 18

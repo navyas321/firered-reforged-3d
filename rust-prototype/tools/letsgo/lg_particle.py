@@ -171,11 +171,28 @@ def slot_of(block, k, names, infos):
     repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
     rest = rest_cell(block, k, count, table) if count <= 1 and lay and lay[0] * lay[1] > 1 else None
     anim = table_play(block, k, count)
+    worn = worn_words(block, k, count, table, anim) if k and lay and lay[0] * lay[1] > 1 else None
     return dict(slot=k, picture=name, frames=max(count, 1), cells=cells, **({'rest': rest} if rest else {}), **({'anim': anim} if anim else {}),
+                **({'worn': worn} if worn else {}),
                 across=lay[0] if lay else None, down=lay[1] if lay else None, layout='read' if read_cells else 'likely' if lay else 'unknown',
                 wrap=wrap, repeat=repeat,
                 # the frame table, kept where it is not simply the cells one after another (a cell held for some steps)
                 **({'table': used} if max(used) and used != list(range(len(used))) else {}))
+
+
+def worn_words(block, k, count, table, anim):
+    """How a sheet worn over the first picture runs, by its own slot's kind (`made.worn_says`): ['held', cell], ['random', among],
+    ['table', the entries, once over the life], or `table_play`'s; None where not read."""
+    kind = block[SLOT_REPEAT - 4 + SLOT_REPEAT_STEP * k]
+    if kind == 0:
+        return ['held', 0]
+    if kind == 4:
+        return rest_cell(block, k, count, table)
+    if count == 1:
+        return ['held', table[0]]
+    if kind == 1 and 1 < count <= TABLE_MAX:
+        return ['table', table[:count]]
+    return anim
 
 
 def rest_cell(block, k, count, table):

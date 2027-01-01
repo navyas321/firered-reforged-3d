@@ -97,6 +97,10 @@ pub struct Row {
     /// (the tail) and in front of it (the nose), measured from its model's bounds (the Let's Go import). `settle` reads it.
     #[serde(default)]
     pub foot: Option<[f32; 3]>,
+    /// A flyer's: how far over its model's origin the lowest point of the first frame of its idle stands, in metres at its own
+    /// size (read from the Let's Go model). Its doll is set down by it (`doll_drop`).
+    #[serde(default)]
+    pub hover: Option<f32>,
     /// A trainer picture's row (`pics`) that says the pack is the CLASS's own model: a placed trainer of that class is drawn with it on the map and in
     /// its battle, not with the shared walking picture FireRed lends the class (BIRD KEEPER and JUGGLER walk as a ROCKER). Unmarked rows keep the
     /// picture's model (a RANGER has no model of its own: its row is only a stand-in).
@@ -272,6 +276,11 @@ impl Table {
     pub fn foot_of_key(&self, key: &str) -> Option<[f32; 3]> {
         self.kinds.values().find(|r| r.kind == Kind::Pokemon && r.key() == Some(key)).and_then(|r| r.foot)
     }
+    /// How far a doll of the Pokemon `key` draws, at `size` of its model, is set down so that it sits on its piece: 0 for all
+    /// but a flyer. A doll that is set down is held still at that frame.
+    pub fn doll_drop(&self, key: &str, size: f32) -> f32 {
+        self.kinds.values().find(|r| r.kind == Kind::Pokemon && r.key() == Some(key)).and_then(|r| r.hover).map_or(0., |h| h * size)
+    }
     /// The exhibit model's key for a species constant (`SPECIES_AERODACTYL`), if the table has one.
     pub fn exhibit_key(&self, species: &str) -> Option<String> {
         self.exhibits.get(species).map(|e| format!("thing_{}", e.name))
@@ -418,6 +427,10 @@ pub fn seat_scale(foot: Option<[f32; 3]>, width: f32) -> f32 {
     let largest = (2. * half).max(behind + ahead);
     if largest > SEAT_SHARE * width { SEAT_SHARE * width / largest } else { 1. }
 }
+#[cfg(test)]
+#[path = "doll_hover_test.rs"]
+mod doll_hover_test;
+
 #[cfg(test)]
 mod seat_tests {
     #[test]

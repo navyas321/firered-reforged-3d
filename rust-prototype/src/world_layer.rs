@@ -862,7 +862,7 @@ impl Laid {
         for layer in &self.layers {
             if let Some(map) = data.maps.get_mut(&layer.firered) {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
-                turn(map, self.turned.get(&layer.firered), &layer.reach);
+                turn(map, self.turned.get(&layer.firered), &layer.reach, &layer.sits);
                 // After the move: the trees stand on the zone's cells already.
                 more_trees(map, &layer.trees);
             }
@@ -978,8 +978,13 @@ fn facing_type(side: Side) -> u8 {
 
 /// A trainer on a Let's Go trainer's spot takes its facing (design 4 rule 4; `faces` over it). One who looks about keeps his own type.
 /// His sight is FireRed's, or the layer's `reach` where that is farther; the game cuts it at the first blocked cell (field_screen.rs).
-fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>, reach: &HashMap<String, u8>) {
+fn turn(map: &mut actors::Map, turned: Option<&HashMap<u16, (Side, bool)>>, reach: &HashMap<String, u8>, sits: &[String]) {
     for object in &mut map.objects {
+        // One who sits stays on his seat, whatever FireRed has him do there (BUG-5e1a7c80: a wanderer walked off her stool).
+        if sits.contains(&format!("npc:{}", object.local_id)) && !(0x07..=0x0a).contains(&object.movement) {
+            let side = turned.and_then(|t| t.get(&object.local_id)).map_or(Side::South, |t| t.0);
+            object.movement = facing_type(side);
+        }
         if let Some(&far) = reach.get(&format!("npc:{}", object.local_id)) {
             object.trainer_sight = object.trainer_sight.max(far);
         }
@@ -3617,7 +3622,7 @@ mod tests {
         let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
             "number": [0, 0], "script": "", "objects": [object(1, 0, 0x08), object(2, 1, 0x08), object(3, 1, 0x01)], "coords": [], "hidden": []}}})).unwrap();
         let turned = HashMap::from([(1, (Side::North, true)), (2, (Side::West, false)), (3, (Side::East, false))]);
-        turn(data.maps.get_mut("town").unwrap(), Some(&turned), &HashMap::from([("npc:2".to_owned(), 4u8)]));
+        turn(data.maps.get_mut("town").unwrap(), Some(&turned), &HashMap::from([("npc:2".to_owned(), 4u8)]), &[]);
         let sight: Vec<u8> = data.maps["town"].objects.iter().take(3).map(|o| o.trainer_sight).collect();
         assert_eq!(sight[1], 4, "the layer's reach: he sees to the far rail");
         assert_eq!(sight[0], sight[2], "the others keep FireRed's");
@@ -3841,3 +3846,7 @@ mod tests {
         assert_eq!(walked(&map), [false, false]);
     }
 }
+
+#[cfg(test)]
+#[path = "sitters_still_test.rs"]
+mod sitters_still_test;

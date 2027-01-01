@@ -83,11 +83,13 @@ pub struct Trail {
     moved: bool,
     /// How far behind the head it walks, tiles of the way (`gap_for` the kind's size; `GAP` until it is known).
     gap: f32,
+    /// He is coming back to it: it stands (BUG-5e1a7c9b) until he is its whole gap from it again.
+    waits: bool,
 }
 
 impl Default for Trail {
     fn default() -> Self {
-        Self { map: String::new(), points: Vec::new(), at: [0.; 2], facing: [0., 1.], lift: 0., gone: 0., moved: false, gap: GAP }
+        Self { map: String::new(), points: Vec::new(), at: [0.; 2], facing: [0., 1.], lift: 0., gone: 0., moved: false, gap: GAP, waits: false }
     }
 }
 
@@ -129,7 +131,7 @@ impl Trail {
     }
     /// The trail starts again at `at` on `map`: the Pokemon stands where the player does and walks out behind him.
     pub fn reset(&mut self, map: &str, at: [f32; 2]) {
-        *self = Self { map: map.into(), points: vec![Point { at, weight: 1. }], at, facing: self.facing, lift: 0., gone: 0., moved: false, gap: self.gap };
+        *self = Self { map: map.into(), points: vec![Point { at, weight: 1. }], at, facing: self.facing, lift: 0., gone: 0., moved: false, gap: self.gap, waits: false };
     }
     /// The trail as if the player had just walked to `head` from `from` on `map` (a still's follower, world_shots.rs `follower`): the Pokemon
     /// stands `gap` of the way back from him, on `from`'s side, and is turned the way he came from there to here.
@@ -168,6 +170,7 @@ impl Trail {
                     for p in &mut self.points {
                         p.at = [p.at[0] + by[0], p.at[1] + by[1]];
                     }
+                    self.at = [self.at[0] + by[0], self.at[1] + by[1]];
                     self.map = map.into();
                 }
                 None => {
@@ -178,6 +181,23 @@ impl Trail {
         } else if gap_between(last, head) > RESET {
             self.reset(map, head);
             return;
+        }
+        // A step toward it (within 60 degrees of the line to it) leaves it standing, so he can turn to it and speak (Let's Go's
+        // partner is talked to when the player turns back to it). Walked away from, or gone past, by its gap it follows again.
+        let last = self.head().unwrap_or(head);
+        let step = [head[0] - last[0], head[1] - last[1]];
+        let to = [self.at[0] - last[0], self.at[1] - last[1]];
+        let toward = step[0] * to[0] + step[1] * to[1] > 0.5 * step[0].hypot(step[1]) * to[0].hypot(to[1]);
+        self.waits |= !jumping && toward && to[0].hypot(to[1]) > self.gap / 2.;
+        if self.waits {
+            if gap_between(head, self.at) < self.gap - 1e-3 {
+                self.points.clear();
+                self.points.push(Point { at: self.at, weight: 1. });
+                self.points.push(Point { at: head, weight: 1. });
+                self.moved = false;
+                return;
+            }
+            self.waits = false;
         }
         let weight = if jumping { 0.5 } else { 1. };
         let n = self.points.len();
@@ -243,6 +263,14 @@ pub fn set_down(head: [f32; 2], facing: [f32; 2], free: impl Fn(i32, i32) -> boo
         .map(|d| [head[0] + d[0], head[1] + d[1]])
         .find(|c| free(c[0].round() as i32, c[1].round() as i32))
         .unwrap_or(head)
+}
+
+/// Whether the player at `pos`, facing `facing` (one cell's step), speaks to the Pokemon standing at `at` with A (FP-9).
+pub fn spoken_to(at: [f32; 2], pos: [f32; 2], facing: (i32, i32)) -> bool {
+    let cell = |p: [f32; 2]| (p[0].round() as i32, p[1].round() as i32);
+    let (him, it) = (cell(pos), cell(at));
+    // The cell ahead of him, or his own where it stands in front of him (he has walked half into it).
+    it == (him.0 + facing.0, him.1 + facing.1) || it == him && (at[0] - pos[0]) * facing.0 as f32 + (at[1] - pos[1]) * facing.1 as f32 > 0.
 }
 
 /// FP-2: the party Pokemon that follows (the one the player chose), by the Pokemon itself.
@@ -786,3 +814,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "follower_talk_tests.rs"]
+mod talk_tests;

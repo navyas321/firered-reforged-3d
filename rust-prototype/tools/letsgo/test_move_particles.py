@@ -894,6 +894,10 @@ def test_a_statuss_spin_field_takes_its_particles_round_the_upright_axis():
     assert turn[0] == 0 and turn[2] == 0
     # A chick at frame 60 stands a quarter of the way round the ring from where it stood at frame 0.
     assert abs(math.degrees(turn[1] * 60) - 90) < 0.5, turn
+    # The field's third number is a speed outward a frame (BUG-5e1a7c81, design/aurora-strands-design-1231.md).
+    assert 'orbit_out' not in lg_particles.read(held, spins=True)[0]
+    struct.pack_into('<fIf', body, 0, 0.08727, 2, 0.1)
+    assert lg_particles.read(with_part(plain, b'FSPN', body), spins=True)[0]['orbit_out'] == 0.1
     # A move's own spin field is not read yet: its made file stays as it was.
     assert 'orbit' not in lg_particles.read(held)[0]
 
@@ -2530,6 +2534,16 @@ def test_a_ground_stop_is_read_whole():
     assert said((0, 1, 0, 0), 0.0, 1.0, 1, 1.0) == {'ground': {'at': 0.0, 'keep': 1.0, 'hits': 1, 'slide': 1.0, 'kind': 0, 'world': True}}   # PAY DAY
     assert said((1, 0, 0, 0), 21.0, 0.0, -1, 0.5) == {'ground': {'at': 21.0, 'keep': 0.0, 'hits': -1, 'slide': 0.5, 'kind': 1, 'world': False}}
     assert lg_particles.collided({}, 'CSDP', bytes(20)) == {}
+
+
+def test_a_ball_in_parts_bears_the_count_alone_where_its_word_says_so():
+    """BUG-5e1a7c59 (D-2342's word on a ball): WRAP's hit marks are born 3 and 2 a burst, each at a part by chance (word 1); one at
+    each of 16 parts made five and eight times the sparks."""
+    words = lambda word: block(floats=[(0x800, 3.0)], ints=[(0x874, word)], bytes_=[(0x838, 6), (0x83d, 16)])
+    every, chance, turn = (lg_particles.emitter('made', words(w)) for w in (0, 1, 2))
+    assert (every['count'], every['sphere_parts'], every.get('parts_pick')) == (16.0, 16, None)
+    assert (chance['count'], chance['sphere_parts'], chance['parts_pick']) == (3.0, 16, 'chance')
+    assert (turn['count'], turn['sphere_parts'], turn.get('parts_pick')) == (3.0, 16, None)
 
 
 def test_a_ball_cut_by_a_table_bears_one_at_each_of_its_points():

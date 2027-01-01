@@ -2025,6 +2025,8 @@ def test_stretched_cards_and_meshes_take_the_component_scale_as_cards_do():
     assert all(bd_particles.component_applies(mode, 0.0, 2.0, 1.0) for mode in (0, 1, 4))
     assert bd_particles.component_applies(0, 1.5708, 1.0, 1.0) and bd_particles.component_applies(0, -3.1416, 1.0, 1.0), 'a card turned by quarters'
     assert not bd_particles.component_applies(0, 0.3, 1.0, 1.0), 'another turn is not read'
+    assert bd_particles.component_applies(4, 1.5708, 1.0, 1.0), 'a mesh is turned by quarters too (BUG-5e1a7c56: FLAME WHEEL\'s glow)'
+    assert not bd_particles.component_applies(4, 0.3, 1.0, 1.0)
     assert not bd_particles.component_applies(1, 1.5708, 1.0, 1.0), 'a stretched card already takes its picture along its length'
     assert not bd_particles.component_applies(5, 0.0, 2.0, 1.0), 'an emitter that draws nothing has no picture to lay'
 
@@ -2780,6 +2782,55 @@ def _sheet_block(kind, among, count=0, first=0):
     struct.pack_into('<2f', b, lg_particle.SLOT_CELLS, 4, 1)
     b[0xa50] = kind
     return bytes(b)
+
+
+def test_a_worn_sheet_plays_by_its_own_words():
+    """BUG-5e1a7c59, D-2360 A (WRAP's yellow bands frozen on the mask's cell): a second picture of more than one cell is told how
+    its own slot says it runs; FIRE BLAST's three parts, kind 0, stay on their first cell."""
+    def second(kind, count=0, among=0, table=(), every=0.0):
+        b = bytearray(0xb00)
+        at = lg_particle.SLOT_PATTERN + lg_particle.SLOT_PATTERN_STEP
+        struct.pack_into('<Q', b, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 7)
+        struct.pack_into('<3f', b, at, count, every, among)
+        struct.pack_into('<%dI' % len(table), b, at + 0x10, *table)
+        struct.pack_into('<2f', b, lg_particle.SLOT_CELLS + lg_particle.SLOT_CELLS_STEP, 8, 1)
+        b[lg_particle.SLOT_REPEAT - 4 + lg_particle.SLOT_REPEAT_STEP] = kind
+        slot = lg_particle.slot_of(bytes(b), 1, {7: 'q'}, {'q': {'w': 128, 'h': 16}})
+        e = {'picture': {'file': 'pictures/p.png', 'second': {'file': 'pictures/q.png', 'across': 8, 'down': 1, 'frames': max(count, 1)}}}
+        made.worn_says(e, {1: slot.get('worn')})
+        return e['picture']['second']
+
+    def cell(picture, share):
+        return int([v for t, v in picture['frames_at'] if t <= share][-1] * 8)
+    assert cell(second(1, 8, table=range(8)), 0.45) == 3
+    assert cell(second(1, 5, table=(2, 3, 4, 5, 6)), 0.5) == 4, 'a table that ends short of the sheet'
+    held = second(0, 2, table=(0, 0))
+    assert (held['play'], held['first']) == ('held', 0)
+    assert (second(4, 0, among=4)['play'], second(4, 0, among=4)['among']) == ('random', 4)
+    assert (second(2, 8, table=range(8), every=3.0)['play'], second(3, 8, table=range(8), every=3.0)['play']) == ('clamp', 'loop')
+
+
+def test_a_shifted_meshs_pictures_are_laid_as_any_meshs():
+    """BUG-5e1a7bfe, D-2360 B (DARK PULSE's pink cloud always over the head): a mesh whose first picture only shifts the second
+    lost each picture's start, chance and middle; they go with their pictures as the two change places."""
+    slots = [{'slot': k, 'file': f, 'wrap': ['repeat', 'repeat'], 'across': 1, 'down': 1, 'frames': 1} for k, f in enumerate(('map', 'seen'))]
+    places = [{'at': [0.2, 0.0], 'chance': [0.0, 0.0]}, {'at': [0.0, 0.4], 'chance': [1.0, 1.0]}]
+    record = lambda: {'mesh': {}, 'slide': [[2.0, 1.0, 0.1, 0.0], [1.0, 3.0, 0.0, 0.2]], 'places': copy.deepcopy(places), 'middle': [True, True]}
+    plain, shift = dict(record(), picture={'file': 'pictures/map.png'}), record()
+    made.wear(plain, slots)
+    made.shifted(shift, slots[1], slots[0], slots)
+    for key in ('slide_at', 'slide_chance', 'slide'):
+        assert shift[key] == plain[key][::-1], key
+    assert shift['slide_chance'] == [[1.0, 1.0], [0.0, 0.0]]
+
+
+def test_a_worn_sheet_lent_by_another_file_is_told_its_words_too(monkeypatch):
+    """BUG-5e1a7c59: WRAP's second ring wears a sheet its own particle file only names by number."""
+    def read(data, names=None):
+        slot = {'slot': 1, 'worn': ['held', 3]}
+        return {'emitters': [{'unnamed': [(1, 5)], 'slots': [slot] if names and 5 in names else []}]}
+    monkeypatch.setattr(lg_particle, 'read', read)
+    assert made.worn_slots(b'', read(b'')) == {0: {1: ['held', 3]}}
 
 
 def test_a_sheet_that_plays_no_table_shows_the_cell_its_file_says():

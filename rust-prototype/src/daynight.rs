@@ -599,12 +599,13 @@ mod room_light_tests {
 /// The share of full light a cave is drawn at: measured on Let's Go's own captures of Mt. Moon 1F and B2F (no file of its gives it).
 pub const CAVE_LEVEL: f32 = 0.3;
 
-/// The level of a dim cave under its black haze (haze.json: clear to 8 cells from the eye, black at 17): the haze takes a third at
-/// RED's depth, 11 cells, so 0.3 x (17 - 8) / (17 - 11) leaves him lit as CAVE_LEVEL lit him, the floor before him lighter and the
-/// floor behind him darker, as Let's Go's caves are (BUG-5e1a7c86).
+/// The level of a dim cave under its black haze (haze.json: clear to 8 cells of depth, black at 19, the picture's top edge at
+/// 18): the haze takes a third at RED's depth, 11.8 cells, so he is lit 0.295, as CAVE_LEVEL lit him, the floor before him lighter
+/// and the floor behind him darker, as Let's Go's caves are (BUG-5e1a7c86, D-2352).
 pub const CAVE_CLEAR: f32 = 0.45;
 
-/// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's),
+/// The share of full light of a place: `said` is its zone file's `light_level`, which marks a dim place (the amount is the game's,
+/// `cave_level`, which the reader of the zone file lays over it),
 /// and `closed_over` is whether it lies under a roof or under the ground (a cave zone under the open sky is not dimmed). `hazed`:
 /// the zone's black haze is on the camera now.
 pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: bool) -> f32 {
@@ -614,20 +615,77 @@ pub fn place_level(said: Option<f32>, closed_over: bool, on_arena: bool, hazed: 
     } else if hazed {
         CAVE_CLEAR
     } else {
+        said.unwrap_or(CAVE_LEVEL).max(CAVE_LEVEL)
+    }
+}
+
+/// CERULEAN CAVE's own, measured on Let's Go's stills (BUG-5e1a7ca6): under its blue haze 0.3 left its floor half as light as theirs.
+const CERULEAN_LEVEL: f32 = 0.75;
+
+/// The share of full light a dimmed place is drawn at, by its zone: each cave's as measured on Let's Go's own pictures, MT. MOON's
+/// for one not measured.
+pub fn cave_level(zone: &str) -> f32 {
+    if zone.starts_with("t004d01") {
+        CERULEAN_LEVEL
+    } else if zone.starts_with("r011d01") {
+        1. // DIGLETT'S CAVE: the ground under its sand haze is as light as daylight (BUG-5e1a7c88)
+    } else {
         CAVE_LEVEL
     }
 }
 
 #[cfg(test)]
 mod place_tests {
+    /// BUG-5e1a7ca6: CERULEAN CAVE's three floors under their haze are as light as Let's Go's (second reader 12-31 18:10, the floor's
+    /// light at depths 10, 11.8, 14 and 16), reckoned by depth (D-2354); the other dim places keep theirs.
+    #[test]
+    fn cerulean_cave_s_floor_is_as_light_as_lets_gos() {
+        use super::{cave_level, place_level, CAVE_LEVEL};
+        let rows: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/haze.json")).expect("the haze rows");
+        // (ours at 0.3 of full, where no haze lies yet: depth 10)
+        const FLOOR_AT_CAVE_LEVEL: f32 = 0.055;
+        for zone in ["t004d0101", "t004d0102", "t004d0103"] {
+            let level = place_level(Some(cave_level(zone)), true, false, false);
+            let row = &rows["zones"][zone];
+            let figure = |k: &str| row[k].as_f64().expect("a figure") as f32;
+            let (near, far, density) = (figure("near"), figure("far"), figure("density"));
+            let linear = |i: usize| (row["colour"][i].as_f64().expect("a colour") as f32 + 0.055).powf(2.4) / 1.055_f32.powf(2.4);
+            let haze = 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+            for (depth, low, high) in [(10., 0.125, 0.131), (11.8, 0.141, 0.161), (14., 0.177, 0.189), (16., 0.204, 0.246)] {
+                let k = ((depth - near) / ((far - near) / density)).clamp(0., 1.);
+                let light = FLOOR_AT_CAVE_LEVEL / CAVE_LEVEL * level * (1. - k) + haze * k;
+                assert!((low * 0.9..=high * 1.1).contains(&light), "{zone} at {depth}: {light}");
+            }
+        }
+        // BUG-5e1a7c88: DIGLETT'S CAVE is at full light under a pale sand haze of light 0.19 or more (ours 0.032 at 0.3 with the haze off).
+        for zone in ["r011d0101", "r011d0102", "r011d0103"] {
+            assert_eq!(place_level(Some(cave_level(zone)), true, false, false), 1., "{zone}");
+        }
+        let row = &rows["zones"]["r011d0101"];
+        let figure = |k: &str| row[k].as_f64().expect("a figure") as f32;
+        let (near, far, density) = (figure("near"), figure("far"), figure("density"));
+        let linear = |i: usize| (row["colour"][i].as_f64().expect("a colour") as f32 + 0.055).powf(2.4) / 1.055_f32.powf(2.4);
+        let haze = 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+        assert!(haze >= 0.19, "the sand's own light: {haze}");
+        for (depth, theirs) in [(10., 0.124), (11.8, 0.140), (14., 0.160), (15.2, 0.189)] {
+            let k = ((depth - near) / ((far - near) / density)).clamp(0., 1.);
+            let light = 0.032 / CAVE_LEVEL * (1. - k) + haze * k;
+            assert!((theirs * 0.9..=theirs * 1.1).contains(&light), "DIGLETT'S CAVE at {depth}: {light} against {theirs}");
+        }
+        for zone in ["r020d0101", "tanoby_key", "navel_rock_1f", "dotted_hole_1f", "r004d0101"] {
+            assert_eq!(cave_level(zone), CAVE_LEVEL, "{zone}");
+        }
+        assert_eq!(place_level(Some(cave_level("t004d0101")), false, false, false), 1., "under the sky");
+    }
+
     #[test]
     fn a_cave_s_level_is_the_games_number() {
         use super::{place_level, CAVE_CLEAR, CAVE_LEVEL};
         assert_eq!(place_level(Some(0.3), true, false, false), CAVE_LEVEL);
         assert_eq!(place_level(Some(0.05), true, false, false), CAVE_LEVEL);      // the file's amount is not used
-        // (under the black haze the light at RED's depth, 11 cells, is still CAVE_LEVEL's: the haze runs from 8 to 17)
+        // (under the black haze the light at RED's depth along the view, 11.8 cells, is as good as CAVE_LEVEL's: the haze runs from 8 to 19)
         assert_eq!(place_level(Some(0.3), true, false, true), CAVE_CLEAR);
-        assert!((CAVE_CLEAR * (17.0 - 11.0) / (17.0 - 8.0) - CAVE_LEVEL).abs() < 0.005);
+        assert!((CAVE_CLEAR * (19.0 - 11.8) / (19.0 - 8.0) - 0.295).abs() < 0.001 && (0.295 - CAVE_LEVEL).abs() < 0.01);
         for hazed in [false, true] {
             assert_eq!([place_level(Some(0.3), false, false, hazed), place_level(None, true, false, hazed), place_level(Some(1.0), true, false, hazed), place_level(Some(0.3), true, true, hazed)], [1.0; 4]);
         }

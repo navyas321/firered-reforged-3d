@@ -1238,8 +1238,14 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
         let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { firered_native_prototype::people_models::resting_scale(graphics, indoor, rest) };
+        // A flyer's doll is set down on its piece and held still: its idle holds it off the ground (BUG-5e1a7c31).
+        let down = if doll && is_pokemon { t.doll_drop(key, size) } else { 0. };
+        let rest = rest - down;
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::furniture_plan::thing_lift(rest) + rest), size);
         c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
+        if down > 0. {
+            c.entity(entity).entry::<models::Character>().and_modify(|mut held| held.pace = 0.);
+        }
         if !is_pokemon {
             return Some(entity);
         }
