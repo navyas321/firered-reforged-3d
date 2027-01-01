@@ -919,8 +919,11 @@ mod tests {
         };
         let dim = out("bdsp", "[0.45,0.35,0.3]");
         assert_eq!(dim.battler_tint[1][3], 0.);
-        assert!(dim.battler_shade[1].iter().zip([0.55, 0.65, 0.7]).all(|(a, b)| (a - b).abs() < 1e-6), "{:?}", dim.battler_shade[1]);
-        assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45).abs() < 1e-6, "its shine goes down with it");
+        // The file's colour multiplies screen values (JYNX on the real strip, 711.47 to 712.00: hair 176,173,130 to 112,85,58, as
+        // the colour at that frame over the colour at the first; in light it would show 0.70, 0.62, 0.58 of a whole body).
+        let shown = super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).0.to_srgba();
+        assert!([shown.red, shown.green, shown.blue].iter().zip([0.45, 0.35, 0.3]).all(|(a, b)| (a - b).abs() < 0.01), "{shown:?}");
+        assert!((super::washed(dim.battler_tint[1], dim.battler_shade[1], Color::WHITE).2 - 0.45f32.powf(2.2)).abs() < 1e-3, "its shine goes down with it");
         assert_eq!(out("bdsp", "[1,1,1]").battler_tint[1][3], 0.65, "a flash to white still whitens");
         assert!(out("lgpe", "[0.45,0.35,0.3]").battler_tint[1][3] > 0.6);
     }
