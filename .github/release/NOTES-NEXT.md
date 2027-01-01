@@ -36,4 +36,3 @@ A fix release for a corner of CELADON's Gym that held RED for good, with a few m
 - The guests of CELADON's restaurant and the man in a VERMILION house sit on their chairs, no longer on thin air beside them.
 - TANOBY KEY's sand covers its floor again.
 - The truck by the S.S. ANNE rolls on turning wheels when you push it.
-- In some Pokémon Centers two visitors had swapped places; each stands where FireRed has them.
