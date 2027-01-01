@@ -3166,7 +3166,7 @@ def test_a_mesh_s_picture_turned_by_any_angle_is_read_at_places_turned_about_the
     one = turned_mesh([None, math.pi / 2])
     assert one['mesh']['uv'] == [[1.0, 0.5], [0.5, 1.0]] and one['mesh']['uv2'] == quarter and one['second_places'] == [1]
     first = turned_mesh([math.pi / 2, None])
-    assert first['mesh']['uv'] == quarter and first['mesh']['uv2'] == [[1.0, 0.5], [0.5, 1.0]] and first['second_places'] == [1]
+    assert first['mesh']['uv2'] == quarter and first['mesh']['uv'] == [[1.0, 0.5], [0.5, 1.0]] and first['second_places'] == [0]      # the unturned set stays first
     # A third picture reads the mesh's own places, which stay.
     kept = turned_mesh([math.pi / 2, math.pi / 2], third=True)
     assert kept['mesh']['uv'] == [[1.0, 0.5], [0.5, 1.0]] and kept['mesh']['uv2'] == quarter and kept['second_places'] == [0, 1]

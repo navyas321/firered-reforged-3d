@@ -71,7 +71,7 @@ def wear(e, slots):
     picture = e['picture']
     middle = e.pop('middle', None)
     places = e.get('places') or []
-    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance')) or any(half_round(p) for p in places[:2])
+    own = any(p.get(k) for p in places[:2] for k in ('at', 'chance')) or any(half_round(p) or start_angle(p) for p in places[:2])
     if 'mesh' not in e or not (e.get('slide') or picture.get('tiles') or own):
         return
     two = [s for s in slots[:2] if s.get('file')]
@@ -86,6 +86,46 @@ def wear(e, slots):
     if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
         e['slide'] = slide
     laid(e, slide, two, places, middle)
+    turn_places(e, [start_angle(places[i]) if i < len(places) else 0.0 for i in range(len(two))], len(slots) > len(two))
+
+
+def start_angle(place):
+    """The angle (radians) a picture's place (`places_of`) is turned by at its start, where `laid` does not say it as a half
+    turn: 0 for none. A turn's speed and chance are not laid."""
+    turn = place.get('turn') or ()
+    return turn[1] if len(turn) == 3 and not half_round(place) else 0.0
+
+
+def turn_places(e, angles, third):
+    """The mesh's places turned about the picture's middle for each picture that says a start angle, as its vertex program turns
+    them ahead of its times and slide (BUG-5e1a7cb9): u' = u cos a + v sin a, v' = v cos a - u sin a, from the middle. A mesh has
+    two sets of places (`uv`, and `uv2` that `second_places` names the pictures of); a further picture reads `uv` as it is. Where
+    the turns want a third set, none is turned."""
+    if not any(angles):
+        return
+    mesh, second = e['mesh'], e.get('second_places') or []
+    read = ['uv2' if i in second and 'uv2' in mesh else 'uv' for i in range(len(angles))]
+    wanted = [(read[i], angles[i]) for i in range(len(angles))]
+    sets = ([('uv', 0.0)] if third else []) + wanted
+    distinct = list(dict.fromkeys(sets))
+    if len(distinct) > 2:
+        return
+
+    def made_set(source, a):
+        c, s = math.cos(a), math.sin(a)
+        return [[round((u - 0.5) * c + (v - 0.5) * s + 0.5, 4) + 0.0, round((v - 0.5) * c - (u - 0.5) * s + 0.5, 4) + 0.0]
+                for u, v in mesh[source]]
+
+    # The mesh's own places stay first where a picture reads them unturned.
+    distinct.sort(key=lambda key: key != ('uv', 0.0))
+    turned = [made_set(*key) for key in distinct]
+    e['mesh'] = {**mesh, 'uv': turned[0]}
+    e['mesh'].pop('uv2', None)
+    if len(turned) > 1:
+        e['mesh']['uv2'] = turned[1]
+    e['second_places'] = [i for i, key in enumerate(wanted) if distinct.index(key) == 1]
+    if not e['second_places']:
+        del e['second_places']
 
 
 def half_round(place):
