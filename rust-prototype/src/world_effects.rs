@@ -281,6 +281,16 @@ mod tests {
         }
     }
 
+    /// BUG-5e1a7bb5: a scene's placement that begins later than its scene is not drawn before then.
+    #[test]
+    fn a_scene_s_placement_begins_as_much_later_as_it_says() {
+        let made = parse(r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":600,"every":5,"count":1,"life":100,"size":[50,50,50],"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}}}"#);
+        let water = Placed { name: "a".into(), at: [0.; 3], turn: 0., scale: [1.; 3], part: Part::All, later: -50. / 60., water: None, going: [0.; 3] };
+        let drawn = |age: f32| timed(std::iter::empty(), std::iter::once(&water), 9., age).map(|(p, secs)| sprites(&made["a"], secs, p).len()).sum::<usize>();
+        assert_eq!(drawn(0.8), 0);
+        assert!(drawn(1.5) > 0);
+    }
+
     fn torch() -> HashMap<String, Made> {
         parse(
             r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,50,50],"radius":[0,0,0],

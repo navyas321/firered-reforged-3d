@@ -283,7 +283,7 @@ mod tests {
     /// a pixel every 5 frames times her length over the picture's, the way her bow points (west at turn 0).
     #[test]
     fn her_water_is_left_behind_as_she_sails() {
-        let k = 26.3 / 8.;
+        let k = 26.04 / 8.;
         let speed = 60. / BOAT_FRAMES_PER_PIXEL as f32 / TILE as f32 * k;
         for (turn, way) in [(0., -1.0_f32), (std::f32::consts::PI, 1.)] {
             let going = trailing(wake_effect([41., -1.5, 25.], turn, -0.5), turn, k).going;
@@ -291,14 +291,18 @@ mod tests {
         }
     }
 
-    /// Let's Go's confetti falls over the water between her and the quay the player stands on, and stays there as she goes.
+    /// Let's Go's endless confetti (TickerTape01; 02 plays only in its last shot, once): 10 astern of her water's place at rest,
+    /// 7.75 out from her middle line to the quay the player stands on, 6 over the sea, at size 1.5.
     #[test]
     fn confetti_falls_between_her_and_the_quay() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
         for (player_z, side) in [(13., -1.0_f32), (37., 1.)] {
-            let confetti = confetti_effect(ship, sea, player_z);
-            assert_eq!((confetti.name.as_str(), confetti.going), ("ev0440_TickerTape02", [0.; 3]));
-            assert_eq!(confetti.at, [41., sea + CONFETTI_OVER_SEA, 25. + side * CONFETTI_OUT]);
+            for (turn, way) in [(0., 1.0_f32), (std::f32::consts::PI, -1.)] {
+                let confetti = confetti_effect(ship, turn, sea, player_z);
+                assert_eq!((confetti.name.as_str(), confetti.going, confetti.scale, confetti.later), ("ev0440_TickerTape01", [0.; 3], [1.5; 3], 0.));
+                let want = [41. + way * 3.215, sea + 6., 25. + side * 7.75];
+                assert!(confetti.at.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-3), "{:?} {want:?}", confetti.at);
+            }
         }
     }
 
@@ -343,22 +347,53 @@ mod tests {
     fn file_s_rows() -> std::collections::HashMap<String, crate::made_move::Made> {
         let picture = r#"{"file":"pictures/p.png","across":1,"down":1,"frames":1}"#;
         let sheet = |name: &str, z: i32, lean: f32| format!(r#"{{"name":"{name}","delay":0,"duration":1,"count":1,"every":30,"life":100,"size":[2100,500,200],"follows":true,"draw":"own","rotation":3.1416,"path":[[0,1050,-60,{z}]],"tilt":[{lean},0,0],"plane":[{lean},0,0],"endless":true,"picture":{picture}}}"#);
-        let water = format!(r#"{{"name":"water_back","delay":0,"duration":30,"count":1,"every":30,"life":200,"size":[200,200,200],"push":3,"direction":[1,0.3,0],"radius":[65,50,20],"position_random":30,"follows":true,"fall":[0,-0.02,0],"blend":"over","bright":1.4,"shape":"line_z","line":[700,0],"line_parts":8,"alpha":[[0,0],[0.5,0.2381],[1,0]],"path":[[0,2100,-90,0]],"loop":true,"picture":{picture}}}"#);
-        crate::world_effects::parse(&format!(r#"{{"effects":{{"{WAKE_EFFECT}":{{"emitters":[{},{},{water}]}}}}}}"#, sheet("teri_R", -380, -0.6109), sheet("teri_L", 380, 0.6109)))
+        // (the maker's own rows, their pictures one stand-in)
+        let water = r#"{"name":"water_back","delay":0,"duration":30,"count":8.0,"every":30,"life":200,"life_random":0.5,"size":[200.0,200.0,200.0],"size_random":[0.2,0.2,0.2],"speed":0.0,"push":3.0,"direction":[1.0,0.3,0.0],"radius":[65.0,50.0,20.0],"position_random":30.0,"follows":true,"fall":[0.0,-0.02,0.0],"blend":"over","bright":1.4,"shape":"line_z","arc":1.0472,"arc_from":-0.5236,"line":[700.0,0.0],"line_parts":8,"line_every":8.0,"turn_random":6.2832,"colour":[[0.03,0.8254,0.8753,1.0],[0.39,0.7222,0.9206,1.0]],"alpha":[[0.0,0.0],[0.5,0.2381],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.96,0.96,0.96],[0.2,1.16,1.16,1.16],[0.44,1.3,1.3,1.3],[0.71,1.41,1.41,1.41],[1.0,1.47,1.47,1.47]],"colour_2":[[0.0,0.7381,0.9002,1.0]],"combine":"mix","mix":true,"fall_whole":true,"path":[[0,2100.0,-90.0,0.0]],"loop":true,"soft":1.0,"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}"#;
+        let splashes = r#"{"name":"water_R__Copy1","delay":0,"duration":10,"count":8.0,"every":10,"life":100,"life_random":0.3,"size":[200.0,200.0,200.0],"size_random":[0.6,0.6,0.6],"speed":0.0,"push":2.0,"direction":[1.0,0.3,-0.2],"radius":[65.0,50.0,20.0],"position_random":30.0,"follows":true,"fall":[0.0,-0.02,0.0],"blend":"over","bright":1.4,"shape":"line_z","arc":1.0472,"arc_from":-0.5236,"line":[1500.0,0.0],"line_parts":8,"line_every":8.0,"turn_random":6.2832,"colour":[[0.03,0.8254,0.8753,1.0],[0.39,0.8175,0.9478,1.0]],"alpha":[[0.0,0.46],[0.11,1.0],[0.29,0.3455],[0.66,0.0],[1.0,0.0]],"alpha_2":[[0.0,1.0]],"grow":[[0.0,0.96,0.96,0.96],[0.2,1.16,1.16,1.16],[0.44,1.3,1.3,1.3],[0.71,1.41,1.41,1.41],[1.0,1.47,1.47,1.47]],"colour_2":[[0.0,0.6825,0.8791,1.0]],"combine":"mix","mix":true,"fall_whole":true,"path":[[0,1100.0,-60.0,-460.0]],"tilt":[0.0,1.5708,0.0],"loop":true,"soft":1.0,"picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}"#;
+        crate::world_effects::parse(&format!(r#"{{"effects":{{"{WAKE_EFFECT}":{{"emitters":[{},{},{water},{splashes}]}}}}}}"#, sheet("teri_R", -380, -0.6109), sheet("teri_L", 380, 0.6109)))
     }
 
-    /// BUG-5e1a7bb5: FireRed draws a wake behind her as she leaves; the file's water astern lies 0.4 under the sea at a quarter of its
-    /// cover and was never seen.
+    /// Her water as she sails: its place at her middle, left behind at her speed by her model's length.
+    fn sailing(ship: [f32; 3], sea: f32) -> crate::world_effects::Placed {
+        trailing(wake_effect(ship, 0., sea), 0., 26.04 / 8.)
+    }
+
+    /// BUG-5e1a7bb5 (design/anne-mist-design-1231.md, rule 5): her trail lies ON the sea, as FireRed's wake does: from 2 to 8
+    /// cells astern and 4.5 to either side white covers a quarter to a half of it, from 2 s after she starts.
     #[test]
-    fn a_wake_astern_of_her_is_seen_from_the_quay() {
+    fn her_trail_lies_on_the_sea() {
         let (ship, sea) = ([41., -1.5, 25.], -0.5);
-        let wake = wake_effect(ship, 0., sea);
         let made = file_s_rows();
-        for secs in [4., 6., 9.] {
-            let seen: Vec<(f32, f32)> = crate::world_effects::sprites(&made[WAKE_EFFECT], secs, &wake).iter()
-                .filter(|s| s.pos[0] - ship[0] > 13.).map(|s| (s.pos[1] - sea, s.rgba[3])).collect();
-            assert!(seen.iter().filter(|(over, cover)| *over >= -0.2 && *cover >= 0.35).count() >= 2, "at {secs} s (over the sea, cover): {seen:?}");
+        let place = sailing(ship, sea);
+        for secs in [3., 6., 10.] {
+            let (mut cover, mut seen) = (0., 0);
+            for s in crate::world_effects::sprites(&made[WAKE_EFFECT], secs, &place) {
+                let e = &made[WAKE_EFFECT].files[&s.file][s.emitter];
+                if e.name != "water_back" {
+                    continue;
+                }
+                assert!(e.draw == "flat" && e.soft.is_none(), "{} {:?}", e.draw, e.soft);
+                assert!((0.05..=0.35).contains(&(s.pos[1] - sea)), "at {secs}: {} over the sea", s.pos[1] - sea);
+                let astern = s.pos[0] - (ship[0] + 13.);
+                if (2. ..8.).contains(&astern) && (s.pos[2] - ship[2]).abs() <= 4.5 {
+                    cover += s.rgba[3] * s.size[0] * s.size[0] * 0.028;
+                    seen += 1;
+                }
+            }
+            assert!((0.25..=0.5).contains(&(cover / 54.)), "at {secs} s: {} of the sea by {seen} cards", cover / 54.);
         }
+    }
+
+    /// Her splashes fire as often as their file says (ten times that was the SEAGALLOP's, at 34 cells a second): about 70 alive,
+    /// none inside her plates.
+    #[test]
+    fn her_splashes_keep_the_file_s_rate() {
+        let (ship, sea) = ([41., -1.5, 25.], -0.5);
+        let made = file_s_rows();
+        let splashes: Vec<_> = crate::world_effects::sprites(&made[WAKE_EFFECT], 6., &sailing(ship, sea)).into_iter()
+            .filter(|s| made[WAKE_EFFECT].files[&s.file][s.emitter].name == "water_R__Copy1").collect();
+        assert!((50..=90).contains(&splashes.len()), "{}", splashes.len());
+        assert!(splashes.iter().all(|s| (s.pos[2] - ship[2]).abs() >= 4.9), "{:?}", splashes.iter().map(|s| s.pos[2] - ship[2]).fold(9., f32::min));
     }
 
     /// A camera on the player puts a boat on the player's own tile at the screen's middle and each tile to its right 16 pixels on.

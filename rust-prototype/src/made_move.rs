@@ -9848,6 +9848,18 @@ mod born_between_two_sizes_tests {
         assert!(between.iter().any(|s| (s - between[0]).abs() > 0.01 * whole), "each its own: {between:?}");
         assert_eq!(between, sizes(r#","size_birth_low":[[0,0.6],[1,0.6]]"#, 20.), "and keeps it");
     }
+
+    /// BUG-5e1a7bb5: a set that leaves its particles fires oftener by its speed (0.1125 m a frame in its own size for each
+    /// time, 1 to 10): the SEAGALLOP's ten times stays, the S.S. ANNE's is once; a row may say its own.
+    #[test]
+    fn a_set_left_behind_fires_oftener_by_its_speed() {
+        let of = |going: f32, more: &str| {
+            let made = Made::parse(&format!(r#"{{"format":1,"move":{{"rate":60,"end":1000,"steps":[{{"at":0,"to":900,"do":"particle","handle":1,"file":"f"}}]}},"files":{{"f":[{{"count":1,"every":30,"duration":900,"life":600,"size":[10,10,10]{more}}}]}}}}"#)).expect("reads");
+            made.sprites_stood(299., &Stood::default().left([going, 0., 0.]), |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len()
+        };
+        assert_eq!((of(1.125, ""), of(0.041, ""), of(0.041, r#","left_often":10"#)), (100, 10, 100));
+    }
+
 }
 
 #[cfg(test)]
