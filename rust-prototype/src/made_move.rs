@@ -8638,7 +8638,8 @@ mod tests {
             let got = [15., 30., 45.].map(|age| off(&m, age));
             assert!(got.iter().zip(far).all(|(a, b)| (a - b).abs() < 0.1), "{more}: {got:?}");
         }
-        let out = of(r#","orbit_out":0.1"#);
+        let mut out = of(r#","orbit_out":0.1"#);
+        out.steps[0].to = 60.;      // a Let's Go step past its end draws nothing: the set stands over every age asked
         assert!((1..=60).all(|age| off(&out, age as f32) > 4.9), "never under 5");
     }
 
