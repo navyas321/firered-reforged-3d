@@ -112,6 +112,47 @@ pub fn wake(ship: [f32; 3], turn: f32, sea: f32) -> [crate::world_effects::Place
     })
 }
 
+/// How wide the torn foam round her hull lies, cells.
+pub const FOAM_WIDE: f32 = 0.33;
+/// Her waterline as the model has it at the ferry's size (`thing_liner` cut at height 0): the bow's point, then the half width at
+/// each x going aft to her flat stern.
+const BOW: f32 = -1.705;
+const WATERLINE: [[f32; 2]; 12] = [[-1.41, 0.29], [-1.11, 0.415], [-0.81, 0.515], [-0.52, 0.56], [-0.22, 0.555], [0.08, 0.56], [0.37, 0.56],
+    [0.67, 0.56], [0.97, 0.56], [1.27, 0.56], [1.56, 0.555], [1.86, 0.555]];
+
+/// The strip of foam round her hull in her own place (bow west), facing up: pairs of a point on her waterline and one
+/// `FOAM_WIDE` outward, with the harbour strip's picture coordinates (0.69 a cell along; 0.85 at the hull, 0.15 outward).
+pub fn hull_foam() -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    let mut line = vec![[BOW, 0.]];
+    line.extend(WATERLINE);
+    line.extend(WATERLINE.iter().rev().map(|&[x, z]| [x, -z]));
+    let n = line.len();
+    // The outward way of the edge from point `i`.
+    let edge = |i: usize| {
+        let (a, b) = (line[i % n], line[(i + 1) % n]);
+        let (x, z) = (b[0] - a[0], b[1] - a[1]);
+        let long = x.hypot(z);
+        [-z / long, x / long]
+    };
+    let (mut pos, mut uv, mut idx, mut along) = (Vec::new(), Vec::new(), Vec::new(), 0.);
+    for k in 0..=n {
+        let (p, before, after) = (line[k % n], edge(k + n - 1), edge(k));
+        if k > 0 {
+            along += (p[0] - line[k - 1][0]).hypot(p[1] - line[k - 1][1]);
+        }
+        let wide = FOAM_WIDE / (1. + before[0] * after[0] + before[1] * after[1]);
+        pos.push([p[0], 0., p[1]]);
+        pos.push([p[0] + (before[0] + after[0]) * wide, 0., p[1] + (before[1] + after[1]) * wide]);
+        uv.push([along * 0.69, 0.85]);
+        uv.push([along * 0.69, 0.15]);
+    }
+    for k in 0..n as u32 {
+        let i = 2 * k;
+        idx.extend([i, i + 3, i + 2, i, i + 1, i + 3]);
+    }
+    (pos, uv, idx)
+}
+
 /// How black the screen is at frame `frame` of the scene: from black as it opens, to black over the last frames.
 pub fn blackness(frame: u32) -> f32 {
     let opening = 1. - frame as f32 / FADE_FRAMES as f32;
@@ -361,4 +402,29 @@ mod tests {
             assert!((going[0] - speed).abs() < 0.01 && going[1] == 0. && going[2].abs() < 0.01, "east {east}: {going:?} against {speed}");
         }
     }
+
+    /// BUG-5e1a7c7d step 3: torn foam lies all round her at the waterline, as the harbour's own strip lies on a quay: the
+    /// picture's 0.85 against the hull, its 0.15 a third of a cell out, 0.69 of it to a cell along.
+    #[test]
+    fn a_strip_of_foam_lies_all_round_her_hull() {
+        let (pos, uv, idx) = hull_foam();
+        assert!(pos.len() == uv.len() && pos.len() % 2 == 0 && idx.len() == (pos.len() - 2) * 3);
+        for (k, pair) in pos.chunks(2).enumerate() {
+            let (inner, outer) = (pair[0], pair[1]);
+            assert!(inner[1] == 0. && outer[1] == 0. && (uv[2 * k][1], uv[2 * k + 1][1]) == (0.85, 0.15));
+            let out = (outer[0] - inner[0]).hypot(outer[2] - inner[2]);
+            assert!(out >= FOAM_WIDE - 1e-4 && out <= FOAM_WIDE * 1.5, "at {k}: {out}");
+            assert!(outer[2].abs() >= inner[2].abs() - 1e-4 && inner[2].abs() <= 0.57, "outward, on her waterline: {pair:?}");
+        }
+        // (closed: the last pair is the first again, its picture gone on)
+        let n = pos.len();
+        assert!(pos[n - 2] == pos[0] && pos[n - 1] == pos[1] && uv[n - 2][0] > 5.);
+        let (bow, stern) = (pos.iter().map(|p| p[0]).fold(0., f32::min), pos.iter().map(|p| p[0]).fold(0., f32::max));
+        assert!(bow < -1.9 && stern > 2.1, "past her bow and her stern: {bow} to {stern}");
+        for t in idx.chunks(3) {
+            let [a, b, c] = [pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]];
+            assert!((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0., "facing up: {a:?} {b:?} {c:?}");
+        }
+    }
+
 }

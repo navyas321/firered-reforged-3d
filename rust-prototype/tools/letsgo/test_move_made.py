@@ -3160,3 +3160,25 @@ def test_a_shifted_emitters_second_places_follow_the_pictures_that_change_places
         e = {'shift': [0.3, 0.3], 'second_places': list(told)}
         made.shifted(e, pictures[1], pictures[0])
         assert e['picture']['file'] == 'pictures/shock.png' and e['second_places'] == want
+
+
+def test_a_mesh_picture_turned_half_round_at_its_start_lies_light_at_the_rings_outer_rim():
+    """BUG-5e1a7cb9, GLARE's rings (ew137_eye `ring`): the program turns the place about the picture's middle first, then lays it
+    times and from its start, slid. Dropped, the ramp's light lay inside the band: a filled pink haze for two thin circles."""
+    from moves import made
+    # the ramp of fxpt_0_mask003_m's alpha down the picture, every twentieth
+    ramp = [0, 0, 0, .01, .02, .03, .05, .08, .12, .16, .22, .29, .36, .44, .53, .62, .71, .79, .87, .96, 1]
+
+    def alpha(place):
+        at = min(max(place, 0.0), 1.0) * 20
+        lo = min(int(at), 19)
+        return ramp[lo] + (ramp[lo + 1] - ramp[lo]) * (at - lo)
+
+    e = {'mesh': {}, 'picture': {}, 'slide': [[1.0, 1.0, 0.0, -0.05], [1.0, 1.0, 0.0, 0.0]], 'places': [{'turn': [0.0, 3.14159, 0.0], 'at': [0.0, -0.39], 'slide': [0.0, 0.05]}]}
+    made.wear(e, [{'slot': 0, 'file': 'p', 'wrap': ['clamp', 'clamp']}])
+    (_across, down, _x, slid), (_from_x, start) = e['slide'][0], e['slide_at'][0]
+    # the ring's own places: the outer rim reads 0.01 down the picture, half way in 0.75, the inner rim 0.98
+    seen = [[round(alpha(v * down + start + slid * age), 2) for v in (0.01, 0.75, 0.98)] for age in (6, 12)]
+    for got, want in zip(seen, ([1.0, 0.07, 0.0], [0.67, 0.0, 0.0])):
+        assert all(abs(a - b) <= 0.05 for a, b in zip(got, want)), (seen, e)
+    assert e['slide'][0][0] == -1.0 and e['slide_at'][0][0] == 1.0, 'across as well: half round'

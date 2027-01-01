@@ -1795,7 +1795,7 @@ pub(super) fn record_made_water(
             let placed_sea = m.extension.p.glass_edge.w > 0.5;
             // (a harbour is lit as a room, so its sheet is not placed by the world, and it is still the sea the crossing wears:
             // BUG-5e1a7c7d)
-            if placed_sea || open.contains(at) && m.extension.p.flags & F_OWN_WATER != 0 {
+            if wears_the_crossing(placed_sea, open.contains(at), m.extension.p.flags, m.extension.p.kind) {
                 note_zone_water(&mut made, zone, h, m.extension.p.kind);
             }
             // the sheet's heights and the cells it covers, for the sea laid past the zone's edge and the bed under it (which also
@@ -1830,6 +1830,11 @@ pub(super) fn record_made_water(
         }
     }
 }
+/// Whether a zone's water is noted for the sea past its edge and the crossing: a sheet placed by the world, or under a zone's
+/// open sky its own sheet or its torn strip.
+fn wears_the_crossing(placed_sea: bool, open: bool, flags: u32, kind: u32) -> bool {
+    placed_sea || open && (flags & F_OWN_WATER != 0 || kind == KIND_WAVE)
+}
 /// Whether the piece of this `zone_scene::Stood` key stands at its zone's origin.
 fn at_zone_origin(stood: &str) -> bool {
     let parts: Vec<&str> = stood.split(' ').collect();
@@ -1843,6 +1848,10 @@ pub(super) fn note_zone_water(made: &mut MadeWater, stood: &str, field: &Handle<
     let parts: Vec<&str> = stood.split(' ').collect();
     if kind == KIND_WATER && at_zone_origin(stood) {
         made.sea.entry(parts[0].to_string()).or_insert_with(|| field.clone());
+    }
+    // (its torn strip, for the SEAGALLOP's hull: BUG-5e1a7c7d)
+    if kind == KIND_WAVE && at_zone_origin(stood) {
+        made.foam.entry(parts[0].to_string()).or_insert_with(|| field.clone());
     }
 }
 
@@ -6731,6 +6740,22 @@ mod made_water_look_tests {
         assert_eq!(made.bed_of("route22"), Some(&s), "the bed's plain material is its look");
         assert_eq!(made.sea_of("route22"), Some(&f));
         assert!(made.sea_of("route20").is_none() && made.bed_of("route20").is_none(), "the ground file of a map notes nothing");
+    }
+
+    /// BUG-5e1a7c7d step 3: the SEAGALLOP's hull wears the torn strip of the harbour it leaves (`wave_com`, kind 6, at the
+    /// zone's origin), which lies in the world as the zone's sheet does and holds no water of its own.
+    #[test]
+    fn a_harbour_s_torn_strip_is_noted_for_the_crossing() {
+        let mut made = MadeWater::default();
+        let f = Handle::<FieldMaterial>::default();
+        let origin = firered_native_prototype::world_zone::placed([0.; 3]);
+        let stood = format!("two_island_harbor pieces/a.glb {:.3} {:.3} {:.3}", origin[0], origin[1], origin[2]);
+        note_zone_water(&mut made, &stood, &f, KIND_WAVE);
+        assert_eq!(made.foam_of("two_island_harbor"), Some(&f));
+        assert!(made.sea_of("two_island_harbor").is_none(), "the strip is not the sheet's look");
+        assert!(wears_the_crossing(false, true, 0, KIND_WAVE), "a harbour's strip, lit as a room");
+        assert!(wears_the_crossing(false, true, F_OWN_WATER, KIND_WATER) && wears_the_crossing(true, false, 0, KIND_WATER));
+        assert!(!wears_the_crossing(false, false, F_OWN_WATER, KIND_WATER) && !wears_the_crossing(false, true, 0, KIND_WATER));
     }
 
     /// water-edge-unmade-maps: a donor's foam strip is noted by its file's field material, a foam file's map is read from its name, and the donor's foam file is held with its water.
