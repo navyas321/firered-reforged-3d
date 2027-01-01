@@ -1,0 +1,7 @@
+{
+  "id": "cave-flights-have-steps",
+  "areas": ["altering_cave", "kindle_road_ember_spa", "mt_ember_ruby_path_b3f", "mt_ember_summit_path_2f", "navel_rock_base", "navel_rock_fork"],
+  "changes": "A flight of stairs in an added cave has Let's Go's stone steps",
+  "gains": "The stairs in MT. EMBER, NAVEL ROCK and ALTERING CAVE show their steps instead of a bare slope",
+  "at": "2.3.4"
+}
