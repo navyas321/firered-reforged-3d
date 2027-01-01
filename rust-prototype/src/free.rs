@@ -989,10 +989,11 @@ impl Controller {
             self.moving = true;
             return;
         }
-        // Task_BumpBoulder: he walks in place until the boulder has taken its step.
+        // Task_BumpBoulder: he walks in place until the boulder has taken its step. What has rolled out of his hands (the dock's
+        // truck, BUG-5e1a7cad) he stands and looks after.
         if game.pushing > 0 {
             game.tick(world, Input::default());
-            self.moving = true;
+            self.moving = game.pushing == 0 || crate::strength::push_pace(game).is_some();
             return;
         }
         game.ticks += 1;
