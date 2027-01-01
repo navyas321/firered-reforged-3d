@@ -4048,7 +4048,16 @@ impl Made {
             !m.pos.is_empty() && high - low < 1e-3
         });
         let born_mesh = (e.draw == "flat" && e.mesh.is_some()).then(|| if upright { turn3.or(Some([0.; 3])) } else { e.turn3.and(turn3) }).flatten().map(|[x, ny, _]| {
-            move |v: [f32; 3]| tilted(tilted(tilted(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]), [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.])
+            // One born by chance about z as well is turned about y (its spin with it), then z, then x (BUG-5e1a7c94: SKY
+            // ATTACK's rings tip up to 41 degrees; by the ring's vertex program).
+            let about_z = e.turn3.filter(|t| t[2][1] != 0.).map(|t| t[2][0] * (1. - t[2][1] * r(18)));
+            move |v: [f32; 3]| {
+                let laid = tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.]);
+                match about_z {
+                    Some(z) => tilted(tilted(tilted(laid, [0., turn - ny, 0.]), [0., 0., z]), [x, 0., 0.]),
+                    None => tilted(tilted(tilted(laid, [x, 0., 0.]), [0., -ny, 0.]), [0., turn, 0.]),
+                }
+            }
         });
         // A mesh lying flat in a set tipped out of the level rings the set's own z, the line its beam runs along, and then takes
         // the set's turn (SOLAR BEAM's rings round the foe: level they showed edge on, about the set's upright they lay along the
@@ -4355,6 +4364,10 @@ const PUSH_BACK: f32 = 0.18;
 fn screen_value(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
 }
+
+#[cfg(test)]
+#[path = "flat_mesh_turn_test.rs"]
+mod flat_mesh_turn_test;
 
 #[cfg(test)]
 #[path = "follower_drawn_test.rs"]
