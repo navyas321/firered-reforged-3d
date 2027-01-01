@@ -1084,14 +1084,14 @@ fn dressed(root: Entity, looks: &HashMap<String, Look>, children: &Query<&Childr
     })
 }
 
-/// A stage that is not whole after this many pictures takes the arena off all the same (about two seconds: a choice, no file says it).
-const STAGE_WAITS: u32 = 120;
+/// A stage that is not whole this long after the hide, by the move's own clock, takes the arena off all the same (a choice, no file
+/// says it: EARTHQUAKE's first hit sounds 1.25 s after its hide).
+const STAGE_WAIT_SECS: f32 = 0.5;
 
 /// Whether the arena has gone for a move's own stage.
-fn arena_leaves(gone: bool, parts_in: bool, waited: &mut u32, held: &mut Option<u32>, serial: u32) -> bool {
+fn arena_leaves(gone: bool, parts_in: bool, since_hide: f32, held: &mut Option<u32>, serial: u32) -> bool {
     // (the file hides it in the frame it names its stage's models, which are read from disk after that: BUG-c6de142b)
-    *waited = if gone && !parts_in && *held != Some(serial) { waited.saturating_add(1) } else { 0 };
-    let leaves = gone && (parts_in || *held == Some(serial) || *waited >= STAGE_WAITS);
+    let leaves = gone && (parts_in || *held == Some(serial) || since_hide >= STAGE_WAIT_SECS);
     *held = leaves.then_some(serial);
     leaves
 }
@@ -1550,14 +1550,18 @@ mod moves_stage_tests {
         assert!((unseen.translation - camera.translation).normalize().dot(*camera.forward()) > 0.999, "in the view, where it is made ready");
     }
 
-    /// A stage that cannot be made whole (a picture that never comes) still takes the arena off at the end of its waiting.
+    /// design/earthquake-dark-hold-1231.md C: a stage that cannot be made whole lets the arena go 0.5 s of the move's own clock after
+    /// the hide, however many pictures that is (EARTHQUAKE hid at step 20 of 60 a second; BULLDOZE at 6 of 30).
     #[test]
-    fn a_stage_that_never_stands_lets_the_arena_go_after_120_pictures_a_choice() {
-        let (mut held, mut waited) = (None, 0);
-        let leaves = (0..STAGE_WAITS + 1).map(|_| arena_leaves(true, false, &mut waited, &mut held, 1)).collect::<Vec<_>>();
-        assert_eq!((leaves.iter().position(|l| *l), leaves.last()), (Some(STAGE_WAITS as usize - 1), Some(&true)));
-        assert!(!arena_leaves(false, false, &mut waited, &mut held, 1), "the file brings the arena back");
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
+    fn a_stage_that_never_stands_lets_the_arena_go_after_half_a_second_of_the_move() {
+        for (rate, hide, stays, goes) in [(60, 20, 49., 50.), (30, 6, 20., 21.)] {
+            let m = made_move::Made::parse(&format!(r#"{{"format":1,"move":{{"rate":{rate},"end":90,"steps":[{{"at":{hide},"to":{hide},"do":"background","visible":0}}]}},"files":{{}}}}"#)).expect("the made-up move reads");
+            let mut held = None;
+            assert!(!arena_leaves(true, false, m.secs_since_the_hide(stays), &mut held, 1), "{rate}");
+            assert!(arena_leaves(true, false, m.secs_since_the_hide(goes), &mut held, 1), "{rate}");
+            assert!(!arena_leaves(false, false, m.secs_since_the_hide(goes), &mut held, 1), "the file brings the arena back");
+            assert!(!arena_leaves(true, false, 0., &mut held, 2), "the next look waits again");
+        }
     }
 
     /// BUG-c6de142b: the arena left as soon as the file hid it, some pictures ahead of the move's own floor, and the bare blue sky
@@ -1577,12 +1581,12 @@ mod moves_stage_tests {
 
     #[test]
     fn the_arena_stays_until_the_moves_stage_can_stand() {
-        let (mut held, mut waited) = (None, 0);
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 1), "the floor is not there yet");
-        assert!(arena_leaves(true, true, &mut waited, &mut held, 1), "it is");
-        assert!(arena_leaves(true, false, &mut waited, &mut held, 1), "a part that comes later");
-        assert!(!arena_leaves(false, true, &mut waited, &mut held, 1), "the file brings the arena back");
-        assert!(!arena_leaves(true, false, &mut waited, &mut held, 2), "the next look waits again");
+        let mut held = None;
+        assert!(!arena_leaves(true, false, 0., &mut held, 1), "the floor is not there yet");
+        assert!(arena_leaves(true, true, 0., &mut held, 1), "it is");
+        assert!(arena_leaves(true, false, 0., &mut held, 1), "a part that comes later");
+        assert!(!arena_leaves(false, true, 0., &mut held, 1), "the file brings the arena back");
+        assert!(!arena_leaves(true, false, 0., &mut held, 2), "the next look waits again");
     }
 
     /// EARTHQUAKE still began with five pictures of bare blue: the floor's meshes were in the world and not yet on the screen (its
@@ -2105,7 +2109,7 @@ pub(super) fn draw(
     // The models' motions; where things stand and how large their meshes are; those watching whom a move's model has passed through.
     (mut graphs, solid, mut passed): (ResMut<Assets<AnimationGraph>>, Query<(&GlobalTransform, Option<&Aabb>)>, Local<Passed>),
     // The Pokemon, and their models' own points by name.
-    (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
+    (mut pokemon, parts, bones, meshes_up, mut left, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
     move_stage.0 = false;
     if !screen.active {
@@ -2323,7 +2327,11 @@ pub(super) fn draw(
         _ => (42_f32.to_radians(), 16. / 9.),
     };
     // The effect models: one entity each while its step holds it, its own animation held by `pose`.
-    let up_now = m.models_stood(frame, &held.placed, anchor);
+    let mut up_now = m.models_stood(frame, &held.placed, anchor);
+    // The move's own ground, ahead of its step: waited for with the rest, and drawn too small to see until its step comes.
+    let early: Vec<made_move::Model> = m.stage_ahead(frame, &held.placed, anchor).into_iter().filter(|s| !up_now.iter().any(|n| n.handle == s.handle && n.file == s.file)).collect();
+    let early_handles: Vec<u32> = early.iter().map(|s| s.handle).collect();
+    up_now.extend(early);
     // Those whose step is about to begin, as they will stand then: spawned unseen (BUG-5e1a7c4a).
     let mut coming: Vec<made_move::Model> = m.model_begins(frame, MODELS_AHEAD_SECS).into_iter().flat_map(|at| m.models_stood(at, &held.placed, anchor)).collect();
     coming.retain(|s| !up_now.iter().any(|n| n.handle == s.handle && n.file == s.file));
@@ -2340,9 +2348,10 @@ pub(super) fn draw(
     };
     let in_the_world = up_now.iter().all(|s| models_up.iter().any(|(e, was, _)| was.handle == s.handle && was.file == s.file && parts.iter_descendants(e).any(|d| meshes_up.contains(d)) && dressed(e, &was.looks, &parts, &awaiting, &own, &glows, &images, &server)));
     let on_screen = stage_drawn(in_the_world, pipelines.is_none_or(|p| p.0), &mut in_since, card.as_deref().copied().unwrap_or_default());
-    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, &mut stage_waited, &mut left, look.serial);
+    move_stage.0 = arena_leaves(stage.arena_gone, on_screen, m.secs_since_the_hide(frame), &mut left, look.serial);
     for (ahead, s) in up_now.into_iter().map(|s| (false, s)).chain(coming.into_iter().map(|s| (true, s))) {
-        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage, move_stage.0, &camera.0);
+        let unseen = !ahead && early_handles.contains(&s.handle);
+        let place = until_the_arena_leaves(model_place(&s, &camera.0, fov), stage.own_stage || unseen, move_stage.0 && !unseen, &camera.0);
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((entity, mut was, mut transform)) => {
                 c.entity(entity).try_insert(made_light::Lit(s.light));

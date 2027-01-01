@@ -1234,6 +1234,10 @@ fn own_ground(file: &str) -> bool {
     file.contains("floor") || file.contains("earth")
 }
 
+/// How long ahead of its step a move's own ground is made ready (the film needed 5 pictures from asking to standing; 0.3 s is 9 at
+/// 30 a second).
+const STAGE_AHEAD_SECS: f32 = 0.3;
+
 /// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
@@ -2517,6 +2521,30 @@ impl Made {
         };
         let dark = |at: f32| self.steps.iter().rev().find(|s| s.what == "background" && s.at <= at).is_some_and(|s| s.visible == 0);
         self.steps.iter().find(|s| s.what == "move_pos" && upright(0, s.at) && upright(1, s.at) && dark(s.at)).map(|s| s.at)
+    }
+
+    /// The models of a move's own ground that begin within `STAGE_AHEAD_SECS`, as they will stand then, where the move hides the
+    /// arena: made ready ahead of the dark (design/earthquake-dark-hold-1231.md A).
+    pub fn stage_ahead(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
+        if !self.steps.iter().any(|s| s.what == "background" && s.visible == 0) {
+            return Vec::new();
+        }
+        let ahead = STAGE_AHEAD_SECS * self.rate;
+        self.steps.iter().filter(|s| s.what == "model" && own_ground(&s.file) && frame < s.at && frame >= (s.at - ahead).max(0.))
+            .flat_map(|s| self.models_stood(s.at, stood, &anchor).into_iter().filter(|m| m.handle == s.handle)).collect()
+    }
+
+    /// Seconds of the move's own clock since the file last hid the arena; 0 where it has not, or has brought it back.
+    pub fn secs_since_the_hide(&self, frame: f32) -> f32 {
+        let hid = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0);
+        hid.map_or(0., |s| (frame - s.at) / self.rate)
+    }
+
+    /// Whether the arena is hidden now and the move puts ground of its own there before it brings the arena back.
+    pub fn hidden_for_its_ground(&self, frame: f32) -> bool {
+        let Some(hid) = self.steps.iter().rev().find(|s| s.what == "background" && s.at <= frame).filter(|s| s.visible == 0) else { return false };
+        let back = self.steps.iter().find(|s| s.what == "background" && s.visible != 0 && s.at > hid.at).map_or(f32::MAX, |s| s.at);
+        self.steps.iter().any(|s| s.what == "model" && own_ground(&s.file) && s.at < back && s.to >= hid.at)
     }
 
     /// The colour that covered the whole view as the file hid the arena (a `fade_out` that ran its full way), by `frame`.

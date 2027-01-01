@@ -248,7 +248,7 @@ pub(super) struct Last {
 
 /// The dark the file hid the arena under, held while its own stage is not yet in view.
 fn dark_until_the_stage(out: &mut move_tasks::Out, made: &firered_native_prototype::made_move::Made, frame: f32, arena_left: bool) {
-    if arena_left || !made.stage(frame, |_, _| firered_native_prototype::made_move::Anchor { pos: [0.; 3], yaw: 0. }).own_stage {
+    if arena_left || !made.hidden_for_its_ground(frame) {
         return;
     }
     if let Some(dark) = made.dark_at_the_hide(frame) {
@@ -967,6 +967,34 @@ mod tests {
         assert_eq!(tint("ew089_floor.gfbmdl", 40., true).0, 0., "in view");
         assert_eq!(tint("ew089_floor.gfbmdl", 5., false).0, 0., "the arena not yet hidden");
         assert!(tint("ew089_rock.gfbmdl", 40., false).1, "a move with no ground of its own keeps its black behind the Pokemon");
+    }
+
+    /// design/earthquake-dark-hold-1231.md (BUG-5e1a7c13): the floor is made ready 0.3 s ahead of its step, and the black holds from
+    /// the hide until the arena has left, where the floor comes a step or two after the hide too (FISSURE, SEISMIC TOSS).
+    #[test]
+    fn the_floor_is_asked_ahead_and_the_dark_holds_from_the_hide() {
+        use bevy::prelude::Vec3;
+        use firered_native_prototype::made_move::{Anchor, Made, Stood};
+        let made = |rate: u32, model: &str, from: u32, hide: u32, floor: u32| Made::parse(&format!(r#"{{"format":1,"move":{{"game":"letsgo","rate":{rate},"end":245,"steps":[{{"at":{from},"to":{hide},"do":"fade_out","colour":[0,0,0],"alpha":255}},{{"at":{hide},"to":{hide},"do":"background","visible":0}},{{"at":{hide},"to":{},"do":"fade_in"}},{{"at":{floor},"to":212,"do":"model","handle":10,"file":"{model}"}}]}},"files":{{}},"models":{{"{model}":"models/floor.glb"}}}}"#, hide + 10)).expect("the made-up move reads");
+        let asked = |m: &Made, frame: f32| m.stage_ahead(frame, &Stood::default(), |_, _| Anchor { pos: [0.; 3], yaw: 0. }).len();
+        let quake = made(60, "ew089_floor.gfbmdl", 10, 20, 20);
+        assert_eq!([asked(&quake, 1.), asked(&quake, 2.), asked(&quake, 19.), asked(&quake, 20.)], [0, 1, 1, 0]);
+        let rock = made(60, "ew089_rock.gfbmdl", 10, 20, 20);
+        assert_eq!([asked(&rock, 2.), asked(&rock, 19.)], [0, 0], "no ground of its own");
+        assert_eq!(asked(&made(30, "ew523_earth.gfbmdl", 0, 6, 6), 0.), 1, "never before the move's first step");
+        let tint = |m: &Made, frame: f32, left: bool| {
+            let mut out = super::made_out(m, frame, [0, 1], [1.; super::move_tasks::SIDES], &[Vec3::ZERO; 4], false);
+            super::dark_until_the_stage(&mut out, m, frame, left);
+            (out.tint, out.tint_on_backdrop)
+        };
+        assert!((tint(&quake, 15., false).0[3] - 0.5).abs() < 0.01, "the file's own, half way");
+        for frame in [22., 30., 60.] {
+            assert_eq!(tint(&quake, frame, false), ([0., 0., 0., 1.], false), "{frame}");
+        }
+        assert!((tint(&quake, 22., true).0[3] - 0.8).abs() < 0.01);
+        assert_eq!(tint(&quake, 30., true).0[3], 0.);
+        let fissure = made(60, "ew090_floor.gfbmdl", 31, 38, 40);
+        assert_eq!(tint(&fissure, 39., false), ([0., 0., 0., 1.], false), "hidden two steps before its floor");
     }
 
     /// BUG-5e1a7c55: PERISH SONG dims its user and its foe by one word each (`tint`, `who` 0 and 1); aimed at its user, both
