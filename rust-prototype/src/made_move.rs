@@ -8406,26 +8406,28 @@ mod tests {
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
     }
 
-    /// BUG-5e1a7c4e: ease 2 runs fast first, ease 1 slow first.
+    /// BUG-5e1a7bb2, section 2 (design/move-easings-1231.md): 1 to 15 in threes (slow first, fast first, both ends), each three
+    /// steeper: sine, square, cube, fourth, fifth. 16 and up are not known and keep the smooth step.
     #[test]
-    fn ease_2_runs_fast_first_and_ease_1_slow_first() {
-        for (ease, k, done) in [(2, 0.5, 0.75), (1, 0.5, 0.25), (2, 0.25, 0.4375), (1, 0.25, 0.0625), (3, 0.5, 0.5), (2, 1., 1.), (1, 0., 0.)] {
-            assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}");
+    fn a_steps_ease_number_gives_its_curve() {
+        let half = std::f32::consts::FRAC_PI_2;
+        let near = |ease: u32, k: f32, done: f32| assert!((super::eased(ease, k) - done).abs() < 1e-5, "ease {ease} at {k}: {}", super::eased(ease, k));
+        near(0, 0.25, 0.25);
+        near(1, 0.25, 1. - (0.25 * half).cos());
+        near(2, 0.25, 0.382_683_4);
+        near(2, 0.5, std::f32::consts::FRAC_1_SQRT_2);
+        near(3, 0.25, 0.146_446_6);
+        for (ease, quarter, middle) in [(4, 0.0625, 0.25), (5, 0.4375, 0.75), (6, 0.125, 0.5), (7, 0.015625, 0.125), (8, 0.578125, 0.875),
+            (9, 0.0625, 0.5), (10, 0.00390625, 0.0625), (11, 0.683_593_75, 0.9375), (12, 0.03125, 0.5), (13, 0.0009765625, 0.03125),
+            (14, 0.762_695_3, 0.96875), (15, 0.015625, 0.5), (17, 0.15625, 0.5), (29, 0.15625, 0.5)]
+        {
+            near(ease, 0.25, quarter);
+            near(ease, 0.5, middle);
         }
-    }
-
-    #[test]
-    fn a_cameras_ease_8_runs_fast_first_and_ease_7_slow_first() {
-        let at = |ease, k| super::eased(ease, k);
-        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} is not {b}");
-        near(at(8, 0.25), 0.578125);
-        near(at(8, 0.5), 0.875);
-        near(at(7, 0.5), 0.125);
-        for other in [3, 5, 9] {
-            near(at(other, 0.5), 0.5);
-            near(at(other, 0.25), 0.15625);
+        for ease in 0..=30 {
+            near(ease, 0., 0.);
+            near(ease, 1., 1.);
         }
-        near(at(0, 0.25), 0.25);
     }
 
     #[test]
