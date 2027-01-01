@@ -826,10 +826,10 @@ fn parts_wanting(held: &HeldModels, id: &str, charging: bool) -> bool {
     !held.2.contains(&(id.to_string(), charging))
 }
 
-/// The moves whose particle parts are still to be drawn ahead, in their turn: the one in hand first (it may be one neither
-/// Pokemon holds), then those the two on the field hold.
-fn warm_order<'a>(looked: Option<(&'a String, bool)>, theirs: impl Iterator<Item = (&'a String, bool)> + 'a, done: &'a std::collections::HashSet<(String, bool)>) -> impl Iterator<Item = (&'a String, bool)> + 'a {
-    looked.into_iter().chain(theirs).filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
+/// The moves whose particle parts are still to be drawn ahead, in their turn: the one on now and those chosen first (they may
+/// be ones neither Pokemon holds), then those the Pokemon on the field hold.
+fn warm_order<'a>(looked: impl Iterator<Item = (&'a String, bool)> + 'a, theirs: impl Iterator<Item = (&'a String, bool)> + 'a, done: &'a std::collections::HashSet<(String, bool)>) -> impl Iterator<Item = (&'a String, bool)> + 'a {
+    looked.chain(theirs).filter(|(id, charging)| !done.contains(&((*id).clone(), *charging)))
 }
 
 /// No move is begun with a part missing that is still coming (as a battle's ground, BUG-5e1a7c72): a made move's look waits at its
@@ -926,7 +926,7 @@ pub(super) fn warm_particles(mut c: Commands, screen: Res<battle_screen::Screen>
         *made = Made::default();
         return;
     }
-    let looked = director.player.look.as_ref().map(|l| (&l.move_id, l.charging));
+    let looked = director.player.look.as_ref().map(|l| (&l.move_id, l.charging)).into_iter().chain(director.player.moves_to_come());
     let theirs = screen.battle.mons.iter().flat_map(|m| &m.moves).flat_map(|id| [(id, false), (id, true)]);
     let next = warm_order(looked, theirs, &done).find_map(|(id, charging)| Some((id.clone(), charging, made_move::plays(id, charging)?)));
     let Some((id, charging, move_made)) = next else { return };
@@ -1526,9 +1526,9 @@ mod moves_stage_tests {
     fn the_move_in_hand_has_its_parts_drawn_first_and_is_waited_for() {
         let (tackle, power) = ("MOVE_TACKLE".to_string(), "MOVE_SUPERPOWER".to_string());
         let mut done = std::collections::HashSet::new();
-        assert_eq!(warm_order(Some((&power, false)), [(&tackle, false)].into_iter(), &done).next(), Some((&power, false)), "the move in hand, though neither holds it");
+        assert_eq!(warm_order([(&power, false)].into_iter(), [(&tackle, false)].into_iter(), &done).next(), Some((&power, false)), "the move in hand, though neither holds it");
         done.insert((power.clone(), false));
-        assert_eq!(warm_order(Some((&power, false)), [(&tackle, false)].into_iter(), &done).next(), Some((&tackle, false)), "then theirs");
+        assert_eq!(warm_order([(&power, false)].into_iter(), [(&tackle, false)].into_iter(), &done).next(), Some((&tackle, false)), "then theirs");
         let mut held = HeldModels::default();
         assert!(parts_wanting(&held, "MOVE_SUPERPOWER", false), "not yet drawn: the look waits");
         held.2.insert((power.clone(), false));

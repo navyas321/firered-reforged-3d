@@ -2657,6 +2657,14 @@ impl Player {
             }
         }
     }
+    /// The moves this turn still has to show, as (the move, its charge): known from the choice on, ahead of their looks.
+    pub fn moves_to_come(&self) -> impl Iterator<Item = (&String, bool)> {
+        self.queue.iter().filter_map(|beat| match beat {
+            Beat::MoveLook { move_id, plays: true, charging, .. } => Some((move_id, *charging)),
+            _ => None,
+        })
+    }
+
     /// Advance by `dt` game seconds. `confirm` was just pressed; `held` is held. A choice ends `Choose`
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
