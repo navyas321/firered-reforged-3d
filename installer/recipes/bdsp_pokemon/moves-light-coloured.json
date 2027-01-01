@@ -1,0 +1,7 @@
+{
+  "id": "moves-light-coloured",
+  "areas": ["moves"],
+  "changes": "A Brilliant Diamond rock lit by a coloured ramp takes its three colours",
+  "gains": "Earth Power's slabs and flying rocks are amber where they glow",
+  "at": "2.3.3"
+}

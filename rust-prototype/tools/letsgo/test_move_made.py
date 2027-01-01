@@ -2113,6 +2113,46 @@ def test_a_light_table_read_past_its_end_is_wrapped_as_its_slot_says(tmp_path):
     assert read('repeat') == [253, 253, 0, 253, 253]
 
 
+def test_a_coloured_light_ramp_keeps_its_three_mixes(tmp_path):
+    """BUG-5e1a7c35 (EARTH POWER's slabs): Brilliant Diamond's `fxpt_0_lt801_n` is a coloured ramp, dark rock lit red-brown and
+    yellow, and the program reads it channel by channel. Such a light picture holds the three mixes, and what is added in alpha."""
+    from PIL import Image
+    ramp = Image.new('RGBA', (256, 1))
+    ramp.putdata([(x, x // 2, x // 4, 255) for x in range(256)])
+    ramp.save(tmp_path / 'ramp.png')
+    Image.new('RGBA', (256, 1), (100, 0, 0, 255)).save(tmp_path / 'fxpt_cmn_lt001_m.png')
+    got = made.light_picture({'file': 'ramp.png'}, {'file': 'fxpt_cmn_lt001_m.png'}, [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / got['file']) as img:
+        assert img.mode == 'RGBA' and img.getpixel((200, 0)) == (200, 100, 50, 50)
+    assert got['coloured']
+    # (a ramp of red alone is a number: as it was)
+    Image.new('RGBA', (256, 1), (90, 0, 0, 255)).save(tmp_path / 'red.png')
+    plain = made.light_picture({'file': 'red.png'}, None, [0.0, 0.5], str(tmp_path))
+    with Image.open(tmp_path / plain['file']) as img:
+        assert img.mode == 'RGB' and img.getpixel((200, 0)) == (90, 0, 0)
+    assert 'coloured' not in plain
+
+
+def test_earth_power_s_slab_takes_the_colour_of_its_ramp(tmp_path):
+    """design/earth-power-ramp-1231.md (D-2368): the ramp's three values where the slab reads it (turned away, in the middle, facing
+    the light) and the colour they make of the file's two, green over red 0.54, 0.69 and 1."""
+    from PIL import Image
+    points = [(103, 59, 63), (194, 156, 111), (255, 255, 255)]
+    ramp = Image.new('RGBA', (256, 1), (255, 255, 255, 255))
+    for x, value in zip((128, 160), points):
+        ramp.putpixel((x, 0), (*value, 255))
+    ramp.save(tmp_path / 'ramp.png')
+    got = made.light_picture({'file': 'ramp.png'}, None, [0.5, 0.0], str(tmp_path))
+    with Image.open(tmp_path / got['file']) as img:
+        mixes = [img.convert('RGBA').getpixel((x, 0))[:3] for x in (0, 32, 128)]
+    assert mixes == points
+    first, second = (0.08, 0.08, 0.08), (2.8284, 1.1785, 0.0)
+    colours = [[b + (a - b) * m / 255 for a, b, m in zip(first, second, mix)] for mix in mixes]
+    for colour, said in zip(colours, [(1.72, 0.92, 0.02), (0.74, 0.51, 0.03), (0.08, 0.08, 0.08)]):
+        assert colour == pytest.approx(said, abs=0.02)
+    assert [round(c[1] / c[0], 2) for c in colours] == pytest.approx([0.54, 0.69, 1.0], abs=0.015)
+
+
 def test_the_sounds_companion_record_draws_nothing():
     # 0x79 stands only beside a sound's cue, on its frame and track (18 of 18 in Let's Go's timelines): no picture, no place.
     move = {'steps': [{'do': 'sound', 'waves': ['made/sounds/lg-1.wav']}], 'unread': [{'code': '0x79', 'count': 1, 'frames': [58]}]}
