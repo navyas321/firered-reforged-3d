@@ -2660,13 +2660,21 @@ impl Made {
             }
             out.under[..3].iter_mut().for_each(|v| *v = screen_value(*v));
         }
-        // Brilliant Diamond lays its black veil over screen values; ours is laid over light: the alpha that leaves the same. A veil
-        // near black (PSYCH UP's night blue, 0.05) is the same: its colour adds next to nothing, and at its own alpha the scene
-        // showed through dull.
+        // Brilliant Diamond lays its veil over screen values; ours is laid over light: the alpha that leaves the same. A veil
+        // near black (PSYCH UP's night blue, 0.05) keeps its colour, which adds next to nothing; a dark colour (ENDURE's red,
+        // 0.2, BUG-5e1a7cb7) is also brought down so that over black it adds the file's alpha times its colour. A bright one
+        // (a channel over a half) is as the file says it.
         if self.screen {
             for veil in [&mut out.tint, &mut out.under] {
-                if veil[..3].iter().all(|&v| v <= 0.1) {
-                    veil[3] = 1. - (1. - veil[3].clamp(0., 1.)).powf(2.2);
+                let most = veil[0].max(veil[1]).max(veil[2]);
+                if most > 0.5 {
+                    continue;
+                }
+                let named = veil[3].clamp(0., 1.);
+                veil[3] = 1. - (1. - named).powf(2.2);
+                if most > 0.1 && veil[3] > 0. {
+                    let down = named / veil[3].powf(1. / 2.2);
+                    veil[..3].iter_mut().for_each(|v| *v *= down);
                 }
             }
         }
