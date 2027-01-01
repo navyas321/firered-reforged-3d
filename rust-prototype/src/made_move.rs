@@ -8964,6 +8964,16 @@ mod tests {
         assert!(close(&by, &[0., -0.8727, -1.5708]), "{by:?}");
     }
 
+    /// BUG-5e1a7ca4 (CROSS CHOP's hands, and the other meshes a clip turns): Brilliant Diamond's mesh that stands in its emitter's
+    /// frame turns with `tilt_over`, about three axes as about one. The maker says y and z turned over, a mesh's turn is told in
+    /// the file's own sense.
+    #[test]
+    fn a_brilliant_diamond_mesh_turns_as_its_clip_says() {
+        let m = brilliant(r#"{"draw":"mesh","count":1,"life":100,"size":[1,1,1],"follows":true,"tilt_frame":true,"tilt_over":[[0,-0.7854,-1.5708,-0.6283]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}"#);
+        let turned = m.sprites(10., nought)[0].turn3.expect("turned");
+        assert!(close(&turned, &[-0.7854, 1.5708, 0.6283]), "{turned:?}");
+    }
+
     #[test]
     fn a_fall_by_the_frame_is_summed_frame_by_frame() {
         let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":60,"size":[1,1,1],"drag":0.95{more}}}"#)).sprites(frame, nought)[0].pos[1];
