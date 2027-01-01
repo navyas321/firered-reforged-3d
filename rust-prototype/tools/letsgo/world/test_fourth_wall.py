@@ -311,7 +311,8 @@ def test_the_doorway_s_black_starts_at_the_wall_s_face_and_the_black_top_behind_
     black = [(p, n) for name, p, n in got if name.startswith('bm_')]
     sides = [p for p, n in black if abs(n[0]) > 0.9]
     assert sorted({round(c[0], 3) for p in sides for c in p}) == [2.004, 3.996], 'before the cut edge'
-    assert min(c[2] for p in sides for c in p) == pytest.approx(5.05), 'from the wall\'s face'
+    # (the made-up wall's front is 5.0; the black began at its deepest face, 5.05, until the front's rule: test_fourth_wall_door_sides.py)
+    assert min(c[2] for p in sides for c in p) == pytest.approx(5.0), 'from the wall\'s front'
     tops = [p for p, n in black if n[1] > 0.9]
     over_cap = [c[2] for p in tops if 1 - 1e-4 <= min(c[0] for c in p) and max(c[0] for c in p) <= 6 + 1e-4 for c in p]
     beside = [c[2] for p in tops if max(c[0] for c in p) <= 1 + 1e-4 for c in p]

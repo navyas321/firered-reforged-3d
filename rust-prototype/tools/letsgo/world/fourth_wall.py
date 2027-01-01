@@ -504,17 +504,42 @@ def add(data, zone, door_tall=DOOR):
         lay(black, [four[0], four[1], four[2]])
         lay(black, [four[0], four[2], four[3]])
 
-    # (the doorway's dark begins at the wall's own face, not before it, and its sides stand a hair into the opening, before the cut
-    # edge: BUG-5e1a7c5d, RED's HOME, a dotted pale line)
+    # each black side begins, at every height, at the wall's own front there, a hair inside the opening, and the ceiling at the front
+    # at door height (BUG-5e1a7c5d, VIRIDIAN: from the wall's deepest face a gap showed with a white wedge in it)
+    faces = [t for material, tris_ in new.items() if material != black for t in tris_ if all(c['NORMAL'][2] < -0.7 for c in t)]
+
+    def fronts(x0, x1, deepest, tall):
+        """[(from, to, z)] up a way out `tall` high: the nearest face of the laid wall within [x0, x1] at each height, `deepest` where none is."""
+        spans = []
+        for t in faces:
+            poly = clipped(clipped(t, 0, x0, 1), 0, x1, -1)
+            if len(poly) >= 3:
+                ys = [c['POSITION'][1] for c in poly]
+                spans.append((min(ys), max(ys), min(c['POSITION'][2] for c in poly)))
+        cuts = sorted({0, tall, *(y for low, high, _ in spans for y in (low, high) if 1e-3 < y < tall - 1e-3)})
+        out = []
+        for low, high in zip(cuts, cuts[1:]):
+            middle = (low + high) / 2
+            z = min((z for a, b, z in spans if a <= middle <= b), default=deepest)
+            if out and abs(out[-1][2] - z) < 1e-3:
+                out[-1] = (out[-1][0], high, out[-1][2])
+            else:
+                out.append((low, high, z))
+        return out
+
     for x, line in sorted(doors):
         tall, face = door_tall, line + over
         quad([(x + 1, 0, line + 1), (x, 0, line + 1), (x, tall, line + 1), (x + 1, tall, line + 1)], (0, 0, -1))
-        quad([(x, tall, face), (x + 1, tall, face), (x + 1, tall, line + 1), (x, tall, line + 1)], (0, -1, 0))
+        above = [z for a, b, z in fronts(x + 0.002, x + 0.998, face, tall + 0.004) if b > tall + 1e-3]
+        roof = above[-1] if above else face
+        quad([(x, tall, roof), (x + 1, tall, roof), (x + 1, tall, line + 1), (x, tall, line + 1)], (0, -1, 0))
         if (x - 1, line) not in doors:
-            quad([(x + UNDER, 0, line + 1), (x + UNDER, 0, face), (x + UNDER, tall, face), (x + UNDER, tall, line + 1)], (1, 0, 0))
+            for low, high, z in fronts(x - 0.004, x - 0.001, face, tall):
+                quad([(x + UNDER, low, line + 1), (x + UNDER, low, z), (x + UNDER, high, z), (x + UNDER, high, line + 1)], (1, 0, 0))
         if (x + 1, line) not in doors:
             end = x + 1 - UNDER
-            quad([(end, 0, face), (end, 0, line + 1), (end, tall, line + 1), (end, tall, face)], (-1, 0, 0))
+            for low, high, z in fronts(x + 1.001, x + 1.004, face, tall):
+                quad([(end, low, z), (end, low, line + 1), (end, high, line + 1), (end, high, z)], (-1, 0, 0))
     # the black over the wall begins behind the wall's own top, which showed through it where the two lay 0.004 apart
     caps = [t for material, tris_ in new.items() if material != black for t in tris_
             if all(c['NORMAL'][1] > 0.7 and c['POSITION'][1] >= height - 0.05 for c in t)]
