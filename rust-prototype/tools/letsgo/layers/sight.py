@@ -571,6 +571,32 @@ def _game(data):
     return _GAME[data]
 
 
+def seer(world, layer, zone, views, cache):
+    """(cell, ball) -> whether play's camera shows the one there in `layer`'s zone; True where nothing is drawn."""
+    rooms, view = {}, []
+
+    def room(form):      # the layout's drawn faces, loaded when the first cell is asked of it; None where nothing is drawn
+        if form not in rooms:
+            faces = list(cover(world, layer["zone"], cache, form))
+            for join in zone.get("joins", []) if form is None else []:
+                if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
+                    offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
+                    faces += [t + offset for t in cover(world, join["to"], cache)]
+            cells = zone if form is None else dict(zone, cells=zone["forms"][form]["cells"])
+            rooms[form] = hidden_feet.Room(cells, np.concatenate(faces), views["target"]) if faces else (room(None) if form else None)
+        return rooms[form]
+
+    def seen(c, ball):      # in the layout he is met in
+        if room(None) is None:
+            return True
+        met = room(met_in(zone, c))
+        if not view:
+            view.append(viewer(zone, layer["firered"], room(None), views))
+        return shows(met, c, view[0](c), ball)
+
+    return seen
+
+
 def _judge_file(unit):
     """One layer file judged and, where someone moved, written again. -> [report line]."""
     world, data, name, write = unit
@@ -586,26 +612,7 @@ def _judge_file(unit):
             continue
         with open(path, encoding="utf-8") as f:
             zone = json.load(f)
-        rooms, view = {}, []
-
-        def room(form):      # the layout's drawn faces, loaded when the first cell is asked of it; None where nothing is drawn
-            if form not in rooms:
-                faces = list(cover(world, layer["zone"], cache, form))
-                for join in zone.get("joins", []) if form is None else []:
-                    if os.path.isfile(os.path.join(world, "zones", "%s.json" % join["to"])):
-                        offset = np.array([join["offset"][0], 0, join["offset"][1]], float)
-                        faces += [t + offset for t in cover(world, join["to"], cache)]
-                cells = zone if form is None else dict(zone, cells=zone["forms"][form]["cells"])
-                rooms[form] = hidden_feet.Room(cells, np.concatenate(faces), views["target"]) if faces else (room(None) if form else None)
-            return rooms[form]
-
-        def seen(c, ball):      # in the layout he is met in
-            if room(None) is None:
-                return True
-            met = room(met_in(zone, c))
-            if not view:
-                view.append(viewer(zone, layer["firered"], room(None), views))
-            return shows(met, c, view[0](c), ball)
+        seen = seer(world, layer, zone, views, cache)
 
         moved, left = found(layer, place, zone, seen, field)
         shut = shut_cut(layer, zone, seen) if zone.get("source") and layer.get("open") and not layer.get("hand") else []

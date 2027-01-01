@@ -113,6 +113,111 @@ def front(pc, cells, floor, held, things=()):
     return moved
 
 
+# How a person of a Center moves, by FireRed's movement type; its range is not in what the layers read: two cells, no less than any Center's.
+WANDERS = {"WANDER_AROUND": ((1, 0), (-1, 0), (0, 1), (0, -1)), "WANDER_UP_AND_DOWN": ((0, 1), (0, -1)),
+           "WANDER_LEFT_AND_RIGHT": ((1, 0), (-1, 0))}
+RANGE = 2
+
+
+def _joined(start, open_):
+    seen, todo = set(start), list(start)
+    while todo:
+        x, z = todo.pop()
+        for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if n in open_ and n not in seen:
+                seen.add(n)
+                todo.append(n)
+    return seen
+
+
+def roams(movement, home, floor):
+    """The cells one of `movement` (FireRed's name of it) is ever on from `home`."""
+    ways = WANDERS.get(str(movement).replace("MOVEMENT_TYPE_", ""))
+    seen, todo = {home}, [home] if ways else []
+    while todo:
+        x, z = todo.pop()
+        for dx, dz in ways:
+            n = (x + dx, z + dz)
+            if n in floor and n not in seen and abs(n[0] - home[0]) <= RANGE and abs(n[1] - home[1]) <= RANGE:
+                seen.add(n)
+                todo.append(n)
+    return seen
+
+
+def ways_open(cells, floor, used, doors, movement, shown=lambda cell: True):
+    """{ident: cell} of those of a Center to be moved so that nobody stands on or wanders onto a cell of `used` (where RED uses the PC, talks
+    to the nurse, and passes a door or the stairs) or a cell whose loss parts one of them from the doors, and all of `used` is still reached
+    with everyone standing where he does (BUG-5e1a7c9d: a man at TWO ISLAND's one way to the PC). `cells`: {ident: cell}; `movement`:
+    {ident: FireRed's movement type} of those who may be moved. Each takes the nearest cell to his own that holds and that play's camera
+    shows (`shown`)."""
+    cells = {k: tuple(v) for k, v in cells.items()}
+    open_ = _joined([c for c in doors if c in floor], floor)
+    targets = {c for c in used if c in open_}
+    needed = {c for c in open_ - targets - set(doors) if not targets <= _joined([d for d in doors if d in floor], floor - {c})}
+    barred = targets | needed | set(doors) | set(used)
+    moved = {}
+
+    def parted(taken):
+        return not targets - taken <= _joined([d for d in doors if d in floor], floor - taken)
+
+    for ident in sorted(movement, key=lambda k: (len(k), k)):
+        here = cells.get(ident)
+        if here is None:
+            continue
+        others = {c for i, c in cells.items() if i != ident and not i.startswith("trigger:") and not i.startswith("sign:") and not i.startswith("warp:")}
+        standing = {c for i, c in cells.items() if i in movement and i != ident and len(roams(movement[i], c, floor)) == 1}
+        fits = lambda c: not roams(movement[ident], c, floor) & barred and not parted(standing | {c})
+        if fits(here):
+            continue
+        for c in sorted(open_ - others - barred, key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])):
+            if fits(c) and shown(c):
+                cells[ident] = moved[ident] = c
+                break
+    return moved
+
+
+def ways_world(world, maps, seer=None):
+    """ways_open over every written layer of a room with a nurse; `seer`: (layer, zone) -> (cell, ball) -> shown. -> [report line]."""
+    folder, out = os.path.join(world, "layers"), []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            data = json.load(f)
+        lines = []
+        for layer in [data] + data.get("also", []):
+            path = os.path.join(world, "zones", "%s.json" % layer.get("zone"))
+            place = maps.get(layer.get("firered")) or {}
+            npcs = {"npc:%d" % n["local_id"]: n for n in place.get("npcs", [])}
+            cells = {k: tuple(v) for k, v in layer.get("cells", {}).items()}
+            nurse = next((k for k, n in npcs.items() if str(n.get("graphics", "")).endswith("_NURSE") and k in cells), None)
+            if not nurse or not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                zone = json.load(f)
+            floor = {(x, z) for z, row in enumerate(zone["cells"]) for x, c in enumerate(row) if c == "."}
+            floor -= {tuple(p["cell"]) for k in ("blocked", "doors_made") for p in layer.get(k, [])}
+            floor -= {tuple(c) for k in ("stands", "trees") for c in layer.get(k, [])}
+            doors = [tuple(c) for d in zone.get("doors", []) for c in d.get("cells", [])]
+            doors += [c for k, c in cells.items() if k.startswith("warp:")]
+            used = {(cells[nurse][0], cells[nurse][1] + 2)} | set(doors)
+            if (layer.get("pc") or {}).get("from"):
+                used.add(tuple(layer["pc"]["from"]))
+            fixed = set(layer.get("sits", ())) | set(layer.get("things", ())) | set(layer.get("hand", ())) | {nurse}
+            movement = {k: n.get("movement") for k, n in npcs.items() if k in cells and k not in fixed and "INVISIBLE" not in str(n.get("movement"))}
+            seen = seer(layer, zone) if seer else None
+            shown = (lambda c: seen(c, False)) if seen else (lambda c: True)
+            for ident, cell in ways_open(cells, floor, used, doors, movement, shown).items():
+                layer["cells"][ident] = list(cell)
+                layer.get("spots", {}).pop(ident, None)
+                lines.append("%s: %s moved out of RED's way to %d,%d" % (name[:-5], ident, *cell))
+        if lines:
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, separators=(",", ":"))
+            out += lines
+    return out
+
+
 def front_world(world):
     """front over every written layer with a PC: the passes after the plan move people too. -> [report line]."""
     folder, out = os.path.join(world, "layers"), []

@@ -528,6 +528,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     import plan      # and whoever now has no seat under him stands, asked after every step too (BUG-5e1a7c80)
     for line in plan.stand_world(world):
         say(line)
+    if make_models is maker:      # then nobody of a Center in RED's way (BUG-5e1a7c9d), on a cell the camera shows
+        views, maps, _ = sight._game(data)
+        for line in centre.ways_world(world, maps, lambda layer, zone: sight.seer(world, layer, zone, views, {})):
+            say(line)
     from world import bare
     # what is walked over nothing drawn, by place: the collision's checks cannot see it (a run of named places: those it wrote)
     bare.report(world, say, only=None if only is None else named_write.touching(world, world, only))
