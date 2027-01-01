@@ -258,6 +258,9 @@ pub struct Picture {
     /// Its values are not sRGB ones.
     #[serde(default)]
     pub linear: bool,
+    /// A light picture of a coloured ramp: three mixes, and what is added in alpha (BUG-5e1a7c35).
+    #[serde(default)]
+    pub coloured: bool,
     /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
     #[serde(default)]
     pub quarter: bool,
