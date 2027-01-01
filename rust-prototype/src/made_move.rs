@@ -516,6 +516,8 @@ pub struct Emitter {
     pub arc: f32,
     /// The radian the arc starts at, from straight ahead (0: straight ahead).
     pub arc_from: f32,
+    /// Brilliant Diamond's sphere and ball with an arc: it runs about the shape's own z (`birth_about_z`).
+    pub arc_z: bool,
     /// Let's Go: a circle in this many equal parts, one particle to each in turn (0: each by chance).
     pub parts: u32,
     /// Let's Go: a particle's part of them: `chance`, `next` (each born takes the next); none: by its place in its burst.
@@ -1693,6 +1695,17 @@ fn birth(shape: &str, arc: f32, from: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3
         "ball" | "" => (times(ball, r[2].cbrt()), ball),
         _ => (times(any, r[2].cbrt()), any),
     }
+}
+
+/// Brilliant Diamond's sphere and ball with an arc, a READING of Unity's: the arc runs about the shape's own z from +x toward
+/// +y (x turned over here, as every place is), ahead of the shape's turn.
+fn birth_about_z(shape: &str, arc: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let up = r[0] * 2. - 1.;
+    let flat = (1. - up * up).max(0.).sqrt();
+    let (sin, cos) = (r[1] * arc).sin_cos();
+    let way = [-flat * cos, flat * sin, up];
+    let far = if shape == "sphere" { shell(hollow, r[2]) } else { r[2].cbrt() };
+    (way.map(|c| c * far), way)
 }
 
 /// How far from the middle of a ball a particle is born, as a share of its radius: on its surface where nothing is said
@@ -3481,7 +3494,7 @@ impl Made {
         let stands = since(if turns { when } else { born });
         // Where it is born and the way out of the emitter, the same all its life.
         let own = [r(1), r(2), r(3), r(10)];
-        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
+        let (from, way) = if e.shape == "points" { point_of(&e.points, own[0]) } else if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else if e.arc_z { birth_about_z(&e.shape, e.arc, e.hollow, own) } else { birth(&e.shape, e.arc, e.arc_from, e.hollow, own) };
         // Where on the shape, and its speed out of it, turn with the shape.
         let mut start: [f32; 3] = std::array::from_fn(|a| (from[a] * e.radius[a] + way[a] * e.length * r(11)) * at_keys(&e.radius_over, since(born), a + 1, 1.) + (2. * r(4 + a as u32) - 1.) * e.scatter[a]);
         // Let's Go's line has its own length and centre, along the emitter's z.
@@ -5813,6 +5826,24 @@ mod tests {
         let at = born_round(r#"{"count":200,"life":50,"size":[5,5,5],"shape":"sphere","radius":[100,100,100],"arc":3.1416,"arc_from":-1.5708,"follows":true}"#, 1.);
         assert!(at.iter().all(|p| p[2] >= -0.001), "a card behind: {:?}", spread(&at, 2));
         assert!(at.iter().all(|p| (p.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.).abs() < 0.001), "on the skin");
+    }
+
+    /// BUG-5e1a7c55, PERISH SONG's notes (onpu01): Brilliant Diamond's sphere 0.9 by 4.5 by 0.9 m, turned a quarter about x, arc
+    /// 180. A READING of Unity's sphere: the arc runs about the shape's own z from +x toward +y, ahead of the shape's turn, so the
+    /// half kept is y over 0, which the turn lays ahead. Dropped, half the notes were born behind the user.
+    #[test]
+    fn a_diamond_spheres_arc_runs_about_its_own_z_ahead_of_its_turn() {
+        let at = born_round(r#"{"count":36,"life":50,"size":[5,5,5],"shape":"sphere","radius":[90,450,90],"arc":3.1416,"arc_z":true,"tilt":[1.5708,0,0],"hollow":0.85,"follows":true}"#, 1.);
+        assert_eq!(at.len(), 36);
+        assert!(at.iter().all(|p| p[2] >= -0.001), "a note behind: {:?}", spread(&at, 2));
+        assert!(spread(&at, 2).1 > 2. && spread(&at, 2).1 <= 4.501, "{:?}", spread(&at, 2));
+        for axis in [0, 1] {
+            let (low, high) = spread(&at, axis);
+            assert!(low >= -0.901 && low < -0.3 && high <= 0.901 && high > 0.3, "{axis}: {low} {high}");
+        }
+        // (its other part, onp1, has no turn: the half over its own middle)
+        let at = born_round(r#"{"count":100,"life":50,"size":[5,5,5],"shape":"sphere","radius":[200,133,200],"arc":3.1416,"arc_z":true,"follows":true}"#, 1.);
+        assert!(at.iter().all(|p| p[1] >= -0.001) && spread(&at, 2).0 < -0.5 && spread(&at, 2).1 > 0.5, "{:?} {:?}", spread(&at, 1), spread(&at, 2));
     }
 
     #[test]

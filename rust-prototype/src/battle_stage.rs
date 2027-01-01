@@ -3609,7 +3609,7 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
 
 /// The water's face a battle on the water (or across the shore) stands by: set when its row is chosen.
 static SEA_LEVEL: std::sync::RwLock<Option<f32>> = std::sync::RwLock::new(None);
-fn sea_level() -> Option<f32> {
+pub(super) fn sea_level() -> Option<f32> {
     *SEA_LEVEL.read().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 

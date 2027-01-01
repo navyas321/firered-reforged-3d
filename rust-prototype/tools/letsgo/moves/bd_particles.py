@@ -1256,12 +1256,13 @@ def emitter(name, t, material=None, renderer=None, picture=None, turned=None):
             if any(tilt):
                 e['tilt'] = tilt
         # A sphere sized unevenly is turned as its shape is (BUG-5e1a7c55, PERISH SONG's notes: long ahead of the user, not
-        # up through him); one alike in every way is the same however it is turned. y and z mirrored, as every turn is.
+        # up through him); one alike in every way is the same however it is turned.
         if e['shape'] in ('sphere', 'ball') and max(e['radius']) - min(e['radius']) > 0.05:
-            turn = shape.get('m_Rotation') or {}
-            tilt = [_n(turn.get(a, 0.0) * m * 3.14159265 / 180) + 0.0 for a, m in zip('xyz', (1, -1, -1))]
-            if any(tilt):
-                e['tilt'] = tilt
+            turned_as_shape(e, shape)
+        # Unity's sphere (a READING): its arc runs about the shape's own z from +x toward +y, ahead of the shape's turn
+        # (`birth_about_z`); a half keeps y over 0, which PERISH SONG's quarter turn lays ahead (BUG-5e1a7c55).
+        if e['shape'] in ('sphere', 'ball') and 'arc' in e:
+            e['arc_z'] = True
         if e['shape'] == 'donut':
             e['tube'] = _n(shape.get('donutRadius', 0.2) * UNIT)
         if e['shape'] == 'cone':
@@ -1923,6 +1924,14 @@ def shaped_by_clips(bundles):
     return out
 
 
+def turned_as_shape(e, shape):
+    """`e`'s tilt from its birth shape's resting turn; y and z mirrored, as every turn is."""
+    turn = shape.get('m_Rotation') or {}
+    tilt = [_n(turn.get(a, 0.0) * m * 3.14159265 / 180) + 0.0 for a, m in zip('xyz', (1, -1, -1))]
+    if any(tilt):
+        e['tilt'] = tilt
+
+
 def at_one(t, grown):
     """The emitter's tree with each property `grown` holds read as one."""
     shape = dict(t['ShapeModule'], m_Scale={a: 1.0 if a in grown else v for a, v in t['ShapeModule']['m_Scale'].items()})
@@ -1946,6 +1955,9 @@ def grow(e, grown, shape):
         if box:
             scale = [abs(v) if a in grown else v for a, v in zip('xyz', scale)]
         e['radius_over'].append([frame] + [round(v * wide, 4) + 0.0 for v in scale])
+    # (a sphere a clip sizes reads alike every way at one: how even it is, its keys say)
+    if e.get('shape') in ('sphere', 'ball') and any(max(row[1:]) - min(row[1:]) > 1e-4 for row in e['radius_over']):
+        turned_as_shape(e, shape)
 
 
 SHAPE_PLACE = {zlib.crc32(('ShapeModule.m_Position.' + a).encode()): i for i, a in enumerate('xyz')}
