@@ -642,8 +642,8 @@ mod place_tests {
     fn cerulean_cave_s_floor_is_as_light_as_lets_gos() {
         use super::{cave_level, place_level, CAVE_LEVEL};
         let rows: serde_json::Value = serde_json::from_str(include_str!("../tools/letsgo/world/haze.json")).expect("the haze rows");
-        // (ours at 0.3 of full, where no haze lies yet: depth 10)
-        const FLOOR_AT_CAVE_LEVEL: f32 = 0.055;
+        // (ours at 0.3 of full, where no haze lies yet: depth 10, measured on program 127)
+        const FLOOR_AT_CAVE_LEVEL: f32 = 0.042;
         for zone in ["t004d0101", "t004d0102", "t004d0103"] {
             let level = place_level(Some(cave_level(zone)), true, false, false);
             let row = &rows["zones"][zone];
