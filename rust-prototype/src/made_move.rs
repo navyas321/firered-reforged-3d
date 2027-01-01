@@ -1987,10 +1987,12 @@ impl Made {
     /// A move of Let's Go's own files (Brilliant Diamond's are read as its screen's).
     /// The picture from which a model that stood in the hidden user's place is gone: the one the user is back in (BUG-5e1a7c8e:
     /// WITHDRAW's shell and WARTORTLE stood in each other at the cut home, the file ending the shell two frames after). Never, for a
-    /// model whose user does not come back while it stands.
+    /// model whose user does not come back while it stands, nor one the user does not place or the file runs on more than three
+    /// frames past the return (BUG-5e1a7cb5: LEECH LIFE's fangs stand before the camera, in nobody's place).
     fn cut_home(&self, model: &Step) -> f32 {
+        let placed = self.steps.iter().any(|p| p.what == "model_place" && p.handle == model.handle && p.who == 0);
         let user = |shown: bool| self.steps.iter().filter(move |v| v.what == "visible" && v.who == 0 && (v.visible != 0) == shown);
-        user(true).filter(|b| model.at < b.at && b.at <= model.to && user(false).any(|h| h.at < b.at)).map(|b| b.at).fold(f32::INFINITY, f32::min)
+        user(true).filter(|b| placed && model.at < b.at && b.at <= model.to && model.to - b.at <= 3. && user(false).any(|h| h.at < b.at)).map(|b| b.at).fold(f32::INFINITY, f32::min)
     }
 
     pub fn lets_go(&self) -> bool {
