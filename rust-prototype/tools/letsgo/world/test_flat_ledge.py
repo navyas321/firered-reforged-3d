@@ -17,7 +17,9 @@ def test_a_ledge_the_ground_itself_steps_down_at_asks_for_none():
     assert make_zone.flat_ledges(stepped, []) == []
 
 
-def test_let_s_go_s_own_place_and_a_cave_draw_their_own_and_a_made_ledge_is_asked_once():
+def test_let_s_go_s_own_place_draws_its_own_and_a_made_ledge_is_asked_once():
     assert make_zone.flat_ledges(zone(source={'zone': 't001'}), []) == []
-    assert make_zone.flat_ledges(zone(kind='cave'), []) == []
+    # (a cave's flat ledge was left out as 'drawing its own', and nothing was drawn: TANOBY KEY, RUBY PATH B3F)
+    assert [r['cell'] for r in make_zone.flat_ledges(zone(kind='cave'), [])] == [[1, 1], [2, 1], [3, 1], [4, 1]]
+    assert make_zone.flat_ledges(zone(kind='room'), []) == []
     assert [r['cell'] for r in make_zone.flat_ledges(zone(), [dict(cell=[1, 1], way='south')])] == [[2, 1], [3, 1], [4, 1]]
