@@ -272,11 +272,12 @@ def named(world):
     return out
 
 
-# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke and water are her leaving demo's own (ev0440).
+# Effects a scene plays, which no zone places. The S.S. Anne's funnel smoke, water and confetti are her leaving demo's own (ev0440).
 # (in their names' order, as they are made) The first is Let's Go's walking dust, the puff under a walker's feet: the game plays it at the
 # dock truck's wheels.
 SCENES = {'ef_chara_walk_soil_smoke': PARTICLES + '/chara_walk_soil/ef_chara_walk_soil_smoke.ptcl',
-          **{name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name for name in ('ev0440_ShipSmoke', 'ev0440_WaterSplash')}}
+          **{name: 'bin/demo/res/effect/ev0440_ship/particle/%s.ptcl' % name
+             for name in ('ev0440_ShipSmoke', 'ev0440_TickerTape02', 'ev0440_WaterSplash')}}
 
 
 def all_effects(world):

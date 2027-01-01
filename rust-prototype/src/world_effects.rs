@@ -104,7 +104,7 @@ pub fn read(text: &str) -> (HashMap<String, Made>, Vec<(String, String)>) {
     for (name, effect) in file["effects"].as_object().into_iter().flatten() {
         let mut effect = effect.clone();
         if name == crate::ss_anne_scene::WAKE_EFFECT {
-            crate::ss_anne_scene::sheets_drawn(&mut effect["emitters"]);
+            crate::ss_anne_scene::rows_drawn(&mut effect["emitters"]);
         }
         let made = json!({"format": 1, "move": {"rate": rate, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
             "files": {name.as_str(): effect["emitters"]}});
