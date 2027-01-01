@@ -72,6 +72,42 @@ def flood(floors, jumps, starts):
                     queue.append(way)
     return got
 
+def pockets(floors, jumps, starts, doors):
+    """[[(area, cell)]] of each group of cells come to from a door from which no way leads to any door or warp (`doors`): one walked
+    into over a ledge and left by none (CELADON's Gym: the strip east of its wall)."""
+    ahead, back = {}, collections.defaultdict(list)
+    todo = collections.deque(starts)
+    while todo:
+        node = todo.popleft()
+        area, cell = node
+        if node in ahead or area not in floors:
+            continue
+        cells, ledges = floors[area]
+        near = [(area, c) for c, steps in anchors.distances(cells, cell, ledges, 1).items() if steps == 1]
+        ahead[node] = [n for n in near + list(jumps.get(node, ())) if n[0] in floors]
+        todo.extend(ahead[node])
+        for n in ahead[node]:
+            back[n].append(node)
+    out, queue = set(d for d in doors if d in ahead), collections.deque(d for d in doors if d in ahead)
+    while queue:
+        for n in back[queue.popleft()]:
+            if n not in out:
+                out.add(n)
+                queue.append(n)
+    stuck, groups = set(ahead) - out, []
+    while stuck:
+        group, grow = [], [stuck.pop()]
+        while grow:
+            area, (x, y) = grow.pop()
+            group.append((area, (x, y)))
+            for dx, dy in STEPS:
+                n = (area, (x + dx, y + dy))
+                if n in stuck:
+                    stuck.remove(n)
+                    grow.append(n)
+        groups.append(sorted(group))
+    return sorted(groups)
+
 
 def their_world(maps, field, targets, gone=frozenset()):
     floors, jumps, starts = {}, collections.defaultdict(list), []
@@ -180,6 +216,13 @@ def doors_shut(maps, zones, layers, field):
             elif not any(m in ours for m in made):
                 out.append((name, at, "not reached"))
     return out
+
+
+def pocketed(maps, zones, layers):
+    """`pockets` of the made world, every gate open and nobody standing in it."""
+    empty = {name: dict(place, npcs=[]) for name, place in maps.items()}
+    doors = {(x["zone"], tuple(cell)) for x in layers for key, cell in x["cells"].items() if key.startswith("warp:")}
+    return pockets(*our_world(empty, zones, layers, set()), doors)
 
 
 def talked_from(cell, counter=()):

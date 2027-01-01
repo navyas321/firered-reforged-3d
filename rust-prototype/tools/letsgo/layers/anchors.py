@@ -97,13 +97,16 @@ def _ride(walked, movers, walls, cell, way):
         cell = ahead
 
 
-def distances(walked, start, ledges=None):
-    """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto. A ledge is jumped its one way."""
+def distances(walked, start, ledges=None, most=None):
+    """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto. A ledge is jumped its one way.
+    `most`: no further than that many steps."""
     far = {start: 0}
     walls, movers = getattr(ledges, "walls", ()), getattr(ledges, "movers", None)
     queue = deque([start])
     while queue:
         x, y = queue.popleft()
+        if most is not None and far[(x, y)] >= most:
+            continue
         for dx, dy in STEPS:
             cell = (x + dx, y + dy)
             if walls and (((x, y), (dx, dy)) in walls or (cell, (-dx, -dy)) in walls):

@@ -105,8 +105,9 @@ def cells(origin, width, height, floor, walls, patches=()):
 
 def ledges(origin, width, height, walls, heights, floor):
     """{(x, z): character}: the cells below the ledges' lines, each with the direction of its jump (towards the lower floor; where both
-    sides lie level, south, or east)."""
-    out = {}
+    sides lie level, south, or east). A thin wall's two long faces may name one cell: a face that sees the floor drop says which way,
+    whatever the other, on a level line, would say by default."""
+    level, drops = {}, {}
     for kind, triangles in walls:
         if kind != 'col_jump':
             continue
@@ -132,8 +133,8 @@ def ledges(origin, width, height, walls, heights, floor):
                 foot = before if way < 0 else after
                 step = [0, 0]
                 step[across] = way
-                out[(foot[0], foot[1])] = LEDGES[tuple(step)]
-    return out
+                (drops if up else level)[(foot[0], foot[1])] = LEDGES[tuple(step)]
+    return {**level, **drops}
 
 
 def met_grass(found, walked, under, rows):
