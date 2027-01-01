@@ -4694,6 +4694,22 @@ fainted!".into(), id: None },
         }
     }
 
+    /// BUG-5e1a7c4a: a move is known as soon as it is chosen, its lines still to print: its parts are made ready then.
+    #[test]
+    fn a_chosen_move_is_known_ahead_of_its_look() {
+        let mut p = player_with_boxes();
+        let event = ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_SUPERPOWER".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0 };
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        p.chosen(turn_beats(&[event], false, "", true));
+        assert!(p.look.is_none(), "not begun yet");
+        assert_eq!(p.moves_to_come().collect::<Vec<_>>(), vec![(&"MOVE_SUPERPOWER".to_string(), false)]);
+    }
+
     /// A move is begun as soon as its models are in hand, and no later than two seconds on without them (D-2343): a model that
     /// never comes must not stop the battle.
     #[test]
