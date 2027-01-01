@@ -1921,6 +1921,83 @@ def grow(e, grown, shape):
         e['radius_over'].append([frame] + [round(v * wide, 4) + 0.0 for v in scale])
 
 
+SHAPE_PLACE = {zlib.crc32(('ShapeModule.m_Position.' + a).encode()): i for i, a in enumerate('xyz')}
+SHAPE_SPIN = {zlib.crc32(('ShapeModule.m_Rotation.' + a).encode()): i for i, a in enumerate('xyz')}
+
+
+def swayed_by_clips(bundles):
+    """{game object's id: what an Animator's clip does to an emitter beside its way and its shape's size (BUG-5e1a7ca4)}:
+    `place`, its birth shape's way from where it rests, Unity's units a frame; `spin`, {axis: degrees a frame} of the shape;
+    `turn`, (axis, degrees a frame) of its own object where that is about one axis from no turn at rest (a turn about more than
+    one is not read); `size`, its own object's scale over the resting one, a frame."""
+    shapes, places = {}, {}
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        shapes[t['m_GameObject']['m_PathID']] = t.get('ShapeModule') or {}
+    for o in bundles.of_type('Transform'):
+        t = bundles.typetree(o)
+        places[t['m_GameObject']['m_PathID']] = t
+    out = {}
+    for clip, under, times in animated(bundles):
+        for hashed, kind, curve, count in clip.bindings:
+            go = under.get(hashed)
+            if go not in shapes:
+                continue
+            shape, values = shapes[go], [[clip.value(curve + k, t) for k in range(count)] for t in times]
+            if kind.startswith('other:198/') and shape.get('enabled'):
+                attribute = int(kind.split('/')[1])
+                for names, key, field in ((SHAPE_PLACE, 'place', 'm_Position'), (SHAPE_SPIN, 'spin', 'm_Rotation')):
+                    if attribute in names:
+                        axis = names[attribute]
+                        rest = shape[field]['xyz'[axis]]
+                        if any(abs(v[0] - rest) > 1e-4 for v in values):
+                            out.setdefault(go, {}).setdefault(key, {})[axis] = [v[0] - (rest if key == 'place' else 0.0) for v in values]
+            elif kind == 'euler' and abs(places[go]['m_LocalRotation']['w']) > 0.99996:
+                axes = [a for a in range(3) if any(abs(v[a]) > 1e-4 for v in values)]
+                if len(axes) == 1:
+                    out.setdefault(go, {})['turn'] = axes[0], [v[axes[0]] for v in values]
+            elif kind == 'scale':
+                rest = [places[go]['m_LocalScale'][a] or 1.0 for a in 'xyz']
+                grown = [[v[a] / rest[a] for a in range(3)] for v in values]
+                if any(abs(k - 1) > 1e-4 for row in grown for k in row):
+                    out.setdefault(go, {})['size'] = grown
+    return out
+
+
+def sway(e, got, shape, own):
+    """`e` with what `swayed_by_clips` read for it: `path` keys from its start (its delay taken off), `tilt_over`, `size_over` and
+    `radius_over` from the effect's. `own`: its object's resting `chains` row or none."""
+    _place, turn, scale = own or ((0, 0, 0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    if 'place' in got:
+        held = e.get('path', [[0, 0.0, 0.0, 0.0]])
+        delay, keys = e.get('delay', 0), []
+        for frame in range(delay, max(len(v) for v in got['place'].values())):
+            base = [k for k in held if k[0] <= frame - delay][-1:] or held[:1]
+            d = [got['place'][a][frame] * scale[a] if a in got['place'] else 0.0 for a in range(3)]
+            v = _turned_by(turn, d)
+            keys.append([_n(frame - delay)] + [round(b + c * UNIT * m, 4) + 0.0 for b, c, m in zip(base[0][1:], v, (-1, 1, 1))])
+        if keys:
+            e['path'] = keys
+    turning = dict(got.get('spin', {}))
+    if 'turn' in got:
+        axis, degrees = got['turn']
+        turning[axis] = degrees
+    if turning:
+        # (a line's, a box's and a cone's resting turn is in `tilt` already: emitter)
+        laid = e.get('shape') in ('line_y', 'block_z', 'cone') or shape.get('type') == 18
+        rest = [shape.get('m_Rotation', {}).get(a, 0.0) if laid and i in got.get('spin', {}) else 0.0 for i, a in enumerate('xyz')]
+        base = e.get('tilt', [0.0, 0.0, 0.0])
+        e['tilt_over'] = [[frame] + [round(base[a] + m * math.radians(turning[a][frame] - rest[a]), 4) + 0.0 if a in turning else base[a]
+                                     for a, m in enumerate((1, -1, -1))] for frame in range(max(len(v) for v in turning.values()))]
+        if 'mesh' in e:
+            e['tilt_frame'] = True
+    if 'size' in got and 'size' in e:
+        over = e.get('radius_over', [])
+        e['size_over'] = [[frame] + [_n(s * k) for s, k in zip(e['size'], row)] for frame, row in enumerate(got['size'])]
+        wide = lambda frame: over[min(frame, len(over) - 1)][1:] if over else (1.0, 1.0, 1.0)
+        e['radius_over'] = [[frame] + [round(a * k, 4) + 0.0 for a, k in zip(wide(frame), row)] for frame, row in enumerate(got['size'])]
+
+
 def carried(e, moved, parent):
     """`e` (standing at its one resting place) with a key a frame of where the clip has `moved` its object, through its parents' turn and
     scale (`parent`, a `chains` row or none). The player counts a `path` from the emitter's start: its delay is taken off."""
@@ -2202,6 +2279,12 @@ def read(data, shared=(), images=None, grids=None, colour=False, standing=False)
             if at[i] in moved and 'born_of' not in made:
                 parent, deltas = moved[at[i]]
                 carried(made, deltas, stands.get(parent))
+    swayed = swayed_by_clips(bundles)
+    if swayed:
+        own, shapes = chains(bundles), {t['m_GameObject']['m_PathID']: t.get('ShapeModule') or {} for _i, t, _made in out}
+        for i, _t, made in out:
+            if at[i] in swayed and 'born_of' not in made:
+                sway(made, swayed[at[i]], shapes.get(at[i], {}), own.get(at[i]))
     return fired
 
 
