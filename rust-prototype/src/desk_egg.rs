@@ -26,9 +26,15 @@ pub(crate) const DESK_TOP: f32 = 0.65;
 #[cfg(test)]
 const SCREEN_BOX: [f32; 4] = [2.86, 4.14, 21.54, 22.46];
 /// The case's middle: the desk's free right end.
-pub(crate) const CASE_AT: [f32; 2] = [4.75, 22.18];
-/// The case's foot, glass and whole height, above the desk's top.
-pub(crate) const FOOT_RADIUS: f32 = 0.27;
+pub(crate) const CASE_AT: [f32; 2] = [4.72, 22.105];
+/// The case's foot is an oval turned as the game console the desk model has under it, so that it covers that wholly: its half length,
+/// half width and turn (radians). A circle wide enough would have run into the dock behind (BUG-5e1a7c79).
+const FOOT_LONG: f32 = 0.355;
+const FOOT_WIDE: f32 = 0.285;
+const FOOT_TURN: f32 = 0.506;
+/// The white rim round the foot's top edge, inside its outline.
+const FOOT_RIM: f32 = 0.006;
+/// The case's glass and whole height, above the desk's top.
 pub(crate) const GLASS_RADIUS: f32 = 0.25;
 const GLASS_FOOT: f32 = 0.09;
 /// Where the glass cylinder ends and its dome begins, and the dome's height.
@@ -46,13 +52,6 @@ const CROWN_AT: f32 = 0.696;
 /// The back wall's blue (its alpha is the one number to move if it reads as plastic; under 0.34 it is not seen), and the streaks' cover.
 const GLASS_TINT: [u8; 4] = [70, 180, 215, 107];
 const STREAK: f32 = 0.85;
-/// The tray under the foot, in the outline and slant of the game console the desk model has there (x, z in the game's coordinates, a
-/// hair outside the console's own 0.04 high outline), so that none of its blue and red ends shows (BUG-5e1a7c79). Its height with its
-/// rim; the dock behind starts at z 21.80.
-const TRAY: [[f32; 2]; 13] = [[4.392, 22.026], [4.482, 21.866], [4.509, 21.842], [4.529, 21.837], [4.564, 21.844], [5.022, 22.109],
-    [5.052, 22.155], [5.044, 22.192], [4.963, 22.333], [4.918, 22.363], [4.880, 22.356], [4.421, 22.091], [4.392, 22.045]];
-const TRAY_TALL: f32 = 0.046;
-const TRAY_RIM: f32 = 0.006;
 /// The egg's foot, in the blanket.
 const EGG_FOOT: f32 = 0.12;
 
@@ -122,6 +121,22 @@ pub(super) fn update(
     }
 }
 
+/// The foot's outline from above, about the case's middle (x, z).
+fn oval(long: f32, wide: f32) -> Vec<Vec2> {
+    let turn = Vec2::from_angle(FOOT_TURN);
+    (0..64).map(|i| { let a = i as f32 / 64. * std::f32::consts::TAU; turn.rotate(Vec2::new(long * a.cos(), wide * a.sin())) }).collect()
+}
+
+/// How far to the front (z) the foot's outline reaches at `x`.
+fn front(x: f32) -> f32 {
+    let (sin, cos) = FOOT_TURN.sin_cos();
+    let (l, w) = (FOOT_LONG * FOOT_LONG, FOOT_WIDE * FOOT_WIDE);
+    let a = sin * sin / l + cos * cos / w;
+    let b = 2. * x * cos * sin * (1. / l - 1. / w);
+    let c = x * x * (cos * cos / l + sin * sin / w) - 1.;
+    (-b + (b * b - 4. * a * c).max(0.).sqrt()) / (2. * a)
+}
+
 /// The case without its egg, at its place on the desk.
 fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> Entity {
     let root = c.spawn((DeskPart, Transform::from_xyz(CASE_AT[0], DESK_TOP, CASE_AT[1]), Visibility::default())).id();
@@ -154,16 +169,14 @@ fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Stan
     };
     let up = |y: f32| Transform::from_xyz(0., y, 0.);
     let ring = |major: f32, minor: f32| Mesh::from(Torus { minor_radius: minor, major_radius: major });
-    // The tray, with a small rim round its top.
-    let outline: Vec<Vec2> = TRAY.iter().map(|p| Vec2::from(*p) - Vec2::from(CASE_AT)).collect();
-    put(slab(&outline, TRAY_TALL), &violet, up(0.));
-    let edge: Vec<Vec3> = outline.iter().chain(outline.first()).map(|p| Vec3::new(p.x, TRAY_TALL, p.y)).collect();
-    put(tube(&edge, TRAY_RIM, 8), &violet, up(0.));
-    // The foot, its two lights on the front, and the warm floor the blanket lies on.
-    put(Cylinder::new(FOOT_RADIUS, GLASS_FOOT).mesh().resolution(48).into(), &yellow, up(GLASS_FOOT / 2.));
+    // The foot and its white rim, its two lights on the front, and the warm floor the blanket lies on.
+    put(slab(&oval(FOOT_LONG, FOOT_WIDE), GLASS_FOOT), &yellow, up(0.));
+    let edge = oval(FOOT_LONG - FOOT_RIM, FOOT_WIDE - FOOT_RIM);
+    let edge: Vec<Vec3> = edge.iter().chain(edge.first()).map(|p| Vec3::new(p.x, GLASS_FOOT, p.y)).collect();
+    put(tube(&edge, FOOT_RIM, 8), &white, up(0.));
     put(ring(GLASS_RADIUS + 0.008, 0.016), &violet, up(GLASS_FOOT));
     for (side, material) in [(-1., &green), (1., &pink)] {
-        put(Sphere::new(0.024).into(), material, Transform::from_xyz(side * 0.10, GLASS_FOOT / 2., (FOOT_RADIUS * FOOT_RADIUS - 0.01f32).sqrt()));
+        put(Sphere::new(0.024).into(), material, Transform::from_xyz(side * 0.10, GLASS_FOOT / 2., front(side * 0.10)));
     }
     put(Cylinder::new(0.21, 0.012).mesh().resolution(40).into(), &warm, up(GLASS_FOOT + 0.006));
     put(ring(0.125, 0.045), &blanket, up(EGG_FOOT + 0.015));
@@ -207,6 +220,10 @@ fn case(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Stan
 }
 
 #[cfg(test)]
+#[path = "desk_egg_foot_test.rs"]
+mod foot_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -229,7 +246,7 @@ mod tests {
     }
 
     /// Each part `case` spawns: its material, its points and its triangles, from the case's own foot.
-    fn parts() -> Vec<(StandardMaterial, Vec<Vec3>, Vec<[Vec3; 3]>)> {
+    pub(super) fn parts() -> Vec<(StandardMaterial, Vec<Vec3>, Vec<[Vec3; 3]>)> {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
@@ -291,27 +308,6 @@ mod tests {
         assert!(blended.len() > 1, "the glass shines");
     }
 
-    /// BUG-5e1a7c79: the desk's own game console lies under the case and its blue and red ends stuck out from under the foot. A low tray in
-    /// its outline and slant covers it, clear of the dock behind (z 21.80). The outline is the console's own, read from the room's model
-    /// (component of `bm_switch01_01`, 0.04 high), in the game's coordinates.
-    #[test]
-    fn no_point_of_the_console_shows_from_under_the_case() {
-        const CONSOLE: [[f32; 2]; 13] = [[4.400, 22.027], [4.488, 21.871], [4.512, 21.849], [4.529, 21.844], [4.561, 21.851], [5.018, 22.115],
-            [5.044, 22.156], [5.037, 22.189], [4.956, 22.329], [4.915, 22.356], [4.883, 22.349], [4.426, 22.085], [4.400, 22.044]];
-        // The tray: what is low and solid and reaches past the foot.
-        let tray: Vec<Vec2> = parts().into_iter()
-            .filter(|p| p.0.alpha_mode == AlphaMode::Opaque && p.1.iter().all(|v| v.y <= 0.06) && p.1.iter().any(|v| v.x.hypot(v.z) > FOOT_RADIUS + 0.02))
-            .flat_map(|p| p.1.into_iter().map(|v| Vec2::new(v.x + CASE_AT[0], v.z + CASE_AT[1])))
-            .collect();
-        assert!(!tray.is_empty(), "no tray under the foot");
-        for at in CONSOLE.map(Vec2::from) {
-            // (inside the tray's outline: from no side does the whole tray lie to one hand of it)
-            let out = (0..360).any(|d| { let way = Vec2::from_angle((d as f32).to_radians()); tray.iter().all(|t| (*t - at).dot(way) < 0.) });
-            assert!(!out, "the console's {at} shows past the tray");
-        }
-        assert!(tray.iter().all(|t| t.y >= 21.80), "into the dock");
-    }
-
     /// Whether the ray from `from` along `way` meets the triangle.
     fn meets(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
         let (e1, e2) = (b - a, c - a);
@@ -353,8 +349,11 @@ mod tests {
     #[test]
     fn the_case_is_big_stands_on_the_desks_free_end_and_holds_the_egg() {
         assert!((0.45..=0.5).contains(&EGG_TALL) && (0.75..=0.85).contains(&CASE_TALL));
-        assert!(inside(CASE_AT, FOOT_RADIUS, DESK_BOX), "whole on the desk's top");
-        assert!(CASE_AT[0] - FOOT_RADIUS > SCREEN_BOX[1], "clear of the monitor and keyboard");
+        for p in oval(FOOT_LONG, FOOT_WIDE) {
+            let at = [CASE_AT[0] + p.x, CASE_AT[1] + p.y];
+            assert!(inside(at, 0., DESK_BOX), "whole on the desk's top");
+            assert!(at[0] > SCREEN_BOX[1], "clear of the monitor and keyboard");
+        }
         let (at, _) = rule_egg();
         for p in &at {
             let leaned = Quat::from_rotation_z(0.16) * Vec3::from(*p) + Vec3::Y * EGG_FOOT;
