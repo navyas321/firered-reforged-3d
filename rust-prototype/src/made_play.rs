@@ -1539,6 +1539,27 @@ mod moves_stage_tests {
         assert_eq!(take([Vec3::ZERO; 2]), Taken::Turned(8.), "no line: the smallest turn, either way");
     }
 
+    /// BUG-5e1a7cb3 (design/fire-blast-cross-1231.md): FIRE BLAST's file hides its user at 90 and puts the eye where he stands. Counted
+    /// there, he turned the shots of the burst (90) and of the cross (94) 48 and 40 degrees aside, and both looked half as wide.
+    #[test]
+    fn fire_blast_s_shots_stand_where_its_hidden_user_stood() {
+        use super::super::battle_stage::Own;
+        let (user, foe) = (Stand { feet: Vec3::new(0., 0., 1.6), height: 3.1, radius: 1.1 }, Stand { feet: Vec3::new(0., 0., -3.8), height: 2.2, radius: 1.1 });
+        let bodies = [(Some(0), user), (Some(1), foe)];
+        let owns = [Own { radius: 1.1, height: 3.1, trainer: None }, Own { radius: 1.1, height: 2.2, trainer: None }];
+        for eye in [Vec3::new(1.1, 1.6, 1.5), Vec3::new(2.2, 1.6, 3.7)] {
+            let view = View { eye, look: Vec3::new(0., 1.3, -2.9), lens: 34.5 };
+            let take = |user_seen: bool| {
+                let here = carried_off(&bodies, &owns, [0, 1], [[0.; 3]; 2], |b, t| hidden_from_shot(b, t, [0, 1], [1, 1], [false; 2], [user_seen, true], true));
+                let others: Vec<Stand> = here.iter().filter(|(n, _)| *n != Some(1)).map(|(_, s)| *s).collect();
+                let all: Vec<Stand> = here.iter().map(|(_, s)| *s).collect();
+                cut_taken(vec![view], None, foe, [foe, foe], &others, &all, &battle_sight::Sight::default(), 0., foe.feet + Vec3::Y * 1.1, [user.feet, foe.feet], 90.)
+            };
+            assert_eq!(take(false), Taken::Stands, "hidden by the file, nobody: eye {eye}");
+            assert_ne!(take(true), Taken::Stands, "in view he refuses it: eye {eye}");
+        }
+    }
+
     /// BUG-5e1a7bb2 (design/own-shot-refused-design-1231.md): a close-up does not hold its subject whole, and every turned view then
     /// counted the subject against itself: SKY ATTACK's charge fell to the home view. It takes the smallest turn that clears the
     /// other body; a body across every turn still sends it home.
