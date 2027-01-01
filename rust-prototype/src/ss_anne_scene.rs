@@ -66,35 +66,60 @@ pub fn trailing(mut place: crate::world_effects::Placed, turn: f32, scale: f32) 
     place
 }
 
-/// Her file's rows as they are laid (BUG-5e1a7bb5). The three sheets (`teri_R`, `teri_L`, `teri_Back`) are not: drawn, they
-/// read as a flat white net over her plates. The water astern (`water_back`), 0.4 under the sea at a quarter of its cover, is
-/// laid on the sea and seen: FireRed draws a wake behind her.
+/// Her file's rows as they are laid (BUG-5e1a7bb5, design/anne-mist-design-1231.md). The three sheets (`teri_R`, `teri_L`,
+/// `teri_Back`) are not: drawn, they read as a flat white net over her plates. The water astern (`water_back`) is the trail,
+/// flat on the sea after FireRed's wake. The quay side's rows lie 0.7 further out than the demo's: our plates are that much
+/// wider at the sea.
 pub fn rows_drawn(emitters: &mut serde_json::Value) {
     let Some(rows) = emitters.as_array_mut() else { return };
     rows.retain(|row| !row["name"].as_str().is_some_and(|n| n.starts_with("teri_")));
-    for row in rows.iter_mut().filter(|row| row["name"] == "water_back") {
-        // (the effect stands 0.5 over the sea; it does not sink)
-        if let Some(place) = row.get_mut("path").and_then(|p| p.get_mut(0)) {
-            place[2] = (-WAKE_OVER_SEA * 100.).into();
+    for row in rows.iter_mut() {
+        let name = row["name"].as_str().unwrap_or_default().to_owned();
+        if ["water_moya", "water_R__Copy1", "water_R__Copy1_Copy1"].contains(&name.as_str()) {
+            if let Some(place) = row.get_mut("path").and_then(|p| p.get_mut(0)) {
+                place[3] = (-QUAY_SIDE_OUT * 100.).into();
+            }
         }
+        if name != "water_back" {
+            continue;
+        }
+        // (the effect stands 0.5 over the sea; the trail 0.2, and does not rise)
+        if let Some(place) = row.get_mut("path").and_then(|p| p.get_mut(0)) {
+            place[2] = ((TRAIL_OVER_SEA - WAKE_OVER_SEA) * 100.).into();
+        }
+        row["direction"] = serde_json::json!([1, 0, 0]);
+        row["draw"] = "flat".into();
         row["fall"] = serde_json::json!([0, 0, 0]);
         row["alpha"] = serde_json::json!([[0, 0], [0.25, WAKE_COVER], [0.6, WAKE_COVER], [1, 0]]);
+        row["left_often"] = 10.into();
+        if let Some(row) = row.as_object_mut() {
+            row.remove("soft");
+        }
+        if let Some(picture) = row.get_mut("picture").and_then(|p| p.as_object_mut()) {
+            picture.remove("second");
+            picture.remove("third");
+        }
     }
 }
 /// The cover of the water astern at its fullest.
 const WAKE_COVER: f32 = 0.8;
+const TRAIL_OVER_SEA: f32 = 0.2;
+/// How far out the quay side's rows lie from the effect's middle line (cells; the file's 4.6).
+const QUAY_SIDE_OUT: f32 = 5.3;
 
-/// Let's Go's confetti of that scene.
-pub const CONFETTI_EFFECT: &str = "ev0440_TickerTape02";
-/// How high over the sea it is thrown from, and how far out of her middle line toward the quay (cells): between her side,
-/// 4.24 out, and the quay, over her rail. A reading: her scene's own place of it is in the demo's world.
+/// Let's Go's confetti of that scene, the one that goes round without end.
+pub const CONFETTI_EFFECT: &str = "ev0440_TickerTape01";
+/// Its place in the side shot, at size 1.5: this far astern of her water's place, this far out from her middle line to the quay,
+/// this high over the sea (cells).
+pub const CONFETTI_ASTERN: f32 = 10.;
+pub const CONFETTI_OUT: f32 = 7.75;
 pub const CONFETTI_OVER_SEA: f32 = 6.;
-pub const CONFETTI_OUT: f32 = 5.;
 
-/// The confetti by the quay she leaves: on the side of `ship` (her place at rest) that the player (`player_z`) stands on.
-pub fn confetti_effect(ship: [f32; 3], sea: f32, player_z: f32) -> crate::world_effects::Placed {
-    let at = [ship[0], sea + CONFETTI_OVER_SEA, ship[2] + (player_z - ship[2]).signum() * CONFETTI_OUT];
-    crate::world_effects::Placed { name: CONFETTI_EFFECT.to_owned(), at, turn: 0., scale: [1.; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] }
+/// The confetti by the quay she leaves: `ship` her place at rest, `turn` hers, on the side the player (`player_z`) stands on.
+pub fn confetti_effect(ship: [f32; 3], turn: f32, sea: f32, player_z: f32) -> crate::world_effects::Placed {
+    let along = (WAKE_ALONG + CONFETTI_ASTERN) * turn.cos();
+    let at = [ship[0] + along, sea + CONFETTI_OVER_SEA, ship[2] + (player_z - ship[2]).signum() * CONFETTI_OUT];
+    crate::world_effects::Placed { name: CONFETTI_EFFECT.to_owned(), at, turn, scale: [1.5; 3], part: Default::default(), later: 0., water: None, going: [0.; 3] }
 }
 
 /// Task_SSAnneFinish's wait, in frames.
@@ -188,6 +213,11 @@ impl Departure {
         self.phase != Phase::Idle
     }
     /// How far the boat has slid from its own place (pixels, 0 or below). It stays where the scene left it.
+    /// The boat's slide as an even one, pixels (0 or below): her own place steps a pixel at a time, and what she throws is laid
+    /// from this, or the trail shakes by that much.
+    pub fn even_offset(&self) -> f32 {
+        -(self.running as f32) / BOAT_FRAMES_PER_PIXEL as f32
+    }
     pub fn boat_offset(&self) -> i32 {
         self.x2
     }

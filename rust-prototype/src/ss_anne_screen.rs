@@ -91,10 +91,14 @@ pub(super) fn update(
             let turn = t.rotation.to_euler(EulerRot::YXZ).0;
             let sea = sea.unwrap_or(t.translation.y);
             let k = scenery.berths.get(HARBOUR).map_or(1., |b| b.length / LENGTH);
-            let wake = firered_native_prototype::ss_anne_scene::wake_effect(t.translation.to_array(), turn, sea);
-            draw.water = Some(firered_native_prototype::ss_anne_scene::trailing(wake, turn, k));
+            let even = [ship.0 + field.departure.even_offset() / TILE as f32 * k, t.translation.y, t.translation.z];
+            let wake = firered_native_prototype::ss_anne_scene::wake_effect(even, turn, sea);
+            let mut water = firered_native_prototype::ss_anne_scene::trailing(wake, turn, k);
+            // (it begins when she begins to move, after FireRed's wait)
+            water.later = -(firered_native_prototype::ss_anne_scene::INIT_FRAMES as f32) / 60.;
+            draw.water = Some(water);
             let rest = [ship.0, t.translation.y, t.translation.z];
-            draw.confetti = Some(firered_native_prototype::ss_anne_scene::confetti_effect(rest, sea, s.game.position.1 as f32));
+            draw.confetti = Some(firered_native_prototype::ss_anne_scene::confetti_effect(rest, turn, sea, s.game.position.1 as f32));
             draw.smoke = ship.1.map(|funnel| firered_native_prototype::ss_anne_scene::smoke_effect(t.transform_point(funnel).to_array()));
         }
     }

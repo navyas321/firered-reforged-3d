@@ -484,6 +484,8 @@ pub struct Emitter {
     pub spread: f32,
     pub turn_random: f32,
     pub follows: bool,
+    /// How many times as often it fires where its set leaves it behind (0: by the set's speed).
+    pub left_often: f32,
     /// With `follows`: it takes its set's place, not its turn or the set's size on its offset (the file's follow word 2).
     pub place_only: bool,
     pub blend: Blend,
@@ -1094,8 +1096,10 @@ pub struct Stood {
     toss: u32,
 }
 
-/// A set that leaves its particles behind fires this many times as often: at a ship's speed they lay a screen apart (a reading).
-const LEFT_OFTENER: f32 = 10.;
+/// A set that leaves its particles behind fires once more often for each this many metres it goes a frame in its own size, 1 to
+/// 10 times: at a ferry's speed they lay a screen apart, at a liner's creep ten times was a wall (a reading). A row may say its
+/// own (`left_often`).
+const LEFT_EACH: f32 = 0.1125;
 
 impl Stood {
     pub fn left(mut self, going: [f32; 3]) -> Stood {
@@ -3087,7 +3091,8 @@ impl Made {
             let emitters = turned.as_deref().unwrap_or(emitters.as_slice());
             // A set that goes and leaves its particles: none follows it, and each was born where the set was then.
             let going = stood.going;
-            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / LEFT_OFTENER, ..e.clone() }).collect::<Vec<_>>());
+            let often = (going.iter().map(|v| v * v).sum::<f32>().sqrt() / LEFT_EACH).clamp(1., 10.);
+            let behind_it = (going != [0.; 3]).then(|| emitters.iter().map(|e| Emitter { follows: false, every: e.every / if e.left_often > 0. { e.left_often } else { often }, ..e.clone() }).collect::<Vec<_>>());
             let emitters = behind_it.as_deref().unwrap_or(emitters);
             let origin = |f: f32| {
                 let (at, yaw) = origin(f);

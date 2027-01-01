@@ -65,12 +65,6 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
         .collect()
 }
 
-/// The cells of `zones/<zone>.json` where a rock stands (`rocks`), where the zone is drawn.
-pub fn rocks(folder: &Path, zone: &str, offset: Cell) -> Vec<Cell> {
-    let Ok(zone) = crate::world_zone::kept_json(&folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
-    zone["rocks"].as_array().into_iter().flatten().filter_map(|c| serde_json::from_value::<Cell>(c.clone()).ok()).map(|c| c.offset(offset)).collect()
-}
-
 /// A row's `water` (made_effects.py) where its zone is drawn; none where it says none.
 fn water_of(water: &Value, offset: Cell) -> Option<Water> {
     let list = |key: &str| water[key].as_array()?.iter().map(|v| v.as_f64().map(|v| v as f32)).collect::<Option<Vec<_>>>();
@@ -84,7 +78,7 @@ fn water_of(water: &Value, offset: Cell) -> Option<Water> {
 /// Each effect to draw with the seconds it is played at: a zone's own go on with the world's clock `secs`, those a scene plays start at
 /// 0 with their scene, `age` seconds old (BUG-5e1a7bb5: a part that fires once had long died by the time the S.S. ANNE left).
 pub fn timed<'a>(zone: impl Iterator<Item = &'a Placed>, scene: impl Iterator<Item = &'a Placed>, secs: f32, age: f32) -> impl Iterator<Item = (&'a Placed, f32)> {
-    zone.map(move |p| (p, secs + p.later)).chain(scene.map(move |p| (p, age)))
+    zone.map(move |p| (p, secs + p.later)).chain(scene.map(move |p| (p, age + p.later)))
 }
 
 /// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
@@ -176,18 +170,6 @@ mod tests {
         std::fs::write(&file, says("bb")).unwrap();
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(when).unwrap();
         assert_eq!(placed(&dir, "a", Cell::default())[0].name, "aa");
-    }
-
-    /// A zone's rock cells are read where the zone is drawn.
-    #[test]
-    fn a_zone_s_rock_cells_are_read_where_the_zone_is_drawn() {
-        let dir = crate::TestPath::new(format!("effects-rocks-{}", crate::test_run_id()));
-        std::fs::create_dir_all(dir.join("zones")).unwrap();
-        std::fs::write(dir.join("zones/a.json"), r#"{"rocks":[[15,20],[18,21]]}"#).unwrap();
-        std::fs::write(dir.join("zones/b.json"), r#"{}"#).unwrap();
-        assert_eq!(rocks(&dir, "a", Cell(0, 0)), [Cell(15, 20), Cell(18, 21)]);
-        assert_eq!(rocks(&dir, "a", Cell(10, -5)), [Cell(25, 15), Cell(28, 16)]);
-        assert!(rocks(&dir, "b", Cell(0, 0)).is_empty() && rocks(&dir, "none", Cell(0, 0)).is_empty());
     }
 
     fn folder(zone: &str) -> std::path::PathBuf {
