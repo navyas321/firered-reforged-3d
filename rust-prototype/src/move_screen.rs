@@ -315,7 +315,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
         let [_, yaw, roll] = stage.turn[who];
         out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = made_wash(wash[who]);
-        out.battler_shade[sides[who]] = made_shade(wash[who]);
+        out.battler_shade[sides[who]] = shade_of(made, wash[who]);
         out.boxes_hidden[sides[who]] = !stage.boxes[who];
     }
     // A move at its user that tints both its bodies at once (PERISH SONG: the song is for all): its file's second body is
@@ -323,7 +323,7 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
     if sides[0] == sides[1] && made.tints_two() {
         for b in (0..move_tasks::SIDES).filter(|b| *b != sides[0]) {
             out.battler_tint[b] = made_wash(wash[1]);
-            out.battler_shade[b] = made_shade(wash[1]);
+            out.battler_shade[b] = shade_of(made, wash[1]);
         }
     }
     out
@@ -711,6 +711,13 @@ fn made_shade(w: [f32; 4]) -> [f32; 3] {
     // (BUG-5e1a7bf6: turned from screen values, SUPERPOWER's gold made the body dark brown).
     let left = 1. - w[3].clamp(0., 1.);
     [0, 1, 2].map(|i| (1. - w[i]).clamp(0., 1.) * left)
+}
+
+/// Brilliant Diamond multiplies screen values, as its black veil lies over them (BUG-5e1a7c55): ours multiplies light, so the
+/// share kept is the file's raised to that power. Let's Go's numbers are light's own.
+fn shade_of(made: &firered_native_prototype::made_move::Made, w: [f32; 4]) -> [f32; 3] {
+    let shade = made_shade(w);
+    if made.lets_go() { shade } else { shade.map(|s| 1. - (1. - s).powf(2.2)) }
 }
 
 /// (the colour, the light to add, and the share of its own light and shine the material keeps: all of it up to the bound, none
