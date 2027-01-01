@@ -4182,7 +4182,18 @@ impl Made {
             let [x, _, z] = self.leant(s, if turns { frame } else { born });
             x != 0. || z != 0.
         };
-        let turn3 = if e.draw == "flat" && !tipped {
+        // A flat card of a set laid along its way stands with it (SPIKE CANNON's arcs and star ring, BUG-5e1a7cc0).
+        let stood_up = e.draw == "flat" && e.mesh.is_none() && s.lean != 0.;
+        let turn3 = if stood_up {
+            let at = if turns { frame } else { born };
+            let [x, y, z] = self.leant(s, at);
+            let outer = [x, y + origin(at).1, z];
+            let lies = |v: [f32; 3]| match &born_card {
+                Some(born) => born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])),
+                None => tilted(tilted(v, [0., 0., turn]), [-std::f32::consts::FRAC_PI_2, 0., 0.]),
+            };
+            Some(euler_yxz(|v| tilted(lies(v), outer)))
+        } else if e.draw == "flat" && !tipped {
             born_card.map(|born| euler_yxz(|v| born(tilted(v, [-std::f32::consts::FRAC_PI_2, 0., 0.])))).or_else(|| born_mesh.map(euler_yxz))
         } else if e.draw == "own" || tipped {
             let yaw = origin(if turns { frame } else { born }).1;
@@ -7342,6 +7353,24 @@ mod tests {
             assert!((s.pos[1] - 1.).abs() < 1e-3, "at {frame}: its place is behind the set, not under it: {:?}", s.pos);
         }
         assert!((m.sprites(40., anchor)[0].pos[2] - -1.).abs() < 1e-3, "a metre short of the target, its tip on it");
+    }
+
+    /// SPIKE CANNON's arcs and star ring (BUG-5e1a7cc0): flat cards in the set that is laid along its way stand with it, facing
+    /// along the flight; left level they showed as nothing.
+    #[test]
+    fn a_flat_card_of_a_set_laid_along_its_way_stands_with_it() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+              {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[100,100,100],"draw":"flat","follows":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let s = m.sprites(8., anchor).remove(0);
+        let [x, y, z] = s.turn3.expect("a card turned as its set is");
+        let faces = tilted(tilted(tilted([0., 0., 1.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+        assert!(faces[2].abs() > 0.99, "the card faces along the way, not up: {faces:?}");
     }
 
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
