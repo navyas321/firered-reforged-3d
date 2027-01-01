@@ -2871,6 +2871,14 @@ impl Made {
         self.models_stood(frame, &Stood::default(), anchor)
     }
 
+    /// The frames at which model steps begin within `secs` after `frame`.
+    pub fn model_begins(&self, frame: f32, secs: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = self.steps.iter().filter(|s| s.what == "model" && s.at > frame && s.at <= frame + secs * self.rate).map(|s| s.at).collect();
+        out.sort_by(f32::total_cmp);
+        out.dedup();
+        out
+    }
+
     /// `models`, each placed one where its record's point was held (`stood`).
     pub fn models_stood(&self, frame: f32, stood: &Stood, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
         let mut out = Vec::new();
@@ -6320,6 +6328,19 @@ mod tests {
         assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && (at(&shaken, 9.)[0].abs() - 0.1).abs() < 1e-4, "{:?}", at(&shaken, 9.));
         let both = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
         assert!((at(&both, 9.)[0].abs() - 0.1).abs() < 1e-4, "born off to one side it stays there, followed set or not: {:?}", at(&both, 9.));
+    }
+
+    /// BUG-5e1a7c4a: the model steps that begin within the next fifth of a second, by the frame each begins at.
+    #[test]
+    fn a_model_about_to_begin_is_said_ahead_of_its_step() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":20,"to":85,"do":"model","handle":50,"file":"whip"}]},
+              "files":{},"models":{"whip":"models/whip.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.model_begins(7., 0.2).is_empty());
+        assert_eq!(m.model_begins(8., 0.2), vec![20.]);
+        assert!(m.model_begins(20., 0.2).is_empty(), "its step has come");
     }
 
     #[test]
