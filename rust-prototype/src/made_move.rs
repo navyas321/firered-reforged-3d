@@ -1381,19 +1381,23 @@ pub fn turned_view(eye: [f32; 3], look: [f32; 3], target: [f32; 3], [pan, orbit]
     (eye, look)
 }
 
-/// How far a camera is along its way at share `k` of its step's time, by the step's ease number. 8 runs fast first and 7 slow
-/// first (read from Let's Go's own HYPER BEAM; the third power is our pick); 2 fast first and 1 slow first (A READING,
-/// BUG-5e1a7c4e: the numbers go in threes, and GIGA IMPACT's strip lies between the second and third power; the second is the
-/// pick); 11 fast first, by the fourth power (measured fast first on FLY's rise; the power by the numbers' order,
-/// design/move-easings-1231.md); any other but 0 a smooth step (not read).
+/// How far a step is along its way at share `k` of its time, by its ease number (design/move-easings-1231.md). 1 to 15 go in
+/// threes, slow first, fast first, both ends, each three steeper: sine, square, cube, fourth, fifth power. 5, 7, 8, 9 and 11 are
+/// measured on the games' own films; the rest is A READING by that order (no file names the numbers). 16 and up are not known: a
+/// smooth step.
 pub fn eased(ease: u32, k: f32) -> f32 {
+    let slow = |k: f32| match (ease - 1) / 3 {
+        0 => 1. - (k * std::f32::consts::FRAC_PI_2).cos(),
+        family => k.powi(family as i32 + 1),
+    };
     match ease {
         0 => k,
-        1 => k * k,
-        2 => 1. - (1. - k) * (1. - k),
-        7 => k * k * k,
-        8 => 1. - (1. - k) * (1. - k) * (1. - k),
-        11 => 1. - (1. - k).powi(4),
+        1..=15 => match (ease - 1) % 3 {
+            0 => slow(k),
+            1 => 1. - slow(1. - k),
+            _ if k < 0.5 => slow(2. * k) / 2.,
+            _ => 1. - slow(2. - 2. * k) / 2.,
+        },
         _ => k * k * (3. - 2. * k),
     }
 }
