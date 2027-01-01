@@ -1,10 +1,14 @@
 """FireRed's rock read as a contour map (made_ground.rock_terraces, BUG-5e1a7bc1, design/rock-steps-joints-1231.md)."""
 import json
 import os
+import sys
 
 import pytest
 
-import made_ground
+import wall_kinds
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'world'))
+import made_ground  # noqa: E402
 
 WORLD = os.environ.get('FIRERED_STANDING_WORLD', '')
 NEEDS_WORLD = pytest.mark.skipif(not os.path.isfile(os.path.join(WORLD, 'data', 'world.json')), reason='no standing world')
@@ -45,9 +49,6 @@ def test_a_walk_at_a_lines_end_says_nothing_and_a_walk_beside_a_line_less_side_h
 
 def real(place):
     """(zone with its lines, {rock cell: height today}, the terraces) of one place of the standing world."""
-    import sys
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'layers'))
-    import wall_kinds
     with open(os.path.join(WORLD, 'data', 'world.json'), encoding='utf-8') as f:
         drawn = {m['id']: m for m in json.load(f)['maps']}[place]
     with open(os.path.join(WORLD, 'assets', 'letsgo', 'world', 'zones', place + '.json'), encoding='utf-8') as f:
