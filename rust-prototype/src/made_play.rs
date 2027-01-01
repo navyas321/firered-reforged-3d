@@ -4,6 +4,7 @@
 use super::screen_layer::{layer_of, MadeScreen};
 #[cfg(test)]
 use super::screen_layer::SCREEN_LAYER;
+use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
 use super::made_light;
 use super::presentation::SceneSun;
@@ -247,6 +248,44 @@ pub(super) fn made_cameras(layout: battle_stage::Layout, sides: &[Vec<(f32, f32,
         }
     }
     views
+}
+
+/// A box wider than this is a move's ground or dome about the field, not a thing that passes through somebody.
+const PASSING_M: f32 = 8.;
+
+/// A part of a model in the world: its mesh's box (a joint or an empty node: its own point).
+fn world_box(at: &GlobalTransform, held: Option<&Aabb>) -> (Vec3, Vec3) {
+    let Some(b) = held else { return (at.translation(), at.translation()) };
+    let (centre, half) = (Vec3::from(b.center), Vec3::from(b.half_extents));
+    (0..8).map(|i| at.transform_point(centre + half * Vec3::new(if i & 1 == 0 { -1. } else { 1. }, if i & 2 == 0 { -1. } else { 1. }, if i & 4 == 0 { -1. } else { 1. })))
+        .fold((Vec3::MAX, Vec3::MIN), |(low, high), p| (low.min(p), high.max(p)))
+}
+
+/// Whether the box from `low` to `high` passes through the body of a person standing at `feet` (his ankles and the ground
+/// under them are not it).
+fn passes_through(low: Vec3, high: Vec3, feet: Vec3) -> bool {
+    let across = Vec2::new(high.x - low.x, high.z - low.z);
+    let nearest = Vec2::new(feet.x, feet.z).clamp(Vec2::new(low.x, low.z), Vec2::new(high.x, high.z));
+    across.max_element() <= PASSING_M && nearest.distance(Vec2::new(feet.x, feet.z)) <= battle_stage::PERSON_RADIUS
+        && high.y > feet.y + 0.15 && low.y < feet.y + battle_stage::trainer_height(None)
+}
+
+/// Those a move's model has passed through while its file has the trainers away: away until it gives them back.
+#[derive(Default)]
+pub(super) struct Passed(std::collections::HashSet<Entity>);
+
+impl Passed {
+    /// Whether `who` is away this picture; `trainers`: the file shows them; `struck`: a model is in him now.
+    fn away(&mut self, who: Entity, trainers: bool, struck: impl FnOnce() -> bool) -> bool {
+        if trainers {
+            self.0.remove(&who);
+            return false;
+        }
+        if !self.0.contains(&who) && struck() {
+            self.0.insert(who);
+        }
+        self.0.contains(&who)
+    }
 }
 
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
@@ -1999,7 +2038,8 @@ pub(super) fn draw(
         Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>, Without<WarmPiece>)>,
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<WarmModel>)>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    // The models' motions; where things stand and how large their meshes are; those watching whom a move's model has passed through.
+    (mut graphs, solid, mut passed): (ResMut<Assets<AnimationGraph>>, Query<(&GlobalTransform, Option<&Aabb>)>, Local<Passed>),
     // The Pokemon, and their models' own points by name.
     (mut pokemon, parts, bones, meshes_up, mut left, mut stage_waited, pipelines, card, mut in_since, awaiting, own, glows, images): (Query<(Entity, &mut models::Character)>, Query<&Children>, Query<(&Name, &GlobalTransform)>, Query<(), With<Mesh3d>>, Local<Option<u32>>, Local<u32>, Option<Res<super::title_gate::PipelinesIdle>>, Option<Res<GpuUploads>>, Local<Option<u64>>, Awaiting, Query<&MeshMaterial3d<Glow>>, Res<Assets<Glow>>, Res<Assets<Image>>),
 ) {
@@ -2015,6 +2055,7 @@ pub(super) fn draw(
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog.as_ref()) else {
         cut.clear();
+        passed.0.clear();
         for (_, mut ch) in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
@@ -2109,9 +2150,20 @@ pub(super) fn draw(
     };
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
-    for (_, mut ch) in &mut pokemon {
+    for (entity, mut ch) in &mut pokemon {
         let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
-        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        let mut wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.trainer_side().is_some_and(|side| (!stage.trainers || !stage.trainer_seen[usize::from(side != sides[0] & 1)]) && !battle_stage::light_refused()));
+        // One of those watching whom the move's model passes through (BUG-5e1a7c9a): by what of its models is drawn.
+        if ch.stands_by() || ch.stood_for().0 == "person" {
+            wanted.2 = passed.away(entity, stage.trainers, || {
+                let Ok((stands, _)) = solid.get(entity) else { return false };
+                let feet = stands.translation();
+                models_up.iter().any(|(model, _, _)| parts.iter_descendants(model).filter_map(|e| solid.get(e).ok()).any(|(at, held)| {
+                    let (low, high) = world_box(at, held);
+                    passes_through(low, high, feet)
+                }))
+            });
+        }
         if (ch.pace, ch.lean, ch.veiled) != wanted {
             (ch.pace, ch.lean, ch.veiled) = wanted;
         }
