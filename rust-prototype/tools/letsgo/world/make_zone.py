@@ -6329,6 +6329,7 @@ def sand_lit(world, zone, rows):
 
 FLOOR_SLOTS = ('GrassTex01', 'GroundTex01')      # a floor's own picture: the lawn where it names one
 WALL_SLOTS = dict(top=('GroundTex01', 'GroundTex02'), face=('CliffTex01', 'Rock_tex'))      # a wall piece's level faces and its sides
+HUE_SLOTS = ('GrassTex01', 'GrassTex02', 'GroundTex01', 'GroundTex02', 'Rock_tex')      # a floor's or a rock's colour pictures
 HUED = 1.3      # a wall's corner colours whose mean channels stand this far apart are another cave's paint (ALTERING's navy foot)
 
 
@@ -6357,6 +6358,62 @@ def to_colour(pixels, want):
     return out
 
 
+def _piece(world, row):
+    with open(os.path.join(world, row['model']), 'rb') as f:
+        data = f.read()
+    length = struct.unpack_from('<I', data, 12)[0]
+    return data, json.loads(data[20:20 + length]), data[20 + length:]
+
+
+def _image(j, texture):
+    t = j['textures'][texture]
+    return t.get('source', next(iter(t.get('extensions', {}).values()), {}).get('source'))
+
+
+def _pixels(world, j, texture):
+    with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][_image(j, texture)]['uri'])), 'rb') as f:
+        return mips.rgba(f.read()).astype(float)
+
+
+def _slots(j):
+    for number, m in enumerate(j.get('materials', [])):
+        for w in m.get('extras', {}).get('lg_world', {}).get('maps', ()):
+            if w.get('texture', -1) >= 0:
+                yield number, w['slot'], w['texture']
+
+
+def _repicture(world, j, wants):
+    """Each texture of `wants` of the piece `j` wears its picture brought to the mean its function says of the pixels; what changed."""
+    changed = {}
+    for texture, want in wants.items():
+        pixels = _pixels(world, j, texture)
+        pixels = to_colour(pixels, want(pixels))
+        folder = tempfile.mkdtemp()
+        try:
+            Image.fromarray(pixels.astype(np.uint8), 'RGBA').save(os.path.join(folder, 'cave_colour.png'))
+            uri = Pictures(world, folder).uri('cave_colour', j['samplers'][j['textures'][texture]['sampler']])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        changed[texture] = len(j['images'])
+        j['images'].append(dict(j['images'][_image(j, texture)], uri='../' + uri))
+    for number, image in changed.items():
+        texture = j['textures'][number]
+        if 'source' in texture:
+            texture['source'] = image
+        for extension in texture.get('extensions', {}).values():
+            extension['source'] = image
+    return changed
+
+
+def _written(world, data, j, rest):
+    head = json.dumps(j, separators=(',', ':')).encode()
+    head += b' ' * (-len(head) % 4)
+    data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
+    model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, model), data)
+    return model
+
+
 def cave_colours(world, zone, rows, floor=None):
     """`rows` with the walls of an added cave in FireRed's colours: its tops and its faces each keep the hue of FireRed's own tiles and stand
     over the floor's LIGHT as those do over FireRed's floor tile (dress.json `cave_colours`: the tile's colour in linear light over that
@@ -6369,35 +6426,15 @@ def cave_colours(world, zone, rows, floor=None):
     if not want:
         return rows
 
-    def read(row):
-        with open(os.path.join(world, row['model']), 'rb') as f:
-            data = f.read()
-        length = struct.unpack_from('<I', data, 12)[0]
-        return data, json.loads(data[20:20 + length]), data[20 + length:]
-
-    def image_of(j, texture):
-        t = j['textures'][texture]
-        return t.get('source', next(iter(t.get('extensions', {}).values()), {}).get('source'))
-
-    def pixels_of(j, texture):
-        with open(os.path.normpath(os.path.join(world, 'pieces', j['images'][image_of(j, texture)]['uri'])), 'rb') as f:
-            return mips.rgba(f.read()).astype(float)
-
-    def slots(j):
-        for number, m in enumerate(j.get('materials', [])):
-            for w in m.get('extras', {}).get('lg_world', {}).get('maps', ()):
-                if w.get('texture', -1) >= 0:
-                    yield number, w['slot'], w['texture']
-
     for row in (r for r in rows if not floor and r.get('dress') == FLOOR):
-        _, j, _ = read(row)
-        found = {slot: texture for _, slot, texture in slots(j)}
+        _, j, _ = _piece(world, row)
+        found = {slot: texture for _, slot, texture in _slots(j)}
         # (a made floor that names no slots: its first picture is the floor's own)
         own = next((m['pbrMetallicRoughness']['baseColorTexture']['index'] for m in j.get('materials', [])
                     if 'baseColorTexture' in m.get('pbrMetallicRoughness', {})), None)
         texture = next((found[s] for s in FLOOR_SLOTS if s in found), own)
         if texture is not None:
-            pixels = pixels_of(j, texture)
+            pixels = _pixels(world, j, texture)
             floor = [float(in_light(pixels[..., c]).mean()) for c in range(3)]
             break
     if not floor:
@@ -6409,37 +6446,65 @@ def cave_colours(world, zone, rows, floor=None):
             out.append(row)
             continue
         if row['model'] not in made:
-            data, j, rest = read(row)
-            changed = {}
+            data, j, rest = _piece(world, row)
+            wants = {}
             for kind, names in WALL_SLOTS.items():
-                for _, slot, texture in slots(j):
-                    if kind not in want or slot not in names or texture in changed:
-                        continue
-                    pixels = to_colour(pixels_of(j, texture), [want[kind][c] * light for c in range(3)])
-                    folder = tempfile.mkdtemp()
-                    try:
-                        Image.fromarray(pixels.astype(np.uint8), 'RGBA').save(os.path.join(folder, 'cave_colour.png'))
-                        uri = Pictures(world, folder).uri('cave_colour', j['samplers'][j['textures'][texture]['sampler']])
-                    finally:
-                        shutil.rmtree(folder, ignore_errors=True)
-                    changed[texture] = len(j['images'])
-                    j['images'].append(dict(j['images'][image_of(j, texture)], uri='../' + uri))
-            for number, image in changed.items():
-                texture = j['textures'][number]
-                if 'source' in texture:
-                    texture['source'] = image
-                for extension in texture.get('extensions', {}).values():
-                    extension['source'] = image
-            rest, painted = unpainted(j, rest, {number for number, slot, _ in slots(j) if slot in WALL_SLOTS['face']})
-            model = row['model']
-            if changed or painted:
-                head = json.dumps(j, separators=(',', ':')).encode()
-                head += b' ' * (-len(head) % 4)
-                data = data[:8] + struct.pack('<I', 20 + len(head) + len(rest)) + struct.pack('<I', len(head)) + data[16:20] + head + rest
-                model = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
-                write(os.path.join(world, model), data)
+                for _, slot, texture in _slots(j):
+                    if kind in want and slot in names:
+                        wants.setdefault(texture, lambda pixels, k=kind: [want[k][c] * light for c in range(3)])
+            changed = _repicture(world, j, wants)
+            rest, painted = unpainted(j, rest, {number for number, slot, _ in _slots(j) if slot in WALL_SLOTS['face']})
+            model = _written(world, data, j, rest) if changed or painted else row['model']
             made[row['model']] = model
         out.append(dict(row, model=made[row['model']]))
+    return out
+
+
+def cave_hues(world, zone, rows):
+    """`rows` with an added cave's floors and loose rocks in the hue of FireRed's own tiles, each picture as bright as it was (dress.json
+    `cave_hues`, D-2377). A floor is a row marked FLOOR; a loose rock is an unmarked row's material with a rock picture (`Rock_tex`)."""
+    with open(DRESS, encoding='utf-8') as f:
+        want = json.load(f).get('cave_hues', {}).get(zone.get('zone'))
+    if not want:
+        return rows
+    weights = (0.2126, 0.7152, 0.0722)
+
+    def hued(hue):
+        theirs = [float(in_light(v)) for v in hue]
+        theirs_light = sum(w * v for w, v in zip(weights, theirs))
+
+        def of(pixels):
+            own = sum(w * float(in_light(pixels[..., c]).mean()) for c, w in enumerate(weights))
+            return [v / theirs_light * own for v in theirs]
+        return of
+
+    made, out = {}, []
+    for row in rows:
+        kind = 'floor' if row.get('dress') == FLOOR else 'stone' if not row.get('dress') else None
+        if 'model' not in row or kind not in want or not row['model'].endswith('.glb'):
+            out.append(row)
+            continue
+        key = (row['model'], kind)
+        if key not in made:
+            data, j, rest = _piece(world, row)
+            rocks = {number for number, slot, _ in _slots(j) if slot == 'Rock_tex'}
+            wants = {texture: hued(want[kind]) for number, slot, texture in _slots(j)
+                     if slot in HUE_SLOTS and (kind == 'floor' or number in rocks)}
+            made[key] = _written(world, data, j, rest) if _repicture(world, j, wants) else row['model']
+        out.append(dict(row, model=made[key]))
+    return out
+
+
+def cave_files(world, zone, rows):
+    """An added cave's pieces and the pictures they wear: a piece coloured again (`cave_colours`, `cave_hues`) names new ones, which the
+    place's made record must hold. Nothing for another place."""
+    with open(DRESS, encoding='utf-8') as f:
+        dress = json.load(f)
+    if zone.get('zone') not in dress.get('cave_colours', {}) and zone.get('zone') not in dress.get('cave_hues', {}):
+        return set()
+    out = set()
+    for model in {r['model'] for r in rows if r.get('model', '').endswith('.glb')}:
+        out |= {model, *worn(_piece(world, dict(model=model))[0])}
     return out
 
 
@@ -8508,7 +8573,8 @@ class Maker:
                         of_form = [r for r in of_form if 'shown_when' not in r]      # (the open state's pieces are in the place's `shown`)
                         flat, flat_files = marked(of_form)
                         files |= theirs | flat_files
-                        of_form = of_form + flat + placed_
+                        of_form = cave_hues(world, zone, of_form + flat + placed_)
+                        files |= cave_files(world, zone, of_form)
                         solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
@@ -8517,7 +8583,8 @@ class Maker:
                     of_place = [r for r in of_place if 'shown_when' not in r]
                     flat, flat_files = marked(of_place)
                     cell_pieces, ice_rows, cell_files = cell_things(zone, pieces)
-                    placed_, used = of_place + cell_pieces + placed_ + flat, used | worn_dress | theirs | cell_files | flat_files
+                    placed_, used = cave_hues(world, zone, of_place + cell_pieces + placed_ + flat), used | worn_dress | theirs | cell_files | flat_files
+                    used |= cave_files(world, zone, placed_)
                 water = None      # every water cell under a sheet, Let's Go's or one made in its form: the game lays none of its own
                 run = made_water.under_rocks(halls_wet(zone))
                 wet = {(x, z) for z, row in enumerate(run.get('cells', ())) for x, c in enumerate(row) if c == '~'}

@@ -8881,4 +8881,7 @@ def test_an_added_cave_s_floors_and_stones_take_fire_red_s_hue_and_keep_their_br
     assert seen(out[0]) == pytest.approx(want, abs=3), seen(out[0])
     assert out[1] == wall
     assert make_zone.cave_hues(str(tmp_path), dict(zone='mt_moon_1f', kind='cave'), [row, wall]) == [row, wall]
+    files = make_zone.cave_files(str(tmp_path), dict(zone=name, kind='cave'), out)
+    assert {r['model'] for r in out} <= files and any(f.startswith('pictures/') for f in files), files
+    assert make_zone.cave_files(str(tmp_path), dict(zone='mt_moon_1f', kind='cave'), out) == set()
 
