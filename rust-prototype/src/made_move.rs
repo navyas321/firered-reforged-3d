@@ -9740,6 +9740,22 @@ mod dim_veil_tests {
         assert!((of("[0.0,0.0,0.05]") - (1. - 0.3_f32.powf(2.2))).abs() < 1e-4, "night blue: {}", of("[0.0,0.0,0.05]"));
         assert!((of("[1.0,0.2,0.0]") - 0.7).abs() < 1e-4, "a bright one is as it was");
     }
+
+    /// ENDURE's dark red (BUG-5e1a7cb7): the lawn keeps 0.60 of its green in Diamond's film, ours kept 0.79. The alpha leaves
+    /// the same share as over screen values, and over black the veil adds the file's alpha times its colour.
+    #[test]
+    fn diamonds_coloured_veil_keeps_and_adds_what_it_does_over_screen_values() {
+        let of = |colour: &str, alpha: f32| {
+            let text = format!(r#"{{"format":1,"move":{{"game":"bdsp","rate":30,"end":100,"steps":[{{"at":0,"to":0,"do":"screen_colour","colour":{colour},"alpha":{alpha}}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(10., |_, _| Anchor { pos: [0.; 3], yaw: 0. }).tint
+        };
+        let red = of("[0.2,0.0,0.0]", 0.4);
+        assert!((red[3] - (1. - 0.6_f32.powf(2.2))).abs() < 1e-4, "kept: {red:?}");
+        assert!((red[0] * red[3].powf(1. / 2.2) - 0.08).abs() < 1e-4, "added: {red:?}");
+        assert_eq!([red[1], red[2]], [0., 0.]);
+        // a veil near black keeps its colour as the file says it
+        assert!((of("[0.0,0.0,0.05]", 0.7)[2] - 0.05).abs() < 1e-6);
+    }
 }
 
 #[cfg(test)]
