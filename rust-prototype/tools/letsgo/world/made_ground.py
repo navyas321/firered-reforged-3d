@@ -2787,7 +2787,64 @@ def faces(zone, tops, row=None, in_water=None):
     shored = floor_turns(zone, half)
     for x, z, a, b in shored if in_water is not None else ():
         in_water[x, z, a, b] = (a, b)      # (made_water.py: the sheet and the foam run round it)
-    return one_way(shore_round(arcs(thin_arcs(out, thin_walls()), inner, outer), shored, half))
+    kept = {(x + i, z + k) for x, z in flights(zone) for i in (-1, 0, 1) for k in (-1, 0, 1)} | {(n[0], n[1]) for n in zone.get('notches', ())}
+    return one_way(square_turns(shore_round(arcs(thin_arcs(out, thin_walls()), inner, outer), shored, half), kept))
+
+
+def square_turns(shapes, kept):
+    """`shapes` with every inner turn rule R skipped run round (D-2364, BUG-5e1a7c83): two flat pieces of a cave wall from one foot point
+    whose crests meet square (two rock tops touching at a corner, where a turn reads as none or as two) become three, their crest on a
+    quarter round about that foot point from one straight wall to the other, and the top reaches out to it. The foot, and so the floor, stays.
+    `kept`: the cells whose turns stay square (beside a flight, a way out's gap)."""
+    sides = shapes.get('course_cave', [])
+    hip = lambda line: tuple((round(p[0], 3), round(p[1], 3), round(p[2], 3)) for p in line)
+    from_ = {}      # the hip a triangle side starts at: the side's number
+    for n, (a, b) in enumerate(sides):
+        if len(a) == 2 and len(b) == 2 and hip(a)[0] == hip(b)[0]:
+            from_[hip(a)] = n
+    swapped, tops, wedges = {}, [], []
+    for n, (a, b) in enumerate(sides):
+        m = from_.get(hip(b)) if len(a) == 2 and len(b) == 2 and hip(a)[0] == hip(b)[0] else None
+        if m is None or m == n or n in swapped or m in swapped:
+            continue
+        foot, first, corner, last = a[0], a[1], b[1], sides[m][1][1]
+        ways_ = [(p[0] - foot[0], p[2] - foot[2]) for p in (first, last)]
+        if (any(min(abs(x), abs(z)) > 0.02 or math.hypot(x, z) < 0.2 for x, z in ways_)
+                or abs(ways_[0][0] * ways_[1][0] + ways_[0][1] * ways_[1][1]) > 0.02
+                or math.hypot(first[0] + last[0] - foot[0] - corner[0], first[2] + last[2] - foot[2] - corner[2]) > 0.02
+                or max(p[1] for p in (first, corner, last)) - min(p[1] for p in (first, corner, last)) > 0.02
+                or corner[1] - foot[1] < 0.5
+                or (int(math.floor((foot[0] + corner[0]) / 2)), int(math.floor((foot[2] + corner[2]) / 2))) in kept):
+            continue
+        round_ = [first]
+        for t in (math.pi / 6, math.pi / 3):
+            round_.append((round(foot[0] + ways_[0][0] * math.cos(t) + ways_[1][0] * math.sin(t), 4), corner[1],
+                           round(foot[2] + ways_[0][1] * math.cos(t) + ways_[1][1] * math.sin(t), 4)))
+        round_.append(last)
+        # ground that stands over the foot beyond either straight wall's end: the wedge between it and the fan's edge is closed
+        for end, other in ((first, ways_[1]), (last, ways_[0])):
+            x, z = (foot[0] + end[0]) / 2 - 0.1 * other[0], (foot[2] + end[2]) / 2 - 0.1 * other[1]
+            high = max((piece[0][1] for role, pieces in shapes.items() if not role.startswith(COURSED) for piece in pieces
+                        if max(p[1] for p in piece) - min(p[1] for p in piece) < 1e-6 and foot[1] + 0.05 < piece[0][1] < corner[1] - 0.05
+                        and min(p[0] for p in piece) - 1e-6 <= x <= max(p[0] for p in piece) + 1e-6
+                        and min(p[2] for p in piece) - 1e-6 <= z <= max(p[2] for p in piece) + 1e-6), default=None)
+            if high is not None:
+                part = (high - foot[1]) / (end[1] - foot[1])
+                at = (round(foot[0] + (end[0] - foot[0]) * part, 4), high, round(foot[2] + (end[2] - foot[2]) * part, 4))
+                up = (foot[0], high, foot[2])
+                # (a side of the course like any other, its face toward the fan's low ground: `other` points there)
+                faces_ = (up[1] - foot[1]) * (at[2] - foot[2]) * other[0] - (up[1] - foot[1]) * (at[0] - foot[0]) * other[1]
+                wedges.append(([foot, at], [foot, up]) if faces_ > 0 else ([foot, up], [foot, at]))
+        swapped[n] = [([foot, p], [foot, q]) for p, q in zip(round_, round_[1:])]
+        swapped[m] = []
+        for p, q in zip(round_, round_[1:]):
+            if (p[2] - corner[2]) * (q[0] - corner[0]) - (p[0] - corner[0]) * (q[2] - corner[2]) < 0:
+                p, q = q, p
+            tops.append((corner, p, q, q))
+    if not swapped:
+        return shapes
+    return dict(shapes, course_cave=[new for n, side in enumerate(sides) for new in swapped.get(n, [side])] + wedges,
+                lid=shapes.get('lid', []) + tops)
 
 
 class Turned(tuple):

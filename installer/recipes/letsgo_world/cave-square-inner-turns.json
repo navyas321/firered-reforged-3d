@@ -1,0 +1,1 @@
+{"id": "cave-square-inner-turns", "areas": ["icefall_cave_1f"], "changes": "a cave wall turn that was left square at the top is run round", "gains": "Square inward corners of the cave walls in Icefall Cave turn in curves", "at":"2.3.3"}
