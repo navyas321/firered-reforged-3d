@@ -1885,8 +1885,8 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
         let (there, large) = (at(now), size(now));
         let mut moved = (0..3).map(|i| ((there[i] - was[i]) / if large[i].abs() > 1e-4 { large[i] } else { 1. }).powi(2)).sum::<f32>().sqrt() / UNIT;
         // The file holds the way counted in a picture between two words (D-2332); what is born of it lies along the picture's whole way.
-        // One that stands still bears none.
-        if e.way[1] > 0. && moved > 1e-3 {
+        // One that stands still counts its least (BUG-5e1a7caf).
+        if e.way[1] > 0. {
             moved = moved.max(e.way[0]).min(e.way[1]);
         }
         let way = moved * e.per_unit;
