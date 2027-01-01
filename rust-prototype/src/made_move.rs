@@ -107,6 +107,9 @@ pub struct Step {
     /// Set as a particle is drawn: the height in the world of the ground its foe stands on (`Emitter::ground`).
     #[serde(skip)]
     pub floor_at: f32,
+    /// Set as a particle is drawn: how far (radians) a set that turns itself is laid over from upright onto its way.
+    #[serde(skip)]
+    pub lean: f32,
     pub fov: f32,
     pub handle: u32,
     pub file: String,
@@ -3175,6 +3178,10 @@ impl Made {
         for (step, s) in self.steps.iter().enumerate().filter(|(_, s)| s.what == "particle" && s.at <= frame && s.from <= frame && (frame <= s.to.max(s.at) || self.outlives && !self.lets_go() && s.delete == 0)) {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let s = &Step { sized: self.sized_by("particle_place", s.handle, frame, stood, &anchor), floor_at: anchor(1, 0).pos[1], toss: stood.toss, ..s.clone() };
+            // A Let's Go set told to turn itself lays its own up along the way it flies (SPIKE CANNON's spike: a cone with its tip
+            // up, 100 behind its set's point, flies level, point first in Let's Go).
+            let way = self.way_of(s, frame, stood, &anchor).filter(|_| self.lets_go() && !self.before_lens(s, frame));
+            let s = &Step { lean: way.map_or(0., |[x, y, z]| std::f32::consts::FRAC_PI_2 - y.atan2(x.hypot(z))), ..s.clone() };
             let lens = self.before_lens(s, frame);
             let middle = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
             let origin = |f: f32| {
@@ -3201,10 +3208,7 @@ impl Made {
                     world = Anchor { pos: world, yaw }.place(swing(q.axis, swung(q, f), [1., 0., 0.]));
                 }
                 // Told to turn itself, it faces the way it is travelling (a reading of what "auto rotate" means).
-                if held("particle_auto_turn").is_some_and(|p| p.on != 0) {
-                    let was = self.placed("particle", s.handle, f - 1., stood, &anchor).0;
-                    let now = self.placed("particle", s.handle, f, stood, &anchor).0;
-                    let [x, z] = [now[0] - was[0], now[2] - was[2]];
+                if let Some([x, _, z]) = self.way_of(s, f, stood, &anchor) {
                     if x * x + z * z > 1e-8 {
                         return (world, x.atan2(z));
                     }
@@ -3409,7 +3413,7 @@ impl Made {
         let from = if self.goes_with(s, e, now) { when } else { born };
         let as_of = if Self::turns_with_set(e) { when } else { born };
         let (world, yaw) = (origin(from).0, origin(as_of).1);
-        let mut at = Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, when, now), self.set_roll(s.handle, as_of)));
+        let mut at = Anchor { pos: world, yaw }.place(tilted(self.flown(s, e, r, born, when, when, now), self.leant(s, as_of)));
         if e.carry != 0. && !self.goes_with(s, e, now) {
             // (the set's own step at the birth, as speed the part's drag takes as any)
             let (here, before) = (origin(born).0, origin(born - 1.).0);
@@ -3460,7 +3464,7 @@ impl Made {
         // The pull in the world, a frame: the emitter's fall turned as its set is.
         let from = if Self::turns_with_set(e) { now } else { born };
         let scale = self.emitter_scale(s, from, now);
-        let pull = Anchor { pos: [0.; 3], yaw: origin(from).1 }.place(tilted(std::array::from_fn(|a| scale[a] * e.fall[a]), self.set_roll(s.handle, from)));
+        let pull = Anchor { pos: [0.; 3], yaw: origin(from).1 }.place(tilted(std::array::from_fn(|a| scale[a] * e.fall[a]), self.leant(s, from)));
         let drag = if e.drag > 0. && e.drag < 1. { e.drag } else { 1. };
         let bounced = |v: [f32; 3]| [v[0] * g.slide, -v[1] * g.keep, v[2] * g.slide];
         let (mut at, mut v, mut hits) = (hit, bounced(way), 1);
@@ -3505,6 +3509,31 @@ impl Made {
             let more = cross([x, y, z], half);
             tilted(std::array::from_fn(|i| v[i] + w * half[i] + more[i]), [0., yaw, 0.])
         })
+    }
+
+    /// The way a set told to turn itself is travelling at `f`: none where it is not told to, or stands. A Let's Go set that has
+    /// arrived keeps the way it came.
+    fn way_of(&self, s: &Step, f: f32, stood: &Stood, anchor: &impl Fn(usize, u32) -> Anchor) -> Option<[f32; 3]> {
+        self.steps.iter().rev().find(|p| p.what == "particle_auto_turn" && p.handle == s.handle && p.at <= f).filter(|p| p.on != 0)?;
+        let mut at = f;
+        loop {
+            let was = self.placed("particle", s.handle, at - 1., stood, anchor).0;
+            let now = self.placed("particle", s.handle, at, stood, anchor).0;
+            let way: [f32; 3] = std::array::from_fn(|a| now[a] - was[a]);
+            if way.iter().map(|v| v * v).sum::<f32>() > 1e-8 {
+                return Some(way);
+            }
+            at -= 1.;
+            if !self.lets_go() || at <= s.at {
+                return None;
+            }
+        }
+    }
+
+    /// `set_roll`, with the lean of a set laid along its way.
+    fn leant(&self, s: &Step, frame: f32) -> [f32; 3] {
+        let [x, y, z] = self.set_roll(s.handle, frame);
+        [x + s.lean, y, z]
     }
 
     /// The turn about x and z (radians) a set's latest turn command gives it by `frame`, and its own turn beside the model it
@@ -3923,7 +3952,7 @@ impl Made {
                     (a, b) = step(0., 1.);
                 }
                 let yaw = origin(if turns { frame } else { born }).1;
-                let roll = self.set_roll(s.handle, if turns { frame } else { born });
+                let roll = self.leant(s, if turns { frame } else { born });
                 let way = Anchor { pos: [0.; 3], yaw }.place(tilted(std::array::from_fn(|i| b[i] - a[i]), roll));
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-8).then(|| (way.map(|v| v / far), far))
@@ -3933,7 +3962,7 @@ impl Made {
                 let stands = since(if turns { frame } else { born });
                 let tilt: [f32; 3] = std::array::from_fn(|a| at_keys(&e.tilt_over, stands, a + 1, e.tilt[a]));
                 let yaw = origin(if turns { frame } else { born }).1;
-                let roll = self.set_roll(s.handle, if turns { frame } else { born });
+                let roll = self.leant(s, if turns { frame } else { born });
                 [[0., 1., 0.], [0., 0., 1.]].map(|axis| {
                     let turned = if e.tilt_over.is_empty() { tilted(axis, tilt) } else { turned_xyz(axis, tilt) };
                     let way = Anchor { pos: [0.; 3], yaw }.place(tilted(turned, roll));
@@ -4125,7 +4154,7 @@ impl Made {
         // the set's turn (SOLAR BEAM's rings round the foe: level they showed edge on, about the set's upright they lay along the
         // beam, BUG-5e1a7bf7; a reading from that one move, the only one with such a part).
         let tipped = e.draw == "flat" && e.mesh.is_some() && {
-            let [x, _, z] = self.set_roll(s.handle, if turns { frame } else { born });
+            let [x, _, z] = self.leant(s, if turns { frame } else { born });
             x != 0. || z != 0.
         };
         let turn3 = if e.draw == "flat" && !tipped {
@@ -4141,7 +4170,7 @@ impl Made {
                 (x, y, z) = (x + tx, y - ty, z - tz);
             }
             // (and the set's own roll, which its place above took too)
-            let [roll_x, _, roll_z] = self.set_roll(s.handle, if turns { frame } else { born });
+            let [roll_x, _, roll_z] = self.leant(s, if turns { frame } else { born });
             let outer = [x + roll_x, y + yaw, z + roll_z];
             // (its spin is about its own upright, ahead of the quarter turn that stands it on the set's z)
             let ringed = |o: [f32; 3]| euler_yxz(|v| tilted(tilted(tilted(v, o), [-std::f32::consts::FRAC_PI_2, 0., 0.]), outer));
@@ -7217,6 +7246,29 @@ mod tests {
         assert!(up(10.).abs() < 1e-6 && (up(30.) - 0.25).abs() < 1e-5 && (up(60.) - 0.5).abs() < 1e-5, "{} {} {}", up(10.), up(30.), up(60.));
     }
 
+    /// SPIKE CANNON's spike (spike-cannon-spike-on-end): a cone with its tip up, its place 100 under its set, and the set told
+    /// to turn itself. Let's Go's lies level, point first: the set lays its own up along its way, and keeps it once there.
+    #[test]
+    fn a_lets_go_set_told_to_turn_itself_lays_its_up_along_its_way() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"game":"letsgo","rate":60,"end":200,"steps":[{"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+              {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":16,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+              {"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1}]},
+              "files":{"f":[{"count":1,"every":100,"duration":1,"life":100,"size":[1,1,1],"draw":"own","follows":true,"path":[[0,0,-100,0]],"turn3":[[0,0],[3.1416,0],[0,0]],"mesh":{"pos":[[0,0,0],[1,0,0],[0,1,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}}]}}"#,
+        )
+        .expect("the made-up move reads");
+        // The user stands at z 1 and the target at z -2, both 1 m up: the way is level, toward -z.
+        for frame in [8., 40.] {
+            let s = m.sprites(frame, anchor).remove(0);
+            let [x, y, z] = s.turn3.expect("a mesh turned as its set is");
+            let tip = tilted(tilted(tilted([0., 1., 0.], [0., 0., z]), [x, 0., 0.]), [0., y, 0.]);
+            assert!(tip[2] < -0.99, "at {frame}: the tip points along the way: {tip:?}");
+            assert!((s.pos[1] - 1.).abs() < 1e-3, "at {frame}: its place is behind the set, not under it: {:?}", s.pos);
+        }
+        assert!((m.sprites(40., anchor)[0].pos[2] - -1.).abs() < 1e-3, "a metre short of the target, its tip on it");
+    }
+
     /// An emitter told to turn itself faces the way it is travelling, so what it pushes out goes that way; standing, it keeps its place's way.
     #[test]
     fn a_particle_told_to_turn_itself_faces_the_way_it_travels() {
@@ -7225,15 +7277,15 @@ mod tests {
                 r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
                   {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}},{step}
                   {{"at":0,"to":40,"do":"particle_move","handle":1,"pos":[400,0,0],"relative":0}}]}},
-                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1],"follows":true}}]}}}}"#
+                  "files":{{"f":[{{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"push":10,"direction":[0,1,0],"follows":true}}]}}}}"#
             ))
             .expect("the made-up move reads")
         };
         let plain = made("").sprites(20., anchor)[0].pos;
         let turning = made(r#"{"at":0,"to":0,"do":"particle_auto_turn","handle":1,"on":1},"#).sprites(20., anchor)[0].pos;
-        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes out goes that way,
-        // no longer the way the user faces (-z).
-        assert!(turning[0] < plain[0] - 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
+        // The emitter travels sideways (the field is turned as the user is, so its +x is the world's -x): what it pushes up goes that way,
+        // no longer up.
+        assert!(turning[0] < plain[0] - 0.5 && turning[1] < plain[1] - 0.5, "{plain:?} {turning:?}");
     }
 
     /// DRAGON PULSE's last burst goes with a model that has no place of its own, only the target's point to go with: it was drawn
